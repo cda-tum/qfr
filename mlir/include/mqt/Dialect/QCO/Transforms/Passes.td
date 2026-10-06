@@ -805,4 +805,23 @@ def VerifyQCOProgram : Pass<"qco-verify", "mlir::ModuleOp"> {
   }];
 }
 
+def QuantumArgumentPromotion
+    : Pass<"quantum-argument-promotion", "mlir::ModuleOp"> {
+  let summary = "Replace qubit-tensor arguments by the qubits a callee uses";
+  let description = [{
+        Replace the register argument and its corresponding result with the
+        scalar qubits accessed at distinct constant indices. Candidates restore
+        those qubits to their original slots before returning the register.
+        After promotion, the caller extracts and restores each slot.
+
+        The function must be private and have one direct call site to avoid
+        duplicating tensor operations.
+    }];
+
+  let dependentDialects = ["::mlir::func::FuncDialect",
+                           "::mlir::arith::ArithDialect",
+                           "::mlir::qtensor::QTensorDialect",
+                           "mlir::qco::QCODialect"];
+}
+
 #endif // MLIR_DIALECT_QCO_TRANSFORMS_PASSES_TD
