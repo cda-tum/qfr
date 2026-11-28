@@ -119,12 +119,13 @@ before running the program.
 | Base     | `ProgramFormat.QIR_BASE_STRING`     | `ProgramFormat.QIR_BASE_MODULE`     |
 | Adaptive | `ProgramFormat.QIR_ADAPTIVE_STRING` | `ProgramFormat.QIR_ADAPTIVE_MODULE` |
 
-Open a two-qubit DDSIM session and submit the Base program as text:
+Open DDSIM by its stable device ID and submit the Base program as text:
 
 ```{code-cell} ipython3
-from mqt.core.qdmi import ProgramFormat, open_ddsim_device
+from mqt.core.qdmi import ProgramFormat
+from mqt.core.qdmi import open_device
 
-device = open_ddsim_device(2)
+device = open_device("mqt.ddsim.default")
 job = device.submit_job(base_llvm, ProgramFormat.QIR_BASE_STRING, num_shots=256, custom1=7)
 assert job.wait()
 counts = job.get_counts()
