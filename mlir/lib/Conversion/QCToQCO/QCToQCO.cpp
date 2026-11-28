@@ -98,11 +98,16 @@ enum class AllocationMode : std::uint8_t {
 struct LoweringState {
   /// Original quantum arguments, retained while signatures are rewritten.
   DenseMap<Operation*, SmallVector<Value>> functionQubitArguments;
+  /// A constant register position that a structured operation carries as a
+  /// single qubit. The index stays null until it is materialized outside the
+  /// operation.
   struct SlotCapture {
     RegisterId reg;
     int64_t position;
     Value index;
   };
+  /// Quantum values a structured operation carries, in operand order: complete
+  /// register tensors, single register slots, then standalone qubits.
   struct StructuredValues {
     SmallVector<Value> qubits;
     SmallVector<RegisterId> registers;
@@ -129,15 +134,15 @@ struct LoweringState {
   /// Transient provenance for register-backed QC qubit references.
   DenseMap<Value, RegisterAccess> registerAccesses;
 
-  struct RegisterQubit {
+  /// A register qubit taken out of its tensor, with the index to reinsert it.
+  struct OpenSlot {
     Value index;
     Value qubit;
   };
   /// Constant-index register qubits kept in SSA form until the tensor itself
   /// is needed, keyed by the region owning the tensor mapping. First-use order
   /// makes reinsertion deterministic.
-  DenseMap<std::pair<Region*, RegisterId>,
-           llvm::MapVector<int64_t, RegisterQubit>>
+  DenseMap<std::pair<Region*, RegisterId>, llvm::MapVector<int64_t, OpenSlot>>
       openSlots;
 
   /// Immutable qubit reference buffers, in slot order.
@@ -365,7 +370,7 @@ static Value extractQubit(LoweringState& state, Operation* anchor,
 }
 
 /// Reuse an open slot or extract it with an index visible at the anchor.
-static LoweringState::RegisterQubit& openSlot(LoweringState& state,
+static LoweringState::OpenSlot& getOrOpenSlot(LoweringState& state,
                                               Operation* anchor, RegisterId reg,
                                               int64_t position, Value index,
                                               OpBuilder& builder) {
@@ -417,8 +422,8 @@ materializeQubits(LoweringState& state, Operation* anchor, ValueRange qcQubits,
 
     const auto access = accessIt->second;
     const auto constant = getConstantIntValue(access.index);
-    auto qubit = constant ? openSlot(state, anchor, access.reg, *constant,
-                                     access.index, rewriter)
+    auto qubit = constant ? getOrOpenSlot(state, anchor, access.reg, *constant,
+                                          access.index, rewriter)
                                 .qubit
                           : extractQubit(state, anchor, access.reg,
                                          access.index, rewriter);
@@ -463,12 +468,14 @@ resolveAllValues(LoweringState& state, Operation* anchor, OpBuilder& builder) {
   auto* owner = structuredValueOwner(anchor);
   auto& captures = state.structuredValues.find(owner)->second;
   SmallVector<Value> values;
+  values.reserve(captures.registers.size() + captures.slots.size() +
+                 captures.qubits.size());
   for (auto reg : captures.registers) {
     values.push_back(flushTensor(state, anchor, reg, builder));
   }
   for (auto& slot : captures.slots) {
-    auto& entry =
-        openSlot(state, anchor, slot.reg, slot.position, slot.index, builder);
+    auto& entry = getOrOpenSlot(state, anchor, slot.reg, slot.position,
+                                slot.index, builder);
     slot.index = entry.index;
     values.push_back(entry.qubit);
   }
