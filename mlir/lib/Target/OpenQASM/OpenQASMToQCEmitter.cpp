@@ -142,11 +142,10 @@ public:
         classicalRegisters(program.registers.size()),
         scalarValues(program.scalars.size()),
         arrayValues_(program.arrays.size()) {
-    context
-        .loadDialect<qc::QCDialect, arith::ArithDialect, cf::ControlFlowDialect,
-                     func::FuncDialect, LLVM::LLVMDialect, math::MathDialect,
-                     memref::MemRefDialect, scf::SCFDialect, ub::UBDialect,
-                     bufferization::BufferizationDialect>();
+    context.loadDialect<
+        qc::QCDialect, arith::ArithDialect, cf::ControlFlowDialect,
+        func::FuncDialect, math::MathDialect, memref::MemRefDialect,
+        scf::SCFDialect, ub::UBDialect, bufferization::BufferizationDialect>();
     builder.setListener(&emissionBudget);
     builder.initialize();
     mainEntry = builder.getInsertionBlock();
@@ -581,6 +580,14 @@ private:
     if (!operand) {
       return {};
     }
+    const auto emitRotation = [&](Value shift) -> Value {
+      context.getOrLoadDialect<LLVM::LLVMDialect>();
+      if (expression.kind == frontend::BitVectorExpressionKind::RotateLeft) {
+        return LLVM::FshlOp::create(opBuilder, loc, operand, operand, shift);
+      }
+      return LLVM::FshrOp::create(opBuilder, loc, operand, operand, shift);
+    };
+
     const auto& distanceExpression =
         program.expressions.at(expression.distance);
     if (distanceExpression.kind == frontend::ExpressionKind::Constant) {
@@ -595,11 +602,7 @@ private:
       }
       auto shift = arith::ConstantIntOp::create(
           opBuilder, loc, normalized, static_cast<unsigned>(expression.width));
-      return expression.kind == frontend::BitVectorExpressionKind::RotateLeft
-                 ? LLVM::FshlOp::create(opBuilder, loc, operand, operand, shift)
-                       .getResult()
-                 : LLVM::FshrOp::create(opBuilder, loc, operand, operand, shift)
-                       .getResult();
+      return emitRotation(shift);
     }
 
     auto distance = emitExpression(opBuilder, expression.distance, {});
@@ -613,24 +616,14 @@ private:
         opBuilder, loc, static_cast<int64_t>(expression.width), 64);
     auto remainder =
         arith::RemSIOp::create(opBuilder, loc, distance, widthConstant);
-    auto positive =
+    // Funnel shifts reduce their unsigned count modulo the bit width.
+    // Adding the width keeps the signed remainder nonnegative and still fits
+    // in the packed integer, including at width one.
+    auto biased =
         arith::AddIOp::create(opBuilder, loc, remainder, widthConstant);
-    auto normalized =
-        arith::RemSIOp::create(opBuilder, loc, positive, widthConstant);
-    auto packedType = type;
-    Value shift = normalized;
-    if (expression.width < 64) {
-      shift = arith::TruncIOp::create(opBuilder, loc, packedType, normalized);
-    } else if (expression.width > 64) {
-      shift = arith::ExtUIOp::create(opBuilder, loc, packedType, normalized);
-    }
-    Value rotated =
-        expression.kind == frontend::BitVectorExpressionKind::RotateLeft
-            ? LLVM::FshlOp::create(opBuilder, loc, operand, operand, shift)
-                  .getResult()
-            : LLVM::FshrOp::create(opBuilder, loc, operand, operand, shift)
-                  .getResult();
-    return rotated;
+    return emitRotation(
+        emitScalarCast(opBuilder, loc, biased, frontend::ScalarType::Uint,
+                       frontend::ScalarType::Uint, type.getWidth()));
   }
 
   [[nodiscard]] TypedAttr constantAttribute(frontend::ExpressionId id) {

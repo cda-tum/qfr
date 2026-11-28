@@ -34,7 +34,6 @@
 #include "mlir/Dialect/ControlFlow/IR/ControlFlow.h"
 #include "mlir/Dialect/Func/Extensions/InlinerExtension.h"
 #include "mlir/Dialect/Func/IR/FuncOps.h"
-#include "mlir/Dialect/LLVMIR/LLVMDialect.h"
 #include "mlir/Dialect/LLVMIR/Transforms/InlinerInterfaceImpl.h"
 #include "mlir/Dialect/Math/IR/Math.h"
 #include "mlir/Dialect/MemRef/IR/MemRef.h"
@@ -92,19 +91,19 @@ std::shared_ptr<MLIRContext> createCompilerContext() {
   registry.insert<cbit::CBitDialect, mqt::MQTDialect, qc::QCDialect,
                   qco::QCODialect, qtensor::QTensorDialect, arith::ArithDialect,
                   cf::ControlFlowDialect, func::FuncDialect, math::MathDialect,
-                  scf::SCFDialect, LLVM::LLVMDialect, memref::MemRefDialect,
-                  tensor::TensorDialect, jeff::JeffDialect,
-                  bufferization::BufferizationDialect>();
+                  scf::SCFDialect, memref::MemRefDialect, tensor::TensorDialect,
+                  jeff::JeffDialect, bufferization::BufferizationDialect>();
   registerBuiltinDialectTranslation(registry);
-  registerLLVMDialectTranslation(registry);
 
   // Retained programs share workers instead of keeping one pool each.
   static llvm::DefaultThreadPool threadPool;
   auto context =
       std::make_shared<MLIRContext>(registry, MLIRContext::Threading::DISABLED);
   context->setThreadPool(threadPool);
-  ensureInlinerExtensions(context.get());
   context->loadAllAvailableDialects();
+  // Register LLVM after eager loading so parsers and passes can load it.
+  registerLLVMDialectTranslation(*context);
+  ensureInlinerExtensions(context.get());
   return context;
 }
 
