@@ -37,10 +37,10 @@ createTargetCompilationEnvironment(ModuleOp moduleOp,
 /// `mqt-compile-for-target` compiles for the attached environment in one pass.
 /// Preparation uses the attached target environment, records source wire order,
 /// and performs structural cleanup. Finalization synthesizes and verifies
-/// native operations, then restores the execution environment saved by
-/// preparation. Explicitly attaching another environment abandons that
-/// restoration. Resonator CZ lowering uses the attached execution environment
-/// after conversion to QC.
+/// native operations, then restores the execution environment if preparation
+/// installed a smaller routing target. Explicitly attaching another environment
+/// abandons that restoration. Resonator CZ lowering uses the attached execution
+/// environment after conversion to QC.
 void registerTargetCompilationPasses();
 
 /// Populate the canonical compiler-target pipeline.

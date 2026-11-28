@@ -64,9 +64,6 @@ static llvm::Expected<CompilerTarget>
 projectPlacementTarget(const CompilerTarget& target,
                        ArrayRef<CompilerTarget::SiteId> computational,
                        ArrayRef<CompilerTarget::SiteId> placeable) {
-  if (placeable.size() == target.numSites()) {
-    return target;
-  }
   DenseSet<CompilerTarget::SiteId> selected(placeable.begin(), placeable.end());
   std::set<CompilerTarget::Coupling> edges;
   for (const auto& edge : target.couplings()) {
@@ -92,7 +89,7 @@ projectPlacementTarget(const CompilerTarget& target,
     for (const auto& [a, b] : edges) {
       components.unionSets(a, b);
     }
-    std::set<CompilerTarget::SiteId> visited;
+    llvm::SmallDenseSet<CompilerTarget::SiteId> visited;
     auto largest = placeable.front();
     size_t largestSize = 0;
     for (const auto site : placeable) {
@@ -178,8 +175,8 @@ projectPlacementTarget(const CompilerTarget& target,
 }
 
 static llvm::Expected<CompilerTarget>
-placementTarget(const CompilerTarget& target) {
-  const auto candidates = target.placeableSites();
+placementTarget(const CompilerTarget& target,
+                ArrayRef<CompilerTarget::SiteId> candidates) {
   if (candidates.empty()) {
     return llvm::createStringError(
         std::errc::invalid_argument,
@@ -198,42 +195,54 @@ placementTarget(const CompilerTarget& target) {
   return projectPlacementTarget(target, candidates, calibrated);
 }
 
-llvm::Expected<TargetEnvironment>
-createTargetCompilationEnvironment(ModuleOp moduleOp,
-                                   const TargetEnvironment& environment) {
-  if (!environment.target().hasDeviceConstraints()) {
-    return environment;
+static llvm::Expected<std::optional<CompilerTarget>>
+createRoutingTarget(ModuleOp moduleOp, const CompilerTarget& physical) {
+  if (!physical.hasDeviceConstraints()) {
+    return std::nullopt;
+  }
+  auto candidates = physical.placeableSiteSubset();
+  if (!candidates) {
+    return std::nullopt;
   }
   const QuantumProgramAnalysis program(moduleOp);
-  auto routing = program.info().numQubits == 0
-                     ? llvm::Expected<CompilerTarget>(environment.target())
-                     : placementTarget(environment.target());
+  if (program.info().numQubits == 0) {
+    return std::nullopt;
+  }
+  auto routing = placementTarget(physical, *candidates);
   if (!routing) {
     return routing.takeError();
   }
-  if (routing->numSites() < environment.target().numSites()) {
-    for (const auto index : program.info().staticQubits) {
-      const auto site = static_cast<CompilerTarget::SiteId>(index);
-      if (environment.target().vertexForSite(site) &&
-          !routing->vertexForSite(site)) {
-        return llvm::createStringError(std::errc::invalid_argument,
-                                       "static site %" PRIu64
-                                       " is unavailable for qubit placement",
-                                       index);
-      }
+  for (const auto index : program.info().staticQubits) {
+    const auto site = static_cast<CompilerTarget::SiteId>(index);
+    if (physical.vertexForSite(site) && !routing->vertexForSite(site)) {
+      return llvm::createStringError(
+          std::errc::invalid_argument,
+          "static site %" PRIu64 " is unavailable for qubit placement", index);
     }
   }
-  return TargetEnvironment(*routing, environment.payloadSpecification());
+  return *routing;
+}
+
+llvm::Expected<TargetEnvironment>
+createTargetCompilationEnvironment(ModuleOp moduleOp,
+                                   const TargetEnvironment& environment) {
+  auto routing = createRoutingTarget(moduleOp, environment.target());
+  if (!routing) {
+    return routing.takeError();
+  }
+  return *routing
+             ? TargetEnvironment(**routing, environment.payloadSpecification())
+             : environment;
 }
 
 /// Retain source order before cleanup removes idle inputs or shrinks tensors.
 static LogicalResult prepareLayout(ModuleOp moduleOp,
                                    const TargetEnvironment& environment) {
-  moduleOp->removeAttr(mqt::kSourceQubitCountAttr);
   const auto& target = environment.target();
   auto entry = mqt::getEntryPoint(moduleOp);
   if (!entry || !llvm::hasSingleElement(entry.getBody()) ||
       llvm::any_of(entry.getArgumentTypes(), qco::isLinearQubitType)) {
+    moduleOp->removeAttr(mqt::kSourceQubitCountAttr);
     return success();
   }
   SmallVector<std::pair<Operation*, size_t>> roots;
@@ -269,6 +278,7 @@ static LogicalResult prepareLayout(ModuleOp moduleOp,
   if (invalid) {
     return failure();
   }
+  moduleOp->removeAttr(mqt::kSourceQubitCountAttr);
   if (result.wasInterrupted() || count == 0) {
     return success();
   }
@@ -308,17 +318,20 @@ static void populateTargetPreparationCleanup(OpPassManager& pm) {
 
 namespace {
 
+enum class TargetSource : uint8_t { Explicit, Attached };
+
 class PrepareTargetCompilationPass
     : public PassWrapper<PrepareTargetCompilationPass,
                          OperationPass<ModuleOp>> {
 public:
   MLIR_DEFINE_EXPLICIT_INTERNAL_INLINE_TYPE_ID(PrepareTargetCompilationPass)
 
-  explicit PrepareTargetCompilationPass(TargetEnvironment environment,
-                                        bool allToAllOnly = false,
-                                        MappingOptions mapping = {})
-      : environment_(std::move(environment)), allToAllOnly_(allToAllOnly),
-        mapping_(mapping) {}
+  explicit PrepareTargetCompilationPass(
+      TargetEnvironment environment, bool allToAllOnly = false,
+      const MappingOptions& mapping = {},
+      TargetSource source = TargetSource::Explicit)
+      : environment_(std::move(environment)), mapping_(mapping),
+        allToAllOnly_(allToAllOnly), source_(source) {}
 
 protected:
   void runOnOperation() override {
@@ -368,7 +381,9 @@ protected:
       signalPassFailure();
       return;
     }
-    getAnalysis<TargetEnvironmentAnalysis>().initialize(environment_);
+    if (source_ == TargetSource::Explicit) {
+      getAnalysis<TargetEnvironmentAnalysis>().initialize(environment_);
+    }
     auto result = getOperation().walk([](Operation* operation) {
       if (operation->getNumSuccessors() == 0) {
         return WalkResult::advance();
@@ -428,8 +443,9 @@ protected:
 
 private:
   TargetEnvironment environment_;
-  bool allToAllOnly_;
   MappingOptions mapping_;
+  bool allToAllOnly_;
+  TargetSource source_;
 };
 
 class PrepareStagedTargetCompilationPass final
@@ -469,25 +485,33 @@ protected:
       signalPassFailure();
       return;
     }
-    const TargetEnvironment environment = analysis.environment();
-    auto compilationEnvironment =
-        createTargetCompilationEnvironment(moduleOp, environment);
-    if (!compilationEnvironment) {
-      moduleOp.emitError() << llvm::toString(
-          compilationEnvironment.takeError());
+    const auto& physical = analysis.environment();
+    auto routing = createRoutingTarget(moduleOp, physical.target());
+    if (!routing) {
+      moduleOp.emitError() << llvm::toString(routing.takeError());
       signalPassFailure();
       return;
     }
+    auto original = *routing ? moduleOp->getAttrOfType<mqt::TargetEnvAttr>(
+                                   mqt::TargetEnvAttr::name)
+                             : mqt::TargetEnvAttr{};
     OpPassManager pm(ModuleOp::getOperationName());
     pm.addPass(std::make_unique<PrepareTargetCompilationPass>(
-        *compilationEnvironment));
+        TargetEnvironment(routing->value_or(physical.target()),
+                          physical.payloadSpecification()),
+        false, MappingOptions{},
+        original ? TargetSource::Explicit : TargetSource::Attached));
     populateTargetPreparationCleanup(pm);
     if (failed(runPipeline(pm, moduleOp))) {
+      if (original) {
+        moduleOp->setAttr(mqt::TargetEnvAttr::name, original);
+      }
       signalPassFailure();
       return;
     }
-    moduleOp->setAttr(mqt::ORIGINAL_TARGET_ENV_ATTR,
-                      environment.materialize(getContext()));
+    if (original) {
+      moduleOp->setAttr(mqt::ORIGINAL_TARGET_ENV_ATTR, original);
+    }
   }
 };
 
@@ -515,16 +539,15 @@ public:
 protected:
   void runOnOperation() override {
     auto moduleOp = getOperation();
-    std::optional<TargetEnvironment> originalEnvironment;
-    if (auto attribute = moduleOp->getAttrOfType<mqt::TargetEnvAttr>(
-            mqt::ORIGINAL_TARGET_ENV_ATTR)) {
-      auto environment = TargetEnvironment::create(attribute);
-      if (!environment) {
+    auto original = moduleOp->getAttrOfType<mqt::TargetEnvAttr>(
+        mqt::ORIGINAL_TARGET_ENV_ATTR);
+    if (original && original != moduleOp->getAttr(mqt::TargetEnvAttr::name)) {
+      if (auto environment = TargetEnvironment::create(original);
+          !environment) {
         moduleOp.emitError() << llvm::toString(environment.takeError());
         signalPassFailure();
         return;
       }
-      originalEnvironment = std::move(*environment);
     }
     OpPassManager pm(ModuleOp::getOperationName());
     qco::populateTargetNativeSynthesisPipeline(pm);
@@ -532,8 +555,9 @@ protected:
       signalPassFailure();
       return;
     }
-    if (originalEnvironment) {
-      attachTargetEnvironment(moduleOp, *originalEnvironment);
+    if (original) {
+      moduleOp->setAttr(mqt::TargetEnvAttr::name, original);
+      moduleOp->removeAttr(mqt::ORIGINAL_TARGET_ENV_ATTR);
     }
   }
 };
@@ -573,11 +597,11 @@ static void populateDecompositionAndPlacement(OpPassManager& pm,
   }
 }
 
-void populateTargetCompilationPipeline(OpPassManager& pm,
-                                       const TargetEnvironment& environment,
-                                       const MappingOptions& mapping) {
+static void populateTargetCompilationPipeline(
+    OpPassManager& pm, const TargetEnvironment& environment,
+    const MappingOptions& mapping, TargetSource source) {
   pm.addPass(std::make_unique<PrepareTargetCompilationPass>(environment, false,
-                                                            mapping));
+                                                            mapping, source));
   const auto& target = environment.target();
   populateTargetPreparationCleanup(pm);
   pm.addPass(qco::createCombineControlledGates(target));
@@ -618,11 +642,11 @@ void populateTargetCompilationPipeline(OpPassManager& pm,
   qco::populateTargetNativeSynthesisPipeline(pm);
 }
 
-void populateTargetSynthesisPipeline(OpPassManager& pm,
-                                     const TargetEnvironment& environment,
-                                     const MappingOptions& mapping) {
+static void populateTargetSynthesisPipeline(
+    OpPassManager& pm, const TargetEnvironment& environment,
+    const MappingOptions& mapping, TargetSource source) {
   pm.addPass(std::make_unique<PrepareTargetCompilationPass>(environment, true,
-                                                            mapping));
+                                                            mapping, source));
   const auto& target = environment.target();
   populateTargetPreparationCleanup(pm);
   pm.addPass(qco::createCombineControlledGates(target));
@@ -640,6 +664,20 @@ void populateTargetSynthesisPipeline(OpPassManager& pm,
   qco::populateTargetNativeSynthesisPipeline(pm);
 }
 
+void populateTargetCompilationPipeline(OpPassManager& pm,
+                                       const TargetEnvironment& environment,
+                                       const MappingOptions& mapping) {
+  populateTargetCompilationPipeline(pm, environment, mapping,
+                                    TargetSource::Explicit);
+}
+
+void populateTargetSynthesisPipeline(OpPassManager& pm,
+                                     const TargetEnvironment& environment,
+                                     const MappingOptions& mapping) {
+  populateTargetSynthesisPipeline(pm, environment, mapping,
+                                  TargetSource::Explicit);
+}
+
 namespace {
 
 /// Compile a QCO module for its attached target environment.
@@ -647,7 +685,7 @@ namespace {
 /// Device targets select their routing environment from the program and run
 /// the target compilation pipeline; other targets run target synthesis. The
 /// selected pipeline runs as a dynamic pipeline of this pass. Afterwards, the
-/// attached environment is restored as the execution target.
+/// physical environment remains attached for execution.
 class CompileForTargetPass final
     : public PassWrapper<CompileForTargetPass, OperationPass<ModuleOp>> {
 public:
@@ -698,16 +736,16 @@ protected:
       signalPassFailure();
       return;
     }
-    // Copy the target; preparation re-initializes the analysis for routing.
-    const TargetEnvironment environment = analysis.environment();
-    auto compilationEnvironment =
-        createTargetCompilationEnvironment(moduleOp, environment);
-    if (!compilationEnvironment) {
-      moduleOp.emitError() << llvm::toString(
-          compilationEnvironment.takeError());
+    const auto& physical = analysis.environment();
+    auto routing = createRoutingTarget(moduleOp, physical.target());
+    if (!routing) {
+      moduleOp.emitError() << llvm::toString(routing.takeError());
       signalPassFailure();
       return;
     }
+    auto original = *routing ? moduleOp->getAttrOfType<mqt::TargetEnvAttr>(
+                                   mqt::TargetEnvAttr::name)
+                             : mqt::TargetEnvAttr{};
     const MappingOptions mapping{
         .trials = trials,
         .iterations = iterations,
@@ -715,16 +753,22 @@ protected:
         .searchMemoryLimit = searchMemoryLimit,
     };
     OpPassManager pm(ModuleOp::getOperationName());
-    if (environment.target().hasDeviceConstraints()) {
-      populateTargetCompilationPipeline(pm, *compilationEnvironment, mapping);
+    const TargetEnvironment working(routing->value_or(physical.target()),
+                                    physical.payloadSpecification());
+    const auto source =
+        original ? TargetSource::Explicit : TargetSource::Attached;
+    if (working.target().hasDeviceConstraints()) {
+      populateTargetCompilationPipeline(pm, working, mapping, source);
     } else {
-      populateTargetSynthesisPipeline(pm, environment, mapping);
+      populateTargetSynthesisPipeline(pm, working, mapping, source);
     }
-    if (failed(runPipeline(pm, moduleOp))) {
+    const auto result = runPipeline(pm, moduleOp);
+    if (original) {
+      moduleOp->setAttr(mqt::TargetEnvAttr::name, original);
+    }
+    if (failed(result)) {
       signalPassFailure();
-      return;
     }
-    attachTargetEnvironment(moduleOp, environment);
   }
 
 private:

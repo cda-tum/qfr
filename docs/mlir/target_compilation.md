@@ -314,10 +314,11 @@ connections available through resonators, just as `compile_for_target` does.
 Gate-set targets retain the allocated program qubits and need no placement.
 
 End each sequence with `mqt-target-finalize`. It cleans up the program,
-synthesizes native gates, checks the result, and restores the execution
-environment saved during preparation. Copies and saved IR retain this
-information. Supplying another environment replaces it, so start again from the
-source when changing targets.
+synthesizes native gates, and checks the result. If preparation selected a
+smaller routing target, finalization restores the original physical environment.
+Copies and saved IR retain both environments in that case. Supplying another
+environment replaces the current one, so start again from the source when
+changing targets.
 
 The following example compares two pass orders with the default compiler using a
 fixed seed and routing trial count:

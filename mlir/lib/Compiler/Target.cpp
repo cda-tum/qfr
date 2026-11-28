@@ -25,11 +25,11 @@
 #include "mlir/Support/LLVM.h"
 
 #include "llvm/ADT/ArrayRef.h"
-#include "llvm/ADT/BitVector.h"
 #include "llvm/ADT/DenseMap.h"
 #include "llvm/ADT/DenseSet.h"
 #include "llvm/ADT/STLExtras.h"
 #include "llvm/ADT/STLFunctionalExtras.h"
+#include "llvm/ADT/SmallBitVector.h"
 #include "llvm/ADT/SmallVector.h"
 #include "llvm/ADT/StringMap.h"
 #include "llvm/ADT/StringRef.h"
@@ -661,7 +661,7 @@ struct CompilerTarget::Storage {
   // Empty sets mean unrestricted placements or full one-qubit coverage.
   // Nonempty keys borrow immutable site tuples owned by operations.
   std::vector<llvm::DenseSet<ArrayRef<SiteId>>> operationSites;
-  std::vector<bool> allSiteCoverage;
+  llvm::SmallBitVector allSiteCoverage;
   SmallVector<GateKind> supportedGates;
   SmallVector<Entangler> entanglers;
   std::optional<SynthesisBasis> basis;
@@ -843,7 +843,7 @@ llvm::Error CompilerTarget::Storage::initialize(bool deviceConstraints) {
   }
 
   allSiteCoverage.resize(operations.size());
-  std::vector<bool> coverageComputed(operations.size());
+  llvm::SmallBitVector coverageComputed(operations.size());
   for (const auto& [index, operation] : llvm::enumerate(operations)) {
     if (coverageComputed[index]) {
       continue;
@@ -1448,10 +1448,21 @@ CompilerTarget::sitesWithCoherenceTimes() const {
 }
 
 std::vector<SiteId> CompilerTarget::placeableSites() const {
+  if (auto subset = placeableSiteSubset()) {
+    return {subset->begin(), subset->end()};
+  }
+  return {siteIds().begin(), siteIds().end()};
+}
+
+std::optional<SmallVector<SiteId>> CompilerTarget::placeableSiteSubset() const {
+  if (nativeOperationsKind() == NativeOperations::Kind::Unrestricted) {
+    return std::nullopt;
+  }
   const auto numVertices = storage_->siteToVertex.size();
-  BitVector unary(numVertices, nativeOperationsKind() ==
-                                   NativeOperations::Kind::Unrestricted);
-  BitVector measured(numVertices);
+  // Engaged masks hold enumerated sites. An empty mask means no capability;
+  // a disengaged mask means all sites are covered.
+  std::optional<llvm::SmallBitVector> unary(std::in_place);
+  std::optional<llvm::SmallBitVector> measured(std::in_place);
   for (const auto& op : operations()) {
     const auto name = op.canonicalName();
     if (!op.arity().accepts(1) || name == "reset" || name == "barrier") {
@@ -1466,24 +1477,32 @@ std::vector<SiteId> CompilerTarget::placeableSites() const {
       }
     }
     auto& supported = name == "measure" ? measured : unary;
-    if (op.siteTuples().empty()) {
-      supported.set();
-    } else {
-      for (const auto& tuple : op.siteTuples()) {
-        supported.set(
-            static_cast<unsigned>(*vertexForSite(tuple.sites().front())));
-      }
+    if (!supported) {
+      continue;
+    }
+    if (storage_->coversAllSites(op)) {
+      supported.reset();
+      continue;
+    }
+    supported->resize(numVertices);
+    for (const auto& tuple : op.siteTuples()) {
+      supported->set(
+          static_cast<unsigned>(*vertexForSite(tuple.sites().front())));
     }
   }
-  if (measured.any()) {
-    unary &= measured;
+  if (measured && !measured->empty()) {
+    if (!unary) {
+      unary = std::move(measured);
+    } else if (!unary->empty()) {
+      *unary &= *measured;
+    }
   }
-  if (unary.all()) {
-    return {siteIds().begin(), siteIds().end()};
+  if (!unary || (unary->size() == numVertices && unary->all())) {
+    return std::nullopt;
   }
-  std::vector<SiteId> result;
-  result.reserve(unary.count());
-  for (const auto vertex : unary.set_bits()) {
+  SmallVector<SiteId> result;
+  result.reserve(unary->count());
+  for (const auto vertex : unary->set_bits()) {
     result.push_back(siteForVertex(vertex));
   }
   return result;
@@ -1792,8 +1811,7 @@ CompilerTarget::synthesisBasis() const noexcept {
 }
 
 bool CompilerTarget::supportsIndexedSynthesis() const noexcept {
-  if (llvm::all_of(storage_->allSiteCoverage,
-                   [](bool covered) { return covered; })) {
+  if (storage_->allSiteCoverage.all()) {
     return true;
   }
   if (!storage_->basis ||

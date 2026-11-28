@@ -6240,6 +6240,7 @@ TEST_F(CompilerPipelineTest, StagedPreparationRetainsIdleSourceWireOrder) {
   ASSERT_TRUE(sourceCount);
   EXPECT_EQ(sourceCount.getInt(), 4);
 
+  EXPECT_FALSE(moduleOp->hasAttr(mlir::mqt::ORIGINAL_TARGET_ENV_ATTR));
   const auto prepared = program->str();
   EXPECT_TRUE(failed(
       program->runPassPipeline("mqt-target-prepare", {}, nullptr, true)));
@@ -6299,14 +6300,16 @@ TEST_F(CompilerPipelineTest, StagedCompilationRestoresExecutionTarget) {
   EXPECT_EQ(unplaced.module()->getAttr(mlir::mqt::ORIGINAL_TARGET_ENV_ATTR),
             original);
 
-  ASSERT_TRUE(succeeded(program->runPassPipeline(
-      "place-qubits,mqt-target-finalize", {}, nullptr, true)));
-  EXPECT_EQ(program->module()->getAttr(mlir::mqt::TargetEnvAttr::name),
-            original);
-  EXPECT_FALSE(program->module()->hasAttr(mlir::mqt::ORIGINAL_TARGET_ENV_ATTR));
-  EXPECT_TRUE(succeeded(program->runPassPipeline("verify-target-conformance",
-                                                 {}, nullptr, true)));
-  EXPECT_TRUE(succeeded(verify(program->module())));
+  auto replayed = QCOProgram::fromMLIRString(program->str());
+  MQT_ASSERT_SUCCESS(replayed);
+  ASSERT_TRUE(succeeded(replayed->runPassPipeline(
+      "place-qubits,mqt-target-finalize,verify-target-conformance", {}, nullptr,
+      true)));
+  auto moduleOp = replayed->module();
+  EXPECT_EQ(moduleOp->getAttr(mlir::mqt::TargetEnvAttr::name),
+            environment.materialize(*moduleOp.getContext()));
+  EXPECT_FALSE(moduleOp->hasAttr(mlir::mqt::ORIGINAL_TARGET_ENV_ATTR));
+  EXPECT_TRUE(succeeded(verify(moduleOp)));
 }
 
 TEST_F(CompilerPipelineTest, ExplicitRetargetAbandonsStagedTargetRestoration) {
@@ -6315,12 +6318,16 @@ TEST_F(CompilerPipelineTest, ExplicitRetargetAbandonsStagedTargetRestoration) {
   MQT_ASSERT_SUCCESS(qc);
   auto program = std::move(*qc).intoQCO();
   ASSERT_TRUE(succeeded(program));
-  const auto originalTarget = llvm::cantFail(
-      CompilerTarget::create(2, CompilerTarget::Connectivity::allToAll(),
-                             CompilerTarget::NativeOperations::unrestricted()));
+  const auto first = llvm::cantFail(CompilerTarget::SiteTuple::create({0}));
+  const auto u = llvm::cantFail(
+      CompilerTarget::OperationCapability::create("u", 1, 3, {first}));
+  const auto originalTarget = llvm::cantFail(CompilerTarget::create(
+      2, CompilerTarget::Connectivity::allToAll(),
+      CompilerTarget::NativeOperations::fromOperations({u})));
   const TargetEnvironment original(originalTarget, makePayloadSpecification());
   ASSERT_TRUE(succeeded(
       program->runPassPipeline("mqt-target-prepare", {}, &original, true)));
+  ASSERT_TRUE(program->module()->hasAttr(mlir::mqt::ORIGINAL_TARGET_ENV_ATTR));
   const auto target = llvm::cantFail(
       CompilerTarget::create(1, CompilerTarget::Connectivity::allToAll(),
                              CompilerTarget::NativeOperations::unrestricted()));
