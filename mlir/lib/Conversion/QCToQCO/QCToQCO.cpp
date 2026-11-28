@@ -950,12 +950,14 @@ static bool collectStructuredCaptures(Operation* operation,
                                       LoweringState& state) {
   struct RegisterUses {
     llvm::MapVector<int64_t, Value> positions;
-    size_t uses = 0;
+    size_t slotCountAcrossArms = 0;
     bool needsTensor = false;
   };
   llvm::MapVector<RegisterId, RegisterUses> registers;
   SetVector<Value> qubits;
-  visitUsedValuesDefinedAbove(operation->getRegions(), [&](OpOperand* use) {
+  const bool isMultiwaySwitch = operation->getNumRegions() > 2;
+  llvm::SmallDenseSet<std::pair<RegisterId, int64_t>> slotsInArm;
+  auto collectUse = [&](OpOperand* use) {
     auto value = use->get();
     RegisterId reg;
     Value index;
@@ -966,6 +968,9 @@ static bool collectStructuredCaptures(Operation* operation,
     } else if (isQubitMemrefType(value.getType())) {
       reg = lookupRegisterId(state, value);
       if (auto load = dyn_cast<memref::LoadOp>(use->getOwner())) {
+        if (load.getResult().use_empty()) {
+          return;
+        }
         index = load.getIndices().front();
       }
     } else {
@@ -983,12 +988,18 @@ static bool collectStructuredCaptures(Operation* operation,
       entry.needsTensor = true;
       return;
     }
-    ++entry.uses;
+    if (isMultiwaySwitch && slotsInArm.insert({reg, *position}).second) {
+      ++entry.slotCountAcrossArms;
+    }
     if (!index.getParentRegion()->isAncestor(operation->getParentRegion())) {
       index = {};
     }
     entry.positions.try_emplace(*position, index);
-  });
+  };
+  for (Region& region : operation->getRegions()) {
+    slotsInArm.clear();
+    visitUsedValuesDefinedAbove(region, region, collectUse);
+  }
   if (qubits.empty() && registers.empty()) {
     return false;
   }
@@ -1010,12 +1021,12 @@ static bool collectStructuredCaptures(Operation* operation,
   auto& captures = state.structuredValues[operation];
   captures.qubits = qubits.takeVector();
   for (auto& [reg, entry] : registers) {
-    // Every arm receives every slot. Bound the extra block arguments by the
-    // extract/insert pairs that individual source uses could avoid.
+    // Every arm receives every slot. Each arm can save one extract/insert
+    // pair per slot it uses, even if several gates act on that slot.
     if (entry.needsTensor || (hasNestedSwitch && entry.positions.size() > 1) ||
-        (operation->getNumRegions() > 2 &&
+        (isMultiwaySwitch &&
          entry.positions.size() - 1 >
-             2 * entry.uses / operation->getNumRegions())) {
+             2 * entry.slotCountAcrossArms / operation->getNumRegions())) {
       captures.registers.push_back(reg);
       continue;
     }

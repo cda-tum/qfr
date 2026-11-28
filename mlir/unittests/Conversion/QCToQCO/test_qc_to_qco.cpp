@@ -699,7 +699,11 @@ module {
       %q1 = memref.load %reg[%c1] : memref<3x!qc.qubit>
       %q2 = memref.load %reg[%c2] : memref<3x!qc.qubit>
       scf.index_switch %selector
-      case 0 { qc.x %q0 : !qc.qubit  scf.yield }
+      case 0 {
+        qc.x %q0 : !qc.qubit
+        qc.z %q0 : !qc.qubit
+        scf.yield
+      }
       case 1 { qc.h %q1 : !qc.qubit  scf.yield }
       case 2 { qc.y %q2 : !qc.qubit  scf.yield }
       default { scf.yield }
@@ -809,6 +813,10 @@ TEST_F(QCToQCORegressionTest, ThreadsConstantRegisterSlotsThroughAliases) {
   builder.x(separate);
   auto classicalRegister = builder.allocClassicalBitRegister(4);
   std::ignore = builder.measure(right, classicalRegister, 0);
+  builder.scfIf(classicalRegister, 0, [&] {
+    std::ignore = builder.loadQubit(reg, builder.indexConstant(2));
+    builder.z(left);
+  });
   std::ignore = builder.measure(alias, classicalRegister, 1);
   builder.reset(right);
   std::ignore = builder.measure(right, classicalRegister, 2);
