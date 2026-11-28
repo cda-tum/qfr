@@ -18,8 +18,7 @@ statevector that produced those samples.
 
 ```{code-cell} ipython3
 from mqt.core.mlir import submit_program
-from mqt.core.qdmi import ProgramFormat
-from mqt.core.qdmi.builtin_driver import open_device
+from mqt.core.qdmi import ProgramFormat, open_ddsim_device
 
 bell_qasm = """OPENQASM 3.1;
 include "stdgates.inc";
@@ -30,7 +29,7 @@ cx q[0], q[1];
 result = measure q;
 """
 
-device = open_device("mqt.ddsim.default", custom1="2")
+device = open_ddsim_device(2)
 job = submit_program(bell_qasm, target=device, program_format=ProgramFormat.QASM3)
 job.wait()
 print(job.get_counts())
@@ -48,35 +47,33 @@ retrieved result when it is needed more than once.
 
 ## Session width
 
-DDSIM supports up to 65,535 qubits. Set the optional device-session `CUSTOM1`
-parameter to a decimal string from `"1"` to `"65535"` before initialization:
+Set the session width to the maximum number of qubits your program needs.
+{py:func}`~mqt.core.qdmi.open_ddsim_device` accepts an integer from 1 to 65,535.
+Omit it to use the configured width, which defaults to 65,535.
 
 ```python
-from mqt.core.qdmi.builtin_driver import open_device
+from mqt.core.qdmi import open_ddsim_device
 
-device = open_device("mqt.ddsim.default", custom1="12")
+device = open_ddsim_device(12)
 ```
 
-The builtin driver applies `custom1` to this device session. The standard
-`mqt.core.qdmi.open_device` passes its parameters to the driver session. The
-same device override works with `QDMIBackend.from_device_id`. The compiler sees
-12 sites instead of the simulator's maximum. Compile for that device before
-submission. The default remains the full simulator capacity. The PennyLane
-`DDSIMDevice` selects the declared wire count when no session `custom1` is
-given.
+Compile for this device so the compiler sees its 12 sites. In C++, call
+`qdmi::openDDSIMDevice(12)` from `qdmi/QDMI.hpp`. PennyLane's `DDSIMDevice` uses
+the number of wires unless you supply a session width override.
 
 For Qiskit primitives, open a suitably sized backend before transpilation, for
 example `DDSIMBackend(num_qubits=12)`. An explicit layout can allocate idle
 qubits up to the target width. Scoping the session limits both target
 construction and this circuit expansion; it does not change physical site IDs.
 
-The width is fixed for the session and independent of other sessions. The C ABI
-expects a NUL-terminated string, with its terminator included in the buffer
-size. Invalid strings and values outside this range return
-`QDMI_ERROR_INVALIDARGUMENT`. Programs that exceed the width fail during
-execution, including dynamic QIR allocations. The bound counts DD wires: QCO
-lifetimes do not reclaim wires. Simulation packages grow only as needed. This
-session parameter is separate from job `CUSTOM1`, which sets the random seed.
+The width is fixed for the session. Programs that exceed it fail during
+execution, including dynamic QIR allocations. The bound counts DD wires. QCO
+lifetimes do not reclaim them. Simulation packages grow only as needed.
+
+In the C ABI, set device-session `CUSTOM1` to the decimal width as a
+NUL-terminated string and include the terminator in the buffer size. Invalid
+strings and values outside the supported range return
+`QDMI_ERROR_INVALIDARGUMENT`. Job `CUSTOM1` sets the random seed.
 
 ## Capabilities
 

@@ -11,8 +11,7 @@
 import pytest
 
 from mqt.core.mlir import OutputFormat, compile_program
-from mqt.core.qdmi import Device, Job, ProgramFormat
-from mqt.core.qdmi.builtin_driver import open_device
+from mqt.core.qdmi import Device, Job, ProgramFormat, open_ddsim_device
 
 PROGRAM = 'OPENQASM 3.0; include "stdgates.inc"; qubit q; bit c; x q; c = measure q;'
 
@@ -24,7 +23,7 @@ def device() -> Device:
     Returns:
         A DDSIM device with one qubit.
     """
-    return open_device("mqt.ddsim.default", custom1="1")
+    return open_ddsim_device(1)
 
 
 def test_single_program_and_indexed_results(device: Device) -> None:
@@ -71,7 +70,7 @@ def test_native_programs_preserve_successful_siblings(device: Device) -> None:
 def test_binary_program_sequence() -> None:
     """A sequence of byte payloads uses the binary submission path."""
     bitcode = compile_program(PROGRAM, output=OutputFormat.QIR_BASE).to_bitcode()
-    device = open_device("mqt.ddsim.default", custom1="1")
+    device = open_ddsim_device(1)
     job = device.submit_job((bitcode, bitcode), ProgramFormat.QIR_BASE_MODULE, 4)
     assert job.wait()
     assert job.get_program(bytes, 1) == bitcode
@@ -80,7 +79,7 @@ def test_binary_program_sequence() -> None:
 
 def test_state_batch_keeps_dense_and_sparse_results_separate() -> None:
     """Programs with different widths retain independent simulation state."""
-    device = open_device("mqt.ddsim.default", custom1="2")
+    device = open_ddsim_device(2)
     two_qubits = 'OPENQASM 3; include "stdgates.inc"; qubit[2] q; x q;'
     job = device.submit_job([PROGRAM, two_qubits], ProgramFormat.QASM3, num_shots=0)
     assert job.wait()

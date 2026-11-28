@@ -7208,8 +7208,7 @@ gphase(0.5);
   auto qco = std::move(*qc).intoQCO();
   ASSERT_TRUE(mlir::succeeded(qco));
 
-  const auto device = llvm::cantFail(qdmi::builtin_driver::openDevice(
-      "mqt.ddsim.default", R"({"custom1":"5"})"));
+  const auto device = llvm::cantFail(qdmi::openDDSIMDevice(5));
   const auto target = llvm::cantFail(compilerTargetFromDevice(device));
   ASSERT_TRUE(mlir::succeeded(qco->compileForTarget(
       TargetEnvironment(target, makePayloadSpecification()))));

@@ -254,10 +254,10 @@ exists:
 
 ```python
 from mqt.core.plugins.pennylane import QDMIDevice
-from mqt.core.qdmi import builtin_driver
+from mqt.core.qdmi import open_ddsim_device
 
 device = QDMIDevice(
-    device=builtin_driver.open_device("mqt.ddsim.default", custom1="2"),
+    device=open_ddsim_device(2),
 )
 ```
 

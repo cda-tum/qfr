@@ -44,8 +44,8 @@ from mqt.core.plugins.qiskit import (
     TranslationError,
     UnsupportedOperationError,
 )
-from mqt.core.qdmi import Job, ProgramFormat, open_device
-from mqt.core.qdmi.builtin_driver import open_device as open_default_device
+from mqt.core.qdmi import Job, ProgramFormat, open_ddsim_device, open_device
+from mqt.core.qdmi.builtin_driver import open_device as open_builtin_device
 from mqt.core.typing import QDMISessionParameters
 
 if TYPE_CHECKING:
@@ -72,7 +72,7 @@ def test_backend_from_device_id_forwards_session_parameters(monkeypatch: pytest.
     def fake_open_device(device_id: str, **session_parameters: object) -> QDMIDevice:
         nonlocal observed
         observed = device_id, session_parameters
-        return open_default_device("mqt.ddsim.default", custom1="1")
+        return open_ddsim_device(1)
 
     monkeypatch.setattr("mqt.core.plugins.qiskit.backend.open_device", fake_open_device)
 
@@ -121,7 +121,7 @@ def test_backend_instantiation(ddsim_backend: QDMIBackend) -> None:
 @pytest.mark.parametrize("device_id", [None, "allocated.device"])
 def test_direct_backend_device_id(device_id: str | None) -> None:
     """Direct construction retains an optional stable ID without opening it again."""
-    backend = QDMIBackend(open_default_device("mqt.ddsim.default", custom1="1"), device_id=device_id)
+    backend = QDMIBackend(open_ddsim_device(1), device_id=device_id)
     assert backend.device_id == device_id
 
 
@@ -464,7 +464,7 @@ def test_sc_target_preserves_placements_and_physical_calibration(unit: str) -> N
             {"name": "measure", "numParameters": 0, "numQubits": 1},
         ],
     }
-    target = CompilerTarget.from_device(open_default_device("mqt.sc.default", device_config=json.dumps(config)))
+    target = CompilerTarget.from_device(open_builtin_device("mqt.sc.default", device_config=json.dumps(config)))
     operations = {operation.name: operation for operation in target.operations}
     assert target.duration_unit is not None
     assert target.duration_unit.unit == unit
@@ -739,7 +739,7 @@ def test_resonator_compilation_uses_native_device_snapshot(monkeypatch: pytest.M
             {"name": "move", "numParameters": 0, "numQubits": 2, "sites": [[1, 0], [2, 0]]},
         ],
     }
-    device = open_default_device("mqt.sc.default", device_config=json.dumps(config))
+    device = open_builtin_device("mqt.sc.default", device_config=json.dumps(config))
     environment = TargetEnvironment(
         CompilerTarget.from_device(device), PayloadSpecification.from_program_format(ProgramFormat.IQM_JSON)
     )

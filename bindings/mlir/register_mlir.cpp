@@ -1125,7 +1125,7 @@ template <class Payload>
         "QIR seed must fit a nonnegative signed 32-bit integer");
   }
   const nb::gil_scoped_release release;
-  auto device = unwrap(qdmi::builtin_driver::openDevice("mqt.ddsim.default"));
+  auto device = unwrap(qdmi::openDDSIMDevice());
   qdmi::JobParameters parameters{.shots = shots};
   if (seed != 0) {
     parameters.custom[0] = static_cast<int>(seed);

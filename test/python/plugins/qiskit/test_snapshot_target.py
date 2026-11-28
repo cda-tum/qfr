@@ -27,7 +27,7 @@ from mqt.core.mlir import (
 )
 from mqt.core.plugins.qiskit import QDMIBackend
 from mqt.core.plugins.qiskit.exceptions import CircuitValidationError, UnsupportedDeviceError, UnsupportedOperationError
-from mqt.core.qdmi import ProgramFormat
+from mqt.core.qdmi import ProgramFormat, open_ddsim_device
 from mqt.core.qdmi.builtin_driver import open_device
 
 
@@ -339,7 +339,7 @@ def test_braket_aliases_global_duration_and_native_validation(monkeypatch: pytes
 
 def test_ddsim_target_names_and_native_mcphase() -> None:
     """The complete target vocabulary preserves Qiskit's variadic phase gate."""
-    backend = QDMIBackend(open_device("mqt.ddsim.default", custom1="4"))
+    backend = QDMIBackend(open_ddsim_device(4))
     assert set(backend.target.operation_names) == {
         "barrier",
         "break_loop",

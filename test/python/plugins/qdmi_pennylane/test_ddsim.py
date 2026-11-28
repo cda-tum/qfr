@@ -28,8 +28,7 @@ from mqt.core.plugins.pennylane import (
     PennyLaneValidationError,
     QDMIDevice,
 )
-from mqt.core.qdmi import Job, ProgramFormat
-from mqt.core.qdmi.builtin_driver import open_device
+from mqt.core.qdmi import Job, ProgramFormat, open_ddsim_device
 
 if TYPE_CHECKING:
     from pennylane.measurements import CountsMP, ExpectationMP, ProbabilityMP, SampleMP, VarianceMP
@@ -145,7 +144,7 @@ def test_public_tape_import_returns_all_declared_wires(wires: list[str] | None, 
     tape = qp.tape.QuantumScript(
         [qp.BasisState([1], "active"), qp.QubitUnitary(np.eye(2), "idle")], [qp.sample(wires=["active"])]
     )
-    device = open_device("mqt.ddsim.default", custom1=str(len(tape.wires if wires is None else wires)))
+    device = open_ddsim_device(len(tape.wires if wires is None else wires))
     program = compile_program(QCProgram.from_pennylane(tape, wires=wires), target=device)
     job = submit_program(program, target=device, num_shots=3)
     assert job.wait()
@@ -173,9 +172,8 @@ def test_terminal_readout_preserves_named_wire_order() -> None:
     """Explicit receiver serialization preserves an asymmetric QNode result."""
     wires = ["idle", "active", "spare"]
     device = QDMIDevice(
-        "mqt.ddsim.default",
+        device=open_ddsim_device(len(wires)),
         wires=wires,
-        session_parameters={"custom1": str(len(wires))},
         program_format=ProgramFormat.QASM3,
     )
 

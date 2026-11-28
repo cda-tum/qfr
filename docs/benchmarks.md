@@ -588,9 +588,9 @@ from fractions import Fraction
 
 from mqt.core.bench import qpe
 from mqt.core.mlir import compile_program, submit_program
-from mqt.core.qdmi.builtin_driver import open_device
+from mqt.core.qdmi import open_ddsim_device
 
-device = open_device("mqt.ddsim.default", custom1="9")
+device = open_ddsim_device(9)
 for method in (qpe.Method.STANDARD, qpe.Method.ITERATIVE):
     phase_estimation = qpe.QPE(qpe.Options(precision=8, phase=Fraction(3, 8), method=method))
     compiled = compile_program(phase_estimation.generate(), target=device)
@@ -651,12 +651,12 @@ for the basic compile-and-submit workflow and {doc}`installation` for setup.
 ```{code-cell} ipython3
 from mqt.core.bench import repeat_until_success
 from mqt.core.mlir import compile_program, submit_program
-from mqt.core.qdmi.builtin_driver import open_device
+from mqt.core.qdmi import open_ddsim_device
 
 rus = repeat_until_success.RepeatUntilSuccess(
     repeat_until_success.Options(data_qubits=4)
 )
-device = open_device("mqt.ddsim.default", custom1="5")
+device = open_ddsim_device(5)
 compiled = compile_program(rus.generate(), target=device)
 job = submit_program(compiled, target=device, num_shots=4096, custom1=17)
 job.wait()

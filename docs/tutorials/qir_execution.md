@@ -26,10 +26,9 @@ from qiskit import QuantumCircuit
 from qiskit.visualization import plot_distribution
 
 from mqt.core.mlir import OutputFormat, QIRProfile, compile_program
-from mqt.core.qdmi import CustomProperty, ProgramFormat
-from mqt.core.qdmi.builtin_driver import open_device
+from mqt.core.qdmi import CustomProperty, ProgramFormat, open_ddsim_device
 
-device = open_device("mqt.ddsim.default", custom1="2")
+device = open_ddsim_device(2)
 shots = 1024
 seed = 17
 ```

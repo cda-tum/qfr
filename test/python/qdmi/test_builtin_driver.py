@@ -19,7 +19,7 @@ from pathlib import Path
 import pytest
 
 from mqt.core.mlir import CompilerTarget, OutputFormat, compile_program
-from mqt.core.qdmi import ProgramFormat, builtin_driver
+from mqt.core.qdmi import ProgramFormat, builtin_driver, open_ddsim_device
 
 
 def test_manifest_registration_and_offline_enumeration(tmp_path: Path) -> None:
@@ -126,13 +126,14 @@ def test_sc_open_device_accepts_runtime_configuration(tmp_path: Path) -> None:
 
 def test_ddsim_session_width_scopes_fresh_devices() -> None:
     """Session capacity must not leak into other sessions or site lists."""
-    small = builtin_driver.open_device("mqt.ddsim.default", custom1="2")
+    small = open_ddsim_device(2)
     assert small.qubits_num() == 2
     assert len(small.sites()) == 2
     assert CompilerTarget.from_device(small).num_sites == 2
-    assert builtin_driver.open_device("mqt.ddsim.default").qubits_num() == 65535
-    with pytest.raises(ValueError, match="Invalid argument"):
-        builtin_driver.open_device("mqt.ddsim.default", custom1="65536")
+    assert open_ddsim_device().qubits_num() == 65535
+    for invalid_width in (-1, 0, 65536):
+        with pytest.raises(ValueError, match="Invalid argument"):
+            open_ddsim_device(invalid_width)
 
 
 def test_seeded_adaptive_qir_ignores_worker_budget() -> None:
@@ -144,9 +145,9 @@ def test_seeded_adaptive_qir_ignores_worker_budget() -> None:
     script = """
 import json
 import sys
-from mqt.core.qdmi import ProgramFormat, builtin_driver
+from mqt.core.qdmi import ProgramFormat, open_ddsim_device
 program = sys.stdin.read()
-device = builtin_driver.open_device("mqt.ddsim.default", custom1="1")
+device = open_ddsim_device(1)
 results = []
 for workers in (0, 4):
     job = device.submit_job(program, ProgramFormat.QIR_ADAPTIVE_STRING, 1024,
@@ -186,7 +187,7 @@ def test_adaptive_qir_histogram_preserves_bit_order() -> None:
         "  %next = add i64 %old, 1\n  store volatile i64 %next, ptr @counter",
         1,
     )
-    device = builtin_driver.open_device("mqt.ddsim.default", custom1="2")
+    device = open_ddsim_device(2)
     results = []
     for capture in (False, True):
         job = device.submit_job(

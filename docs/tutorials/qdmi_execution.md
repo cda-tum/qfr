@@ -29,9 +29,7 @@ import numpy as np
 from qiskit.visualization import plot_distribution
 
 from mqt.core.mlir import compile_program, submit_program
-from mqt.core.qdmi import ProgramFormat
-from mqt.core.qdmi import device_ids
-from mqt.core.qdmi.builtin_driver import open_device
+from mqt.core.qdmi import ProgramFormat, device_ids, open_ddsim_device
 ```
 
 ## Discover a device and inspect its capabilities
@@ -41,7 +39,7 @@ a program. The bundled simulator has the stable ID `mqt.ddsim.default`:
 
 ```{code-cell} ipython3
 print("Registered devices:", device_ids())
-device = open_device("mqt.ddsim.default", custom1="2")
+device = open_ddsim_device(2)
 print("Device:", device.name())
 print("Status:", device.status().name)
 formats = device.supported_program_formats()

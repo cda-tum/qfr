@@ -308,6 +308,18 @@ void registerQDMI(nb::module_& qdmiModule) {
       "Open a client-visible device by stable ID in a fresh session.");
 
   qdmiModule.def(
+      "open_ddsim_device", bindResult(&qdmi::openDDSIMDevice),
+      "num_qubits"_a = std::nullopt, nb::call_guard<nb::gil_scoped_release>(),
+      R"pb(Open an independent DDSIM session through the builtin QDMI driver.
+
+Args:
+    num_qubits: Maximum number of qubits, from 1 to 65,535. None uses the
+        configured device width.
+
+Returns:
+    The opened DDSIM device.)pb");
+
+  qdmiModule.def(
       "device_ids",
       [] {
         return invoke([]() -> llvm::Expected<std::vector<std::string>> {

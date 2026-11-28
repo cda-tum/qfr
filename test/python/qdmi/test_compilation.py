@@ -28,7 +28,7 @@ from mqt.core.mlir import (
     sample,
     submit_program,
 )
-from mqt.core.qdmi import CustomProperty, Job, ProgramFormat, builtin_driver
+from mqt.core.qdmi import CustomProperty, Job, ProgramFormat, open_ddsim_device
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
@@ -46,7 +46,7 @@ def ddsim_device() -> Device:
     Returns:
         A DDSIM device with room for the small circuits and their work qubits.
     """
-    return builtin_driver.open_device("mqt.ddsim.default", custom1="16")
+    return open_ddsim_device(16)
 
 
 @pytest.mark.parametrize("program_format", [ProgramFormat.QASM3, ProgramFormat.QIR_ADAPTIVE_MODULE])
@@ -231,7 +231,7 @@ def test_entry_point_local_bits(width: int, program_format: ProgramFormat) -> No
       {controls}
       result = measure q;
     """
-    device = builtin_driver.open_device("mqt.ddsim.default", custom1=str(width))
+    device = open_ddsim_device(width)
     environment = TargetEnvironment.from_device(device, program_format=program_format)
     compiled = compile_program(source, target=environment)
     job = submit_program(compiled, target=device, num_shots=1)
@@ -385,7 +385,7 @@ def test_repeat_until_success_device_execution(ddsim_device: Device) -> None:
 
 def test_submission_forms() -> None:
     """All forms default to 1024 shots and preserve seeded samples."""
-    device = builtin_driver.open_device("mqt.ddsim.default", custom1="2")
+    device = open_ddsim_device(2)
     program = compile_program(BELL, target=device)
     assert_type(program, CompiledProgram)
     assert isinstance(program, CompiledProgram)
@@ -407,7 +407,7 @@ def test_submission_forms() -> None:
 
 def test_compiled_program_reopens_device() -> None:
     """Compiled programs retain their native payload after the device is reopened."""
-    device = builtin_driver.open_device("mqt.ddsim.default", custom1="2")
+    device = open_ddsim_device(2)
     by_device = compile_program(BELL, target=device)
     by_id = compile_program(BELL, target="mqt.ddsim.default")
     assert by_id.payload == by_device.payload
@@ -416,7 +416,7 @@ def test_compiled_program_reopens_device() -> None:
     with pytest.raises(AttributeError):
         by_id.payload = "changed"  # ty: ignore[invalid-assignment]
     del device
-    job = submit_program(by_device, target=builtin_driver.open_device("mqt.ddsim.default", custom1="2"), num_shots=0)
+    job = submit_program(by_device, target=open_ddsim_device(2), num_shots=0)
     job.wait()
     assert job.get_dense_statevector() == pytest.approx([2**-0.5, 0, 0, 2**-0.5])
 

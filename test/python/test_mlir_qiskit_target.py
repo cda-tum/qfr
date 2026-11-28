@@ -71,7 +71,7 @@ from mqt.core.mlir import (
     serialize_program,
     submit_program,
 )
-from mqt.core.qdmi import ProgramFormat, builtin_driver
+from mqt.core.qdmi import ProgramFormat, open_ddsim_device
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
@@ -226,7 +226,7 @@ def test_compile_program_target_without_measurement() -> None:
 def test_compile_program_explicit_output(target_kind: str, output: OutputFormat, result_type: type) -> None:
     """Execute selected representations independently of the target's native output."""
     if target_kind == "device":
-        target = builtin_driver.open_device("mqt.ddsim.default", custom1="3")
+        target = open_ddsim_device(3)
     elif target_kind == "device_id":
         target = "mqt.ddsim.default"
     else:
@@ -252,9 +252,7 @@ def test_compile_program_explicit_output(target_kind: str, output: OutputFormat,
         program_format = (
             ProgramFormat.QIR_BASE_MODULE if compiled.profile == QIRProfile.BASE else ProgramFormat.QIR_ADAPTIVE_MODULE
         )
-        job = builtin_driver.open_device("mqt.ddsim.default", custom1="2").submit_job(
-            compiled.to_bitcode(), program_format, num_shots=4
-        )
+        job = open_ddsim_device(2).submit_job(compiled.to_bitcode(), program_format, num_shots=4)
         job.wait()
         assert job.get_counts() == {"01": 4}
     else:
@@ -1428,7 +1426,7 @@ def test_sdk_u_preserves_exact_phase(program_format: ProgramFormat, *, controlle
         circuit.append(gate, [0])
     expected = Statevector.from_instruction(circuit).data.tolist()
     circuit.measure_all()
-    device = builtin_driver.open_device("mqt.ddsim.default", custom1=str(circuit.num_qubits))
+    device = open_ddsim_device(circuit.num_qubits)
     job = submit_program(circuit, target=device, program_format=program_format, num_shots=0)
     assert job.wait()
     assert job.get_dense_statevector() == pytest.approx(expected, rel=0, abs=1e-12)
@@ -1451,7 +1449,7 @@ def test_device_executes_controlled_qir_with_exact_phase() -> None:
 
     job = submit_program(
         circuit,
-        target=builtin_driver.open_device("mqt.ddsim.default", custom1="5"),
+        target=open_ddsim_device(5),
         program_format=ProgramFormat.QIR_ADAPTIVE_STRING,
         num_shots=0,
     )
