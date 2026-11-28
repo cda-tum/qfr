@@ -17,6 +17,7 @@ from functools import partial
 from itertools import starmap
 from pathlib import Path
 from threading import Event, Thread
+from time import monotonic
 from typing import assert_type
 
 import numpy as np
@@ -2417,8 +2418,9 @@ def test_native_compilation_releases_gil(tmp_path: Path, mode: str, gil_probe: t
         sys.setswitchinterval(60)
         thread.start()
         start.set()
-        # Repeated calls give the worker thread time to be scheduled.
-        for _ in range(10):
+        # A fast parser can finish several calls before Windows schedules the worker.
+        deadline = monotonic() + 1
+        while monotonic() < deadline:
             if mode == "targetless":
                 compile_program(program, output=OutputFormat.OPENQASM3, copy=True)
             elif mode == "target_output":
