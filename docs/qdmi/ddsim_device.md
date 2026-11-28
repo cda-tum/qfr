@@ -19,7 +19,7 @@ statevector that produced those samples.
 ```{code-cell} ipython3
 from mqt.core.mlir import submit_program
 from mqt.core.qdmi import ProgramFormat
-from mqt.core.qdmi import open_device
+from mqt.core.qdmi.builtin_driver import open_device
 
 bell_qasm = """OPENQASM 3.1;
 include "stdgates.inc";
@@ -30,7 +30,7 @@ cx q[0], q[1];
 result = measure q;
 """
 
-device = open_device("mqt.ddsim.default")
+device = open_device("mqt.ddsim.default", custom1="2")
 job = submit_program(bell_qasm, target=device, program_format=ProgramFormat.QASM3)
 job.wait()
 print(job.get_counts())
@@ -57,8 +57,10 @@ from mqt.core.qdmi.builtin_driver import open_device
 device = open_device("mqt.ddsim.default", custom1="12")
 ```
 
-The same argument works with `QDMIBackend.from_device_id`. The compiler sees 12
-sites instead of the simulator's maximum. Compile for that device before
+The builtin driver applies `custom1` to this device session. The standard
+`mqt.core.qdmi.open_device` passes its parameters to the driver session. The
+same device override works with `QDMIBackend.from_device_id`. The compiler sees
+12 sites instead of the simulator's maximum. Compile for that device before
 submission. The default remains the full simulator capacity. The PennyLane
 `DDSIMDevice` selects the declared wire count when no session `custom1` is
 given.

@@ -20,7 +20,7 @@
 
 #include <cassert>
 #include <complex>
-#include <cstring>
+#include <cstddef>
 #include <filesystem>
 #include <string>
 #include <string_view>
@@ -29,17 +29,16 @@
 
 namespace qdmi_test {
 
-SessionGuard::SessionGuard(const char* qubits) {
+SessionGuard::SessionGuard(const size_t numQubits) {
   auto rc = MQT_DDSIM_QDMI_device_initialize();
   EXPECT_EQ(rc, QDMI_SUCCESS);
   rc = MQT_DDSIM_QDMI_device_session_alloc(&session);
   EXPECT_EQ(rc, QDMI_SUCCESS);
-  if (qubits != nullptr) {
-    EXPECT_EQ(MQT_DDSIM_QDMI_device_session_set_parameter(
-                  session, QDMI_DEVICE_SESSION_PARAMETER_CUSTOM1,
-                  std::strlen(qubits) + 1, qubits),
-              QDMI_SUCCESS);
-  }
+  const auto width = std::to_string(numQubits);
+  EXPECT_EQ(MQT_DDSIM_QDMI_device_session_set_parameter(
+                session, QDMI_DEVICE_SESSION_PARAMETER_CUSTOM1,
+                width.size() + 1, width.c_str()),
+            QDMI_SUCCESS);
   rc = MQT_DDSIM_QDMI_device_session_init(session);
   EXPECT_EQ(rc, QDMI_SUCCESS);
 }

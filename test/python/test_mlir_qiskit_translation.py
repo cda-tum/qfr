@@ -66,7 +66,7 @@ from mqt.core.mlir import (
     simulate,
     submit_program,
 )
-from mqt.core.qdmi import ProgramFormat, builtin_driver, open_device
+from mqt.core.qdmi import ProgramFormat, builtin_driver
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -4287,9 +4287,9 @@ importlib.import_module("mqt.core." + sys.argv[1])
 if sys.argv[1] in {"dd", "bench"}:
     assert "mqt.core._qdmi_discovery" not in sys.modules
 if sys.argv[1] == "qdmi":
-    from mqt.core.qdmi import ProgramFormat, open_device
+    from mqt.core.qdmi import ProgramFormat, builtin_driver
     assert "mqt.core.mlir" not in sys.modules
-    device = open_device("mqt.ddsim.default")
+    device = builtin_driver.open_device("mqt.ddsim.default", custom1="1")
     source = "OPENQASM 3.0; qubit q; bit c = measure q;"
     raw = device.submit_job(source, ProgramFormat.QASM3, num_shots=1)
     assert raw.wait()
@@ -5175,7 +5175,7 @@ def test_compiled_loose_classical_bits_remain_available_to_native_clients() -> N
     circuit = QuantumCircuit(1)
     circuit.add_bits([Clbit()])
     circuit.measure(0, 0)
-    program = compile_program(circuit, target=open_device("mqt.ddsim.default"))
+    program = compile_program(circuit, target=builtin_driver.open_device("mqt.ddsim.default", custom1="1"))
     assert program.result_width == 1
     assert sample(program.payload, shots=1) == {"0": 1}
 
@@ -5232,7 +5232,7 @@ def test_measurement_free_source_submission() -> None:
     """Initialized classical outputs do not require an explicit result layout."""
     circuit = QuantumCircuit(1, 1)
     circuit.x(0)
-    job = submit_program(circuit, target="mqt.ddsim.default", num_shots=3)
+    job = submit_program(circuit, target=builtin_driver.open_device("mqt.ddsim.default", custom1="1"), num_shots=3)
     assert job.wait()
     assert job.get_shots() == ["0"] * 3
 

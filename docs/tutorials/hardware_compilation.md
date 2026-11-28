@@ -33,7 +33,7 @@ from mqt.core.mlir import (
     sample,
     submit_program,
 )
-from mqt.core.qdmi import open_device
+from mqt.core.qdmi.builtin_driver import open_device
 ```
 
 ## Predict the logical result
@@ -328,7 +328,7 @@ the packaged DDSIM device and compile the logical source for its actual
 capabilities:
 
 ```{code-cell} ipython3
-device = open_device("mqt.ddsim.default")
+device = open_device("mqt.ddsim.default", custom1="3")
 compiled = compile_program(source, target=device)
 print(f"Selected program format: {compiled.program_format.name}")
 print(f"Payload type: {type(compiled.payload).__name__}")

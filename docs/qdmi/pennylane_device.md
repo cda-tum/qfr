@@ -257,7 +257,7 @@ from mqt.core.plugins.pennylane import QDMIDevice
 from mqt.core.qdmi import builtin_driver
 
 device = QDMIDevice(
-    device=builtin_driver.open_device("mqt.ddsim.default"),
+    device=builtin_driver.open_device("mqt.ddsim.default", custom1="2"),
 )
 ```
 

@@ -29,6 +29,7 @@ from mqt.core.plugins.pennylane import (
     QDMIDevice,
 )
 from mqt.core.qdmi import Job, ProgramFormat
+from mqt.core.qdmi.builtin_driver import open_device
 
 if TYPE_CHECKING:
     from pennylane.measurements import CountsMP, ExpectationMP, ProbabilityMP, SampleMP, VarianceMP
@@ -144,8 +145,9 @@ def test_public_tape_import_returns_all_declared_wires(wires: list[str] | None, 
     tape = qp.tape.QuantumScript(
         [qp.BasisState([1], "active"), qp.QubitUnitary(np.eye(2), "idle")], [qp.sample(wires=["active"])]
     )
-    program = compile_program(QCProgram.from_pennylane(tape, wires=wires), target="mqt.ddsim.default")
-    job = submit_program(program, target="mqt.ddsim.default", num_shots=3)
+    device = open_device("mqt.ddsim.default", custom1=str(len(tape.wires if wires is None else wires)))
+    program = compile_program(QCProgram.from_pennylane(tape, wires=wires), target=device)
+    job = submit_program(program, target=device, num_shots=3)
     assert job.wait()
     shots = job.get_shots()
     if program.result_layout is not None:
@@ -173,6 +175,7 @@ def test_terminal_readout_preserves_named_wire_order() -> None:
     device = QDMIDevice(
         "mqt.ddsim.default",
         wires=wires,
+        session_parameters={"custom1": str(len(wires))},
         program_format=ProgramFormat.QASM3,
     )
 

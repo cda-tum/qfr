@@ -135,9 +135,9 @@ in a supported format, then submit it:
 
 ```{code-cell} ipython3
 from mqt.core.mlir import submit_program
-from mqt.core.qdmi import open_device
+from mqt.core.qdmi.builtin_driver import open_device
 
-device = open_device("mqt.ddsim.default")
+device = open_device("mqt.ddsim.default", custom1="2")
 compiled = compile_program(received, target=device)
 job = submit_program(compiled, target=device, num_shots=64, custom1=17)
 assert job.wait()

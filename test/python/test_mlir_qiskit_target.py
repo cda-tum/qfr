@@ -71,7 +71,7 @@ from mqt.core.mlir import (
     serialize_program,
     submit_program,
 )
-from mqt.core.qdmi import ProgramFormat, builtin_driver, open_device
+from mqt.core.qdmi import ProgramFormat, builtin_driver
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
@@ -252,7 +252,9 @@ def test_compile_program_explicit_output(target_kind: str, output: OutputFormat,
         program_format = (
             ProgramFormat.QIR_BASE_MODULE if compiled.profile == QIRProfile.BASE else ProgramFormat.QIR_ADAPTIVE_MODULE
         )
-        job = open_device("mqt.ddsim.default").submit_job(compiled.to_bitcode(), program_format, num_shots=4)
+        job = builtin_driver.open_device("mqt.ddsim.default", custom1="2").submit_job(
+            compiled.to_bitcode(), program_format, num_shots=4
+        )
         job.wait()
         assert job.get_counts() == {"01": 4}
     else:
@@ -1448,7 +1450,10 @@ def test_device_executes_controlled_qir_with_exact_phase() -> None:
     expected = Statevector.from_instruction(circuit).data
 
     job = submit_program(
-        circuit, target="mqt.ddsim.default", program_format=ProgramFormat.QIR_ADAPTIVE_STRING, num_shots=0
+        circuit,
+        target=builtin_driver.open_device("mqt.ddsim.default", custom1="5"),
+        program_format=ProgramFormat.QIR_ADAPTIVE_STRING,
+        num_shots=0,
     )
     job.wait()
 

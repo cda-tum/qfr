@@ -120,7 +120,7 @@ TEST(ResultsStatevector, SparseResultsRespectBasisIndexWidth) {
         "attributes #0 = { \"entry_point\" \"qir_profiles\"=\"base_profile\" "
         "\"required_num_qubits\"=\"" +
         std::to_string(width) + "\" }\n";
-    const qdmi_test::SessionGuard session{};
+    const qdmi_test::SessionGuard session{width};
     const qdmi_test::JobGuard job{session.session};
     ASSERT_EQ(qdmi_test::setProgram(job.job, QDMI_PROGRAM_FORMAT_QIRBASESTRING,
                                     program),
@@ -459,7 +459,7 @@ attributes #1 = { "irreversible" }
 
 TEST(ResultsStatevector, SizesDoNotMaterializeUnaddressableVectors) {
   constexpr size_t bits = std::numeric_limits<size_t>::digits;
-  const qdmi_test::SessionGuard session{};
+  const qdmi_test::SessionGuard session{bits};
   const std::array cases{
       std::array<size_t, 4>{
           bits - 6,
@@ -537,7 +537,7 @@ TEST(ResultsStatevector, QIRAdaptiveStringAndBitcodePreserveDynamicState) {
            QDMI_PROGRAM_FORMAT_QIRADAPTIVEMODULE,
        }) {
     SCOPED_TRACE(format);
-    const qdmi_test::SessionGuard session{};
+    const qdmi_test::SessionGuard session{4};
     const qdmi_test::JobGuard job{session.session};
     const auto& program =
         format == QDMI_PROGRAM_FORMAT_QIRADAPTIVESTRING ? text : bitcode;

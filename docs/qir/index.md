@@ -123,9 +123,9 @@ Open DDSIM by its stable device ID and submit the Base program as text:
 
 ```{code-cell} ipython3
 from mqt.core.qdmi import ProgramFormat
-from mqt.core.qdmi import open_device
+from mqt.core.qdmi.builtin_driver import open_device
 
-device = open_device("mqt.ddsim.default")
+device = open_device("mqt.ddsim.default", custom1="2")
 job = device.submit_job(base_llvm, ProgramFormat.QIR_BASE_STRING, num_shots=256, custom1=7)
 assert job.wait()
 counts = job.get_counts()

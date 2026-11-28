@@ -53,7 +53,7 @@ from mqt.core.mlir import (
     simulate,
     submit_program,
 )
-from mqt.core.qdmi import Device, ProgramFormat, open_device
+from mqt.core.qdmi import Device, ProgramFormat
 from mqt.core.qdmi.builtin_driver import open_device as open_builtin_device
 
 requires_qiskit_translation = pytest.mark.skipif(
@@ -762,10 +762,11 @@ def test_compilation_entry_points_forward_mapping_options(output_kind: str, capf
     )
     mapping = MappingOptions(trials=0)
     options = CompilationOptions(mapping=mapping)
-    if output_kind == "submit":
-        compile_call = partial(submit_program, QASM_STRING, target="mqt.ddsim.default", options=options)
-    elif output_kind == "device":
-        compile_call = partial(compile_program, QASM_STRING, target="mqt.ddsim.default", options=options)
+    if output_kind in {"submit", "device"}:
+        device = open_builtin_device("mqt.ddsim.default", custom1="2")
+        compile_call = partial(
+            submit_program if output_kind == "submit" else compile_program, QASM_STRING, target=device, options=options
+        )
     elif output_kind == "typed":
         compile_call = partial(
             compile_program, QASM_STRING, target=target, output=OutputFormat.QIR_BASE, options=options
@@ -791,8 +792,9 @@ while (result) {
 }
 """
     program = QCProgram.from_openqasm_str(source)
+    device = open_builtin_device("mqt.ddsim.default", custom1="1")
     with pytest.raises(ValueError, match=r"scf\.while") as error:
-        submit_program(program, target="mqt.ddsim.default", program_format=ProgramFormat.QIR_BASE_MODULE)
+        submit_program(program, target=device, program_format=ProgramFormat.QIR_BASE_MODULE)
     assert "see current operation" in str(error.value)
     assert "<input>" in str(error.value)
     assert not capfd.readouterr().err
@@ -2060,7 +2062,7 @@ def test_ibm_sc_models_compile(family: str, qubits: int, edges: int) -> None:
 
 def test_compiler_target_from_device_id_forwards_parameters_and_compiles(monkeypatch: pytest.MonkeyPatch) -> None:
     """Forward driver-session options and compile with the returned target."""
-    device = open_device("mqt.ddsim.default")
+    device = open_builtin_device("mqt.ddsim.default", custom1="1")
     calls = []
 
     def capture_open(device_id: str, **parameters: str) -> Device:

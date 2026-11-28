@@ -31,6 +31,7 @@ from mqt.core.qdmi import (
     Job,
     ProgramFormat,
     Session,
+    builtin_driver,
     device_ids,
     is_binary_program_format,
     open_device,
@@ -59,13 +60,17 @@ def test_custom_integer_overflow_preserves_type(ddsim_device: Device, parameter:
 @pytest.fixture
 def ddsim_device() -> Device:
     """Return a local simulator session sized for these binding tests."""
-    return open_device("mqt.ddsim.default", custom1="2")
+    return builtin_driver.open_device("mqt.ddsim.default", custom1="2")
 
 
 @pytest.mark.parametrize("device_id", ["mqt.ddsim.default", "mqt.sc.default"])
 def test_device_catalog(device_id: str) -> None:
     """Read local device metadata and retain its site and operation handles."""
-    device = open_device(device_id, custom1="2") if device_id == "mqt.ddsim.default" else open_device(device_id)
+    if device_id == "mqt.ddsim.default":
+        device = builtin_driver.open_device(device_id, custom1="2")
+        assert device.qubits_num() == 2
+    else:
+        device = open_device(device_id)
     assert device.id == device_id
     assert device.name()
     assert device.version()

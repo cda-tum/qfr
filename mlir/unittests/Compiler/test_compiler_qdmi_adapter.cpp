@@ -184,11 +184,11 @@ TEST(CompilerQDMIAdapterTest, QueriesNamesAndSiteIndicesOncePerSnapshot) {
 }
 
 TEST(CompilerQDMIAdapterTest, InfersDDSIMTargetFacts) {
-  const auto device =
-      llvm::cantFail(qdmi::Session::openDevice("mqt.ddsim.default"));
+  const auto device = llvm::cantFail(qdmi::builtin_driver::openDevice(
+      "mqt.ddsim.default", R"({"custom1":"7"})"));
   const auto target = llvm::cantFail(mlir::compilerTargetFromDevice(device));
 
-  EXPECT_EQ(target.numSites(), 65535);
+  EXPECT_EQ(target.numSites(), 7);
   EXPECT_EQ(target.connectivityKind(),
             CompilerTarget::Connectivity::Kind::AllToAll);
   EXPECT_EQ(target.nativeOperationsKind(),
@@ -1667,8 +1667,8 @@ TEST(CompilerQDMIAdapterTest, ReconstructsTerminalReceiverReadout) {
   EXPECT_EQ(compiled->payload().find("output "), std::string::npos);
   EXPECT_EQ(compiled->payload().find("= \""), std::string::npos);
   EXPECT_NE(compiled->payload().find("x $2;"), std::string::npos);
-  const auto device =
-      llvm::cantFail(qdmi::Session::openDevice("mqt.ddsim.default"));
+  const auto device = llvm::cantFail(qdmi::builtin_driver::openDevice(
+      "mqt.ddsim.default", R"({"custom1":"3"})"));
   auto job = llvm::cantFail(device.submitJob(
       compiled->payload(), QDMI_PROGRAM_FORMAT_QASM3, {.shots = 8}));
   ASSERT_TRUE(llvm::cantFail(job.wait()));

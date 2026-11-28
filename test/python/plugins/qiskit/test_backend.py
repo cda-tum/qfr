@@ -72,7 +72,7 @@ def test_backend_from_device_id_forwards_session_parameters(monkeypatch: pytest.
     def fake_open_device(device_id: str, **session_parameters: object) -> QDMIDevice:
         nonlocal observed
         observed = device_id, session_parameters
-        return open_device("mqt.ddsim.default")
+        return open_default_device("mqt.ddsim.default", custom1="1")
 
     monkeypatch.setattr("mqt.core.plugins.qiskit.backend.open_device", fake_open_device)
 
@@ -121,7 +121,7 @@ def test_backend_instantiation(ddsim_backend: QDMIBackend) -> None:
 @pytest.mark.parametrize("device_id", [None, "allocated.device"])
 def test_direct_backend_device_id(device_id: str | None) -> None:
     """Direct construction retains an optional stable ID without opening it again."""
-    backend = QDMIBackend(open_device("mqt.ddsim.default"), device_id=device_id)
+    backend = QDMIBackend(open_default_device("mqt.ddsim.default", custom1="1"), device_id=device_id)
     assert backend.device_id == device_id
 
 

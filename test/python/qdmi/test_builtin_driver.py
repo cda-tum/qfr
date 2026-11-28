@@ -146,7 +146,7 @@ import json
 import sys
 from mqt.core.qdmi import ProgramFormat, builtin_driver
 program = sys.stdin.read()
-device = builtin_driver.open_device("mqt.ddsim.default")
+device = builtin_driver.open_device("mqt.ddsim.default", custom1="1")
 results = []
 for workers in (0, 4):
     job = device.submit_job(program, ProgramFormat.QIR_ADAPTIVE_STRING, 1024,
@@ -186,7 +186,7 @@ def test_adaptive_qir_histogram_preserves_bit_order() -> None:
         "  %next = add i64 %old, 1\n  store volatile i64 %next, ptr @counter",
         1,
     )
-    device = builtin_driver.open_device("mqt.ddsim.default")
+    device = builtin_driver.open_device("mqt.ddsim.default", custom1="2")
     results = []
     for capture in (False, True):
         job = device.submit_job(
