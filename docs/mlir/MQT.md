@@ -29,11 +29,10 @@ reproducers retain the effective value as input metadata.
 
 ## Staged target compilation
 
-`mqt.target_env` holds the environment used by target-dependent passes. When
-`mqt-target-prepare` selects a smaller routing target, it saves the original
-`#mqt.target_env` as `mqt.target_compilation_original_env`.
-`mqt-target-finalize` restores the physical environment and removes that
-attribute. Attaching another environment also discards the saved value. See
+`mqt.target_env` holds the physical target and payload specification. When
+`mqt-target-prepare` restricts placement to a subset of sites, its
+`routing_target` field describes the target used by the compilation passes.
+`mqt-target-finalize` clears that field for execution. See
 {doc}`target_compilation` for the pass sequence.
 
 ## Passes

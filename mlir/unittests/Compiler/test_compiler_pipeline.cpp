@@ -6240,7 +6240,6 @@ TEST_F(CompilerPipelineTest, StagedPreparationRetainsIdleSourceWireOrder) {
   ASSERT_TRUE(sourceCount);
   EXPECT_EQ(sourceCount.getInt(), 4);
 
-  EXPECT_FALSE(moduleOp->hasAttr(mlir::mqt::ORIGINAL_TARGET_ENV_ATTR));
   const auto prepared = program->str();
   EXPECT_TRUE(failed(
       program->runPassPipeline("mqt-target-prepare", {}, nullptr, true)));
@@ -6258,7 +6257,6 @@ TEST_F(CompilerPipelineTest, StagedPreparationRetainsIdleSourceWireOrder) {
   auto site = x.getQubitIn().getDefiningOp<qco::StaticOp>();
   ASSERT_TRUE(site);
   EXPECT_EQ(layout->initial[1], site.getIndex());
-  EXPECT_FALSE(moduleOp->hasAttr(mlir::mqt::ORIGINAL_TARGET_ENV_ATTR));
   EXPECT_EQ(program->str().find("source_qubit_"), std::string::npos);
 }
 
@@ -6288,8 +6286,11 @@ TEST_F(CompilerPipelineTest, StagedCompilationRestoresExecutionTarget) {
       program->runPassPipeline("mqt-target-prepare", {}, &environment, true)));
   const auto original =
       environment.materialize(*program->module().getContext());
-  EXPECT_EQ(program->module()->getAttr(mlir::mqt::ORIGINAL_TARGET_ENV_ATTR),
-            original);
+  const auto staged =
+      program->module()->getAttrOfType<mlir::mqt::TargetEnvAttr>(
+          mlir::mqt::TargetEnvAttr::name);
+  ASSERT_TRUE(staged);
+  EXPECT_EQ(staged.getCompilationTarget(), original.getCompilationTarget());
   const TargetEnvironmentAnalysis prepared(program->module());
   ASSERT_TRUE(prepared);
   EXPECT_EQ(prepared.environment().target().numSites(), 2);
@@ -6297,8 +6298,7 @@ TEST_F(CompilerPipelineTest, StagedCompilationRestoresExecutionTarget) {
   auto unplaced = program->copy();
   EXPECT_TRUE(failed(
       unplaced.runPassPipeline("mqt-target-finalize", {}, nullptr, true)));
-  EXPECT_EQ(unplaced.module()->getAttr(mlir::mqt::ORIGINAL_TARGET_ENV_ATTR),
-            original);
+  EXPECT_EQ(unplaced.module()->getAttr(mlir::mqt::TargetEnvAttr::name), staged);
 
   auto replayed = QCOProgram::fromMLIRString(program->str());
   MQT_ASSERT_SUCCESS(replayed);
@@ -6308,7 +6308,6 @@ TEST_F(CompilerPipelineTest, StagedCompilationRestoresExecutionTarget) {
   auto moduleOp = replayed->module();
   EXPECT_EQ(moduleOp->getAttr(mlir::mqt::TargetEnvAttr::name),
             environment.materialize(*moduleOp.getContext()));
-  EXPECT_FALSE(moduleOp->hasAttr(mlir::mqt::ORIGINAL_TARGET_ENV_ATTR));
   EXPECT_TRUE(succeeded(verify(moduleOp)));
 }
 
@@ -6327,14 +6326,17 @@ TEST_F(CompilerPipelineTest, ExplicitRetargetAbandonsStagedTargetRestoration) {
   const TargetEnvironment original(originalTarget, makePayloadSpecification());
   ASSERT_TRUE(succeeded(
       program->runPassPipeline("mqt-target-prepare", {}, &original, true)));
-  ASSERT_TRUE(program->module()->hasAttr(mlir::mqt::ORIGINAL_TARGET_ENV_ATTR));
+  ASSERT_EQ(TargetEnvironmentAnalysis(program->module())
+                .environment()
+                .target()
+                .numSites(),
+            1);
   const auto target = llvm::cantFail(
       CompilerTarget::create(1, CompilerTarget::Connectivity::allToAll(),
                              CompilerTarget::NativeOperations::unrestricted()));
   const TargetEnvironment replacement(target, makePayloadSpecification());
   ASSERT_TRUE(succeeded(
       program->runPassPipeline("place-qubits", {}, &replacement, true)));
-  EXPECT_FALSE(program->module()->hasAttr(mlir::mqt::ORIGINAL_TARGET_ENV_ATTR));
   ASSERT_TRUE(succeeded(
       program->runPassPipeline("mqt-target-finalize", {}, nullptr, true)));
   EXPECT_EQ(program->module()->getAttr(mlir::mqt::TargetEnvAttr::name),

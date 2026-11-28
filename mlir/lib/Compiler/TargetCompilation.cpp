@@ -235,6 +235,23 @@ createTargetCompilationEnvironment(ModuleOp moduleOp,
              : environment;
 }
 
+// Keep the physical target and payload on the module while passes route.
+static llvm::Expected<TargetEnvironment>
+attachRoutingTarget(ModuleOp moduleOp, const TargetEnvironment& physical,
+                    mqt::TargetEnvAttr original) {
+  auto routing = createRoutingTarget(moduleOp, physical.target());
+  if (!routing) {
+    return routing.takeError();
+  }
+  if (!*routing) {
+    return physical;
+  }
+  moduleOp->setAttr(mqt::TargetEnvAttr::name,
+                    original.withRoutingTarget(
+                        (*routing)->materialize(*moduleOp.getContext())));
+  return TargetEnvironment(**routing, physical.payloadSpecification());
+}
+
 /// Retain source order before cleanup removes idle inputs or shrinks tensors.
 static LogicalResult prepareLayout(ModuleOp moduleOp,
                                    const TargetEnvironment& environment) {
@@ -473,7 +490,9 @@ public:
 protected:
   void runOnOperation() override {
     auto moduleOp = getOperation();
-    if (moduleOp->hasAttr(mqt::ORIGINAL_TARGET_ENV_ATTR)) {
+    const auto original =
+        moduleOp->getAttrOfType<mqt::TargetEnvAttr>(mqt::TargetEnvAttr::name);
+    if (original && original.getRoutingTarget()) {
       moduleOp.emitError("target compilation is already prepared");
       signalPassFailure();
       return;
@@ -485,32 +504,20 @@ protected:
       signalPassFailure();
       return;
     }
-    const auto& physical = analysis.environment();
-    auto routing = createRoutingTarget(moduleOp, physical.target());
-    if (!routing) {
-      moduleOp.emitError() << llvm::toString(routing.takeError());
+    auto working =
+        attachRoutingTarget(moduleOp, analysis.environment(), original);
+    if (!working) {
+      moduleOp.emitError() << llvm::toString(working.takeError());
       signalPassFailure();
       return;
     }
-    auto original = *routing ? moduleOp->getAttrOfType<mqt::TargetEnvAttr>(
-                                   mqt::TargetEnvAttr::name)
-                             : mqt::TargetEnvAttr{};
     OpPassManager pm(ModuleOp::getOperationName());
     pm.addPass(std::make_unique<PrepareTargetCompilationPass>(
-        TargetEnvironment(routing->value_or(physical.target()),
-                          physical.payloadSpecification()),
-        false, MappingOptions{},
-        original ? TargetSource::Explicit : TargetSource::Attached));
+        *working, false, MappingOptions{}, TargetSource::Attached));
     populateTargetPreparationCleanup(pm);
     if (failed(runPipeline(pm, moduleOp))) {
-      if (original) {
-        moduleOp->setAttr(mqt::TargetEnvAttr::name, original);
-      }
+      moduleOp->setAttr(mqt::TargetEnvAttr::name, original);
       signalPassFailure();
-      return;
-    }
-    if (original) {
-      moduleOp->setAttr(mqt::ORIGINAL_TARGET_ENV_ATTR, original);
     }
   }
 };
@@ -539,25 +546,17 @@ public:
 protected:
   void runOnOperation() override {
     auto moduleOp = getOperation();
-    auto original = moduleOp->getAttrOfType<mqt::TargetEnvAttr>(
-        mqt::ORIGINAL_TARGET_ENV_ATTR);
-    if (original && original != moduleOp->getAttr(mqt::TargetEnvAttr::name)) {
-      if (auto environment = TargetEnvironment::create(original);
-          !environment) {
-        moduleOp.emitError() << llvm::toString(environment.takeError());
-        signalPassFailure();
-        return;
-      }
-    }
+    const auto environment =
+        moduleOp->getAttrOfType<mqt::TargetEnvAttr>(mqt::TargetEnvAttr::name);
     OpPassManager pm(ModuleOp::getOperationName());
     qco::populateTargetNativeSynthesisPipeline(pm);
     if (failed(runPipeline(pm, moduleOp))) {
       signalPassFailure();
       return;
     }
-    if (original) {
-      moduleOp->setAttr(mqt::TargetEnvAttr::name, original);
-      moduleOp->removeAttr(mqt::ORIGINAL_TARGET_ENV_ATTR);
+    if (environment && environment.getRoutingTarget()) {
+      moduleOp->setAttr(mqt::TargetEnvAttr::name,
+                        environment.withRoutingTarget({}));
     }
   }
 };
@@ -736,16 +735,15 @@ protected:
       signalPassFailure();
       return;
     }
-    const auto& physical = analysis.environment();
-    auto routing = createRoutingTarget(moduleOp, physical.target());
-    if (!routing) {
-      moduleOp.emitError() << llvm::toString(routing.takeError());
+    const auto original =
+        moduleOp->getAttrOfType<mqt::TargetEnvAttr>(mqt::TargetEnvAttr::name);
+    auto working =
+        attachRoutingTarget(moduleOp, analysis.environment(), original);
+    if (!working) {
+      moduleOp.emitError() << llvm::toString(working.takeError());
       signalPassFailure();
       return;
     }
-    auto original = *routing ? moduleOp->getAttrOfType<mqt::TargetEnvAttr>(
-                                   mqt::TargetEnvAttr::name)
-                             : mqt::TargetEnvAttr{};
     const MappingOptions mapping{
         .trials = trials,
         .iterations = iterations,
@@ -753,19 +751,15 @@ protected:
         .searchMemoryLimit = searchMemoryLimit,
     };
     OpPassManager pm(ModuleOp::getOperationName());
-    const TargetEnvironment working(routing->value_or(physical.target()),
-                                    physical.payloadSpecification());
-    const auto source =
-        original ? TargetSource::Explicit : TargetSource::Attached;
-    if (working.target().hasDeviceConstraints()) {
-      populateTargetCompilationPipeline(pm, working, mapping, source);
+    if (working->target().hasDeviceConstraints()) {
+      populateTargetCompilationPipeline(pm, *working, mapping,
+                                        TargetSource::Attached);
     } else {
-      populateTargetSynthesisPipeline(pm, working, mapping, source);
+      populateTargetSynthesisPipeline(pm, *working, mapping,
+                                      TargetSource::Attached);
     }
     const auto result = runPipeline(pm, moduleOp);
-    if (original) {
-      moduleOp->setAttr(mqt::TargetEnvAttr::name, original);
-    }
+    moduleOp->setAttr(mqt::TargetEnvAttr::name, original);
     if (failed(result)) {
       signalPassFailure();
     }
