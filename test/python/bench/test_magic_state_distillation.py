@@ -14,8 +14,7 @@ import pytest
 
 from mqt.core.bench import magic_state_distillation
 from mqt.core.mlir import sample, submit_program
-from mqt.core.qdmi import ProgramFormat
-from mqt.core.qdmi.builtin_driver import open_device
+from mqt.core.qdmi import ProgramFormat, open_ddsim_device
 
 
 def test_distillation_direct_sampling() -> None:
@@ -28,7 +27,7 @@ def test_distillation_direct_sampling() -> None:
 def test_distillation_ddsim(program_format: ProgramFormat | None) -> None:
     """Compile and execute the same circuit through both DDSIM payload paths."""
     benchmark = magic_state_distillation.MagicStateDistillation()
-    device = open_device("mqt.ddsim.default", custom1="5")
+    device = open_ddsim_device(5)
     job = submit_program(benchmark.generate(), target=device, program_format=program_format, num_shots=16, custom1=17)
     assert job.program_format == (ProgramFormat.QASM3 if program_format is None else program_format)
     job.wait()

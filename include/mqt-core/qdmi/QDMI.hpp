@@ -544,6 +544,13 @@ llvm::Error addManifest(const std::filesystem::path& path);
     const std::optional<std::filesystem::path>& driverPath = std::nullopt);
 } // namespace builtin_driver
 
+/// Open an independent DDSIM session through the builtin QDMI driver.
+///
+/// @param numQubits Maximum number of qubits, from 1 to 65,535. Omit to use
+/// the configured device width.
+[[nodiscard]] llvm::Expected<Device>
+openDDSIMDevice(std::optional<int64_t> numQubits = std::nullopt);
+
 /// One initialized session with a QDMI driver.
 ///
 /// Devices and jobs retain the session and its driver library.

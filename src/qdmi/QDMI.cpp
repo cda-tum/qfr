@@ -23,6 +23,7 @@
 #include "llvm/Support/Error.h"
 #include "llvm/Support/ErrorHandling.h"
 #include "llvm/Support/FormatVariadic.h"
+#include "llvm/Support/JSON.h"
 #include "llvm/Support/Process.h"
 #include "llvm/Support/raw_ostream.h"
 
@@ -534,6 +535,16 @@ Expected<Device> builtin_driver::openDevice(
                            "A targeted QDMI session returned a null device");
   }
   return Device{device, std::move(owner)};
+}
+
+Expected<Device> openDDSIMDevice(std::optional<int64_t> numQubits) {
+  std::string overrides;
+  if (numQubits) {
+    const llvm::json::Value config =
+        llvm::json::Object{{"custom1", std::to_string(*numQubits)}};
+    overrides = llvm::formatv("{0}", config).str();
+  }
+  return builtin_driver::openDevice("mqt.ddsim.default", overrides);
 }
 
 void detail::JobDeleter::operator()(QDMI_Job_impl_d* const job) const {

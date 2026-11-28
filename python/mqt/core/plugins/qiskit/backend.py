@@ -18,6 +18,7 @@ __lazy_modules__ = {
     "mqt.core.mlir._qdmi",
     "mqt.core.plugins.qiskit.exceptions",
     "mqt.core.plugins.qiskit.job",
+    "mqt.core.qdmi",
     "mqt.core.qdmi.builtin_driver",
     "numbers",
     "qiskit.circuit",
@@ -69,6 +70,7 @@ from mqt.core.plugins.qiskit.exceptions import (
     UnsupportedOperationError,
 )
 from mqt.core.plugins.qiskit.job import QDMIJob
+from mqt.core.qdmi import open_ddsim_device
 from mqt.core.qdmi.builtin_driver import open_device
 
 if TYPE_CHECKING:
@@ -717,10 +719,8 @@ class DDSIMBackend(QDMIBackend):
 
     def __init__(self, num_qubits: int | None = None) -> None:
         """Create a sampling backend with its own QDMI session."""
-        super().__init__(
-            open_device("mqt.ddsim.default", custom1=None if num_qubits is None else str(num_qubits)),
-            device_id="mqt.ddsim.default",
-        )
+        device = open_ddsim_device(num_qubits)
+        super().__init__(device, device_id=device.id)
 
     @classmethod
     def _default_options(cls) -> Options:

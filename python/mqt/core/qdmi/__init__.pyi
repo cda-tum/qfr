@@ -66,6 +66,17 @@ def open_device(
 ) -> Device:
     """Open a client-visible device by stable ID in a fresh session."""
 
+def open_ddsim_device(num_qubits: int | None = None) -> Device:
+    """Open an independent DDSIM session through the builtin QDMI driver.
+
+    Args:
+        num_qubits: Maximum number of qubits, from 1 to 65,535. None uses the
+            configured device width.
+
+    Returns:
+        The opened DDSIM device.
+    """
+
 def device_ids() -> list[str]:
     """Return the stable IDs visible to a fresh QDMI driver session."""
 

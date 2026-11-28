@@ -37,6 +37,7 @@
 #include "mqt/Dialect/QTensor/IR/QTensorOps.h"
 #include "mqt/Support/Passes.h"
 #include "mqt/Support/RandomSeed.h"
+#include "qdmi/QDMI.hpp"
 
 #include "ExactUnitaryTest.h"
 #include "Support/IRVerification.h"
@@ -7207,8 +7208,8 @@ gphase(0.5);
   auto qco = std::move(*qc).intoQCO();
   ASSERT_TRUE(mlir::succeeded(qco));
 
-  const auto target =
-      llvm::cantFail(compilerTargetFromDeviceId("mqt.ddsim.default"));
+  const auto device = llvm::cantFail(qdmi::openDDSIMDevice(5));
+  const auto target = llvm::cantFail(compilerTargetFromDevice(device));
   ASSERT_TRUE(mlir::succeeded(qco->compileForTarget(
       TargetEnvironment(target, makePayloadSpecification()))));
 
