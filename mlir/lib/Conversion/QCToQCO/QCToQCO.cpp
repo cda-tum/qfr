@@ -56,7 +56,6 @@
 #include <cassert>
 #include <cstddef>
 #include <cstdint>
-#include <map>
 #include <optional>
 #include <tuple>
 #include <utility>
@@ -99,9 +98,15 @@ enum class AllocationMode : std::uint8_t {
 struct LoweringState {
   /// Original quantum arguments, retained while signatures are rewritten.
   DenseMap<Operation*, SmallVector<Value>> functionQubitArguments;
+  struct SlotCapture {
+    RegisterId reg;
+    int64_t position;
+    Value index;
+  };
   struct StructuredValues {
     SmallVector<Value> qubits;
     SmallVector<RegisterId> registers;
+    SmallVector<SlotCapture> slots;
   };
 
   /// Per-region map from original QC qubit reference to its latest QCO SSA
@@ -142,15 +147,6 @@ struct LoweringState {
 
   /// Original QC capture order for source and converted structured operations.
   DenseMap<Operation*, StructuredValues> structuredValues;
-
-  /// Register slots a structured operation captures as single qubits because
-  /// its regions only access them through constant indices.
-  struct SlotCapture {
-    RegisterId reg;
-    int64_t position;
-    Value index;
-  };
-  DenseMap<Operation*, SmallVector<SlotCapture>> structuredSlots;
 
   /// The qubit allocation mode used in the module
   AllocationMode allocationMode = AllocationMode::Unset;
@@ -317,24 +313,6 @@ resolveMappedQubits(LoweringState& state, Operation* anchor,
   });
 }
 
-/// Updates mappings for matching QC and QCO qubit ranges.
-template <typename QcRange, typename QcoRange>
-static void assignMappedQubits(LoweringState& state, Operation* anchor,
-                               const QcRange& qcQubits, QcoRange qcoQubits) {
-  for (auto [qcQubit, qcoQubit] : llvm::zip_equal(qcQubits, qcoQubits)) {
-    assignMappedQubit(state, anchor, qcQubit, qcoQubit);
-  }
-}
-
-/// Updates mappings for matching QC memref and QTensor ranges.
-template <typename QcRange, typename QcoRange>
-static void assignMappedTensors(LoweringState& state, Operation* anchor,
-                                const QcRange& registers, QcoRange tensors) {
-  for (auto [reg, tensor] : llvm::zip_equal(registers, tensors)) {
-    assignMappedTensor(state, anchor, reg, tensor);
-  }
-}
-
 /// Returns the structured parent whose quantum values a terminator yields.
 [[nodiscard]] static Operation* structuredValueOwner(Operation* operation) {
   if (isa<scf::YieldOp, scf::ConditionOp>(operation)) {
@@ -343,19 +321,64 @@ static void assignMappedTensors(LoweringState& state, Operation* anchor,
   return operation;
 }
 
-/// Seeds region-local QCO mappings for structured-control-flow block arguments.
-static void seedRegionMappings(LoweringState& state, Region& region,
-                               ValueRange qcQubits,
-                               ArrayRef<RegisterId> registers,
-                               ValueRange qcoQubits, ValueRange tensors) {
-  auto& qubitMap = state.qubitMap[&region];
-  for (auto [qcQubit, qcoQubit] : llvm::zip_equal(qcQubits, qcoQubits)) {
-    qubitMap[qcQubit] = qcoQubit;
+/// Bind the appended quantum operands in the same order as resolveAllValues.
+static void bindCaptures(LoweringState& state, Region* region,
+                         const LoweringState::StructuredValues& captures,
+                         ValueRange values) {
+  auto& tensors = state.tensorMap[region];
+  auto& qubits = state.qubitMap[region];
+  for (auto reg : captures.registers) {
+    tensors[reg] = values.front();
+    values = values.drop_front();
   }
-  auto& tensorMap = state.tensorMap[&region];
-  for (auto [reg, tensor] : llvm::zip_equal(registers, tensors)) {
-    tensorMap[reg] = tensor;
+  for (const auto& slot : captures.slots) {
+    state.openSlots[{region, slot.reg}][slot.position] = {
+        .index = slot.index,
+        .qubit = values.front(),
+    };
+    values = values.drop_front();
   }
+  for (auto [ref, value] : llvm::zip_equal(captures.qubits, values)) {
+    qubits[ref] = value;
+  }
+}
+
+/// Keep the capture layout for the replacement operation's terminators.
+static const LoweringState::StructuredValues&
+bindStructuredResults(LoweringState& state, Operation* source,
+                      Operation* replacement, ValueRange results) {
+  auto it = state.structuredValues.find(source);
+  auto captures = std::move(it->second);
+  state.structuredValues.erase(it);
+  bindCaptures(state, source->getParentRegion(), captures, results);
+  return state.structuredValues.try_emplace(replacement, std::move(captures))
+      .first->second;
+}
+
+/// Extract a register qubit and retain the tensor with that slot open.
+static Value extractQubit(LoweringState& state, Operation* anchor,
+                          RegisterId reg, Value index, OpBuilder& builder) {
+  auto extract = qtensor::ExtractOp::create(
+      builder, anchor->getLoc(), lookupMappedTensor(state, anchor, reg), index);
+  assignMappedTensor(state, anchor, reg, extract.getOutTensor());
+  return extract.getResult();
+}
+
+/// Reuse an open slot or extract it with an index visible at the anchor.
+static LoweringState::RegisterQubit& openSlot(LoweringState& state,
+                                              Operation* anchor, RegisterId reg,
+                                              int64_t position, Value index,
+                                              OpBuilder& builder) {
+  auto& slot = state.openSlots[{tensorRegion(state, anchor), reg}][position];
+  if (!slot.qubit) {
+    if (!index) {
+      index =
+          arith::ConstantIndexOp::create(builder, anchor->getLoc(), position);
+    }
+    slot.index = index;
+    slot.qubit = extractQubit(state, anchor, reg, slot.index, builder);
+  }
+  return slot;
 }
 
 /// QCO operands and register provenance materialized for a QC op.
@@ -394,25 +417,12 @@ materializeQubits(LoweringState& state, Operation* anchor, ValueRange qcQubits,
 
     const auto access = accessIt->second;
     const auto constant = getConstantIntValue(access.index);
-    if (constant) {
-      auto& slots = state.openSlots[{tensorRegion(state, anchor), access.reg}];
-      if (const auto* slot = slots.find(*constant); slot != slots.end()) {
-        materialized.values.push_back(slot->second.qubit);
-        materialized.accesses.emplace_back(access);
-        continue;
-      }
-    }
-    auto tensor = lookupMappedTensor(state, anchor, access.reg);
-    auto extract = qtensor::ExtractOp::create(rewriter, anchor->getLoc(),
-                                              tensor, access.index);
-    assignMappedTensor(state, anchor, access.reg, extract.getOutTensor());
-    if (constant) {
-      state.openSlots[{tensorRegion(state, anchor), access.reg}][*constant] = {
-          .index = access.index,
-          .qubit = extract.getResult(),
-      };
-    }
-    materialized.values.push_back(extract.getResult());
+    auto qubit = constant ? openSlot(state, anchor, access.reg, *constant,
+                                     access.index, rewriter)
+                                .qubit
+                          : extractQubit(state, anchor, access.reg,
+                                         access.index, rewriter);
+    materialized.values.push_back(qubit);
     materialized.accesses.emplace_back(access);
   }
 
@@ -451,55 +461,26 @@ static void commitQubits(LoweringState& state, Operation* anchor,
 [[nodiscard]] static SmallVector<Value>
 resolveAllValues(LoweringState& state, Operation* anchor, OpBuilder& builder) {
   auto* owner = structuredValueOwner(anchor);
-  const auto& [qcQubits, registers] =
-      state.structuredValues.find(owner)->second;
-  if (auto it = state.structuredSlots.find(owner);
-      it != state.structuredSlots.end() && owner == anchor) {
-    // Slots found only inside the regions need an index valid outside them.
-    for (auto& slot : it->second) {
-      if (!slot.index) {
-        slot.index = arith::ConstantIndexOp::create(builder, anchor->getLoc(),
-                                                    slot.position);
-      }
+  auto& captures = state.structuredValues.find(owner)->second;
+  SmallVector<Value> values;
+  for (auto reg : captures.registers) {
+    values.push_back(flushTensor(state, anchor, reg, builder));
+  }
+  for (auto& slot : captures.slots) {
+    auto& entry =
+        openSlot(state, anchor, slot.reg, slot.position, slot.index, builder);
+    slot.index = entry.index;
+    values.push_back(entry.qubit);
+  }
+  for (auto qubit : captures.qubits) {
+    values.push_back(lookupMappedQubit(state, anchor, qubit));
+  }
+  if (owner != anchor) {
+    for (const auto& slot : captures.slots) {
+      state.openSlots.erase({anchor->getParentRegion(), slot.reg});
     }
   }
-  const auto slots = state.structuredSlots.lookup(owner);
-
-  SmallVector<Value> qcoTargets;
-  qcoTargets.reserve(registers.size() + slots.size() + qcQubits.size());
-  for (auto reg : registers) {
-    qcoTargets.push_back(flushTensor(state, anchor, reg, builder));
-  }
-  // The structured operation consumes the slot; its results reopen it.
-  for (const auto& slot : slots) {
-    auto& open = state.openSlots[{tensorRegion(state, anchor), slot.reg}];
-    if (auto* entry = open.find(slot.position); entry != open.end()) {
-      qcoTargets.push_back(entry->second.qubit);
-      open.erase(entry);
-      continue;
-    }
-    auto extract = qtensor::ExtractOp::create(
-        builder, anchor->getLoc(), lookupMappedTensor(state, anchor, slot.reg),
-        slot.index);
-    assignMappedTensor(state, anchor, slot.reg, extract.getOutTensor());
-    qcoTargets.push_back(extract.getResult());
-  }
-  for (auto qubit : qcQubits) {
-    qcoTargets.push_back(lookupMappedQubit(state, anchor, qubit));
-  }
-  return qcoTargets;
-}
-
-/// Reopens captured slots with the values a structured operation produced.
-static void openSlotValues(LoweringState& state, Region* region,
-                           ArrayRef<LoweringState::SlotCapture> slots,
-                           ValueRange values) {
-  for (auto [slot, value] : llvm::zip_equal(slots, values)) {
-    state.openSlots[{region, slot.reg}][slot.position] = {
-        .index = slot.index,
-        .qubit = value,
-    };
-  }
+  return values;
 }
 
 /// Hoist static qubit references into their function's entry block and keep
@@ -960,89 +941,96 @@ collectRegisterAccesses(ModuleOp moduleOp, LoweringState& state) {
 /// Classify captures using the register bindings live at this operation.
 static bool collectStructuredCaptures(Operation* operation,
                                       LoweringState& state) {
-  SetVector<Value> captures;
-  getUsedValuesDefinedAbove(operation->getRegions(), captures);
-
-  SmallVector<Value> qubits;
-  SetVector<RegisterId> registers;
-  for (auto value : captures) {
-    if (const auto access = state.registerAccesses.find(value);
+  struct RegisterUses {
+    llvm::MapVector<int64_t, Value> positions;
+    size_t uses = 0;
+    bool needsTensor = false;
+  };
+  llvm::MapVector<RegisterId, RegisterUses> registers;
+  SetVector<Value> qubits;
+  visitUsedValuesDefinedAbove(operation->getRegions(), [&](OpOperand* use) {
+    auto value = use->get();
+    RegisterId reg;
+    Value index;
+    if (auto access = state.registerAccesses.find(value);
         access != state.registerAccesses.end()) {
-      registers.insert(access->second.reg);
-      continue;
+      reg = access->second.reg;
+      index = access->second.index;
+    } else if (isQubitMemrefType(value.getType())) {
+      reg = lookupRegisterId(state, value);
+      if (auto load = dyn_cast<memref::LoadOp>(use->getOwner())) {
+        index = load.getIndices().front();
+      }
+    } else {
+      if (isa<qc::QubitType>(value.getType())) {
+        qubits.insert(value);
+      }
+      return;
     }
-    if (isa<qc::QubitType>(value.getType())) {
-      qubits.push_back(value);
-      continue;
+    auto& entry = registers[reg];
+    if (entry.needsTensor) {
+      return;
     }
-    if (isQubitMemrefType(value.getType())) {
-      registers.insert(lookupRegisterId(state, value));
+    auto position = index ? getConstantIntValue(index) : std::nullopt;
+    if (!position) {
+      entry.needsTensor = true;
+      return;
     }
+    ++entry.uses;
+    if (!index.getParentRegion()->isAncestor(operation->getParentRegion())) {
+      index = {};
+    }
+    entry.positions.try_emplace(*position, index);
+  });
+  if (qubits.empty() && registers.empty()) {
+    return false;
   }
-  // Registers accessed only at constant positions pass single slots.
-  SmallVector<LoweringState::SlotCapture> slots;
-  if (!registers.empty()) {
-    // Constant positions per captured register; nullopt marks other uses.
-    DenseMap<RegisterId, std::optional<std::map<int64_t, Value>>> positions;
-    for (auto reg : registers) {
-      positions[reg].emplace();
+  // A nested switch can need the complete register even when all its indices
+  // are constant. Keep it available if this operation would split the register.
+  const bool hasNestedSwitch =
+      llvm::any_of(registers,
+                   [](const auto& reg) {
+                     return !reg.second.needsTensor &&
+                            reg.second.positions.size() > 1;
+                   }) &&
+      operation
+          ->walk([&](scf::IndexSwitchOp candidate) {
+            return candidate != operation && candidate->getNumRegions() > 2
+                       ? WalkResult::interrupt()
+                       : WalkResult::advance();
+          })
+          .wasInterrupted();
+  auto& captures = state.structuredValues[operation];
+  captures.qubits = qubits.takeVector();
+  for (auto& [reg, entry] : registers) {
+    // Every arm receives every slot. Bound the extra block arguments by the
+    // extract/insert pairs that individual source uses could avoid.
+    if (entry.needsTensor || (hasNestedSwitch && entry.positions.size() > 1) ||
+        (operation->getNumRegions() > 2 &&
+         entry.positions.size() - 1 >
+             2 * entry.uses / operation->getNumRegions())) {
+      captures.registers.push_back(reg);
+      continue;
     }
-    const auto record = [&](RegisterId reg, Value index, Value outside) {
-      auto& entry = positions[reg];
-      if (!entry) {
-        return;
-      }
-      if (const auto position = getConstantIntValue(index)) {
-        entry->try_emplace(*position, outside);
-      } else {
-        entry.reset();
-      }
-    };
-    for (auto value : captures) {
-      if (const auto access = state.registerAccesses.find(value);
-          access != state.registerAccesses.end()) {
-        record(access->second.reg, access->second.index, access->second.index);
-      }
-    }
-    // Walk only this operation's body: register uses elsewhere don't matter.
-    operation->walk([&](Operation* nested) {
-      for (auto operand : nested->getOperands()) {
-        const auto reg = state.registerIds.find(operand);
-        if (reg == state.registerIds.end() ||
-            !positions.contains(reg->second)) {
-          continue;
-        }
-        if (auto load = dyn_cast<memref::LoadOp>(nested)) {
-          record(reg->second, load.getIndices().front(), Value{});
-        } else {
-          positions[reg->second].reset();
-        }
-      }
-    });
-    SmallVector<RegisterId> kept;
-    for (auto reg : registers) {
-      const auto& entry = positions[reg];
-      if (!entry || entry->empty()) {
-        kept.push_back(reg);
+    // A register already split by an enclosing operation has only slot mappings
+    // here.
+    auto* tensor = findRegionLocalMap(state.tensorMap, operation, reg).second;
+    if (tensor != nullptr) {
+      // Moving a load out of a region requires a statically in-bounds slot.
+      const auto extent =
+          cast<RankedTensorType>(tensor->getType()).getDimSize(0);
+      if (llvm::any_of(entry.positions, [extent](const auto& slot) {
+            return slot.first < 0 || slot.first >= extent;
+          })) {
+        captures.registers.push_back(reg);
         continue;
       }
-      for (const auto& [position, index] : *entry) {
-        slots.push_back({.reg = reg, .position = position, .index = index});
-      }
     }
-    registers = SetVector<RegisterId>(kept.begin(), kept.end());
-  }
-  if (!qubits.empty() || !registers.empty() || !slots.empty()) {
-    state.structuredValues[operation] = {
-        .qubits = std::move(qubits),
-        .registers = registers.takeVector(),
-    };
-    if (!slots.empty()) {
-      state.structuredSlots[operation] = std::move(slots);
+    for (auto [position, index] : entry.positions) {
+      captures.slots.push_back({reg, position, index});
     }
-    return true;
   }
-  return false;
+  return true;
 }
 
 // Keep the block and its argument identities; only their types change. All
@@ -1060,7 +1048,11 @@ static void moveModifierRegion(Region& source, Region& destination,
 static void initializeModifierRegionState(Operation* op, LoweringState& state) {
   auto& region = op->getRegion(0);
   auto args = region.front().getArguments();
-  seedRegionMappings(state, region, args, {}, args, {});
+  state.tensorMap[&region];
+  auto& qubits = state.qubitMap[&region];
+  for (auto arg : args) {
+    qubits[arg] = arg;
+  }
 }
 
 /// Returns whether the type changes when lowering QC references to QCO values.
@@ -1711,9 +1703,6 @@ struct ConvertSCFForOp final : LoweringPattern<scf::ForOp> {
                                 PatternRewriter& rewriter) const override {
     auto& state = getState();
     auto* operation = op.getOperation();
-    auto& [qubits, registers] = state.structuredValues.find(op)->second;
-    const auto numRegisters = registers.size();
-    const auto numQubits = qubits.size();
 
     auto qcoTargets = resolveAllValues(state, operation, rewriter);
     const auto numOriginalResults = op.getNumResults();
@@ -1725,18 +1714,9 @@ struct ConvertSCFForOp final : LoweringPattern<scf::ForOp> {
         op.getStep(), initArgs, nullptr, op.getUnsignedCmp());
     newForOp->setDiscardableAttrs(op->getDiscardableAttrDictionary());
 
-    assignMappedTensors(state, op.getOperation(), registers,
-                        newForOp.getResults()
-                            .drop_front(numOriginalResults)
-                            .take_front(numRegisters));
-    assignMappedQubits(state, op.getOperation(), qubits,
-                       newForOp->getResults().take_back(numQubits));
-    const auto slots = state.structuredSlots.lookup(op);
-    const auto numSlots = slots.size();
-    openSlotValues(state, tensorRegion(state, op), slots,
-                   newForOp.getResults()
-                       .drop_front(numOriginalResults)
-                       .slice(numRegisters, numSlots));
+    const auto& captures = bindStructuredResults(
+        state, op, newForOp,
+        newForOp.getResults().drop_front(numOriginalResults));
 
     // Move the contents from the old block into the new block
     auto& srcBlock = op.getRegion().front();
@@ -1748,23 +1728,9 @@ struct ConvertSCFForOp final : LoweringPattern<scf::ForOp> {
       rewriter.replaceAllUsesWith(oldArgument, newArgument);
     }
 
-    seedRegionMappings(state, newForOp.getRegion(), qubits, registers,
-                       dstBlock.getArguments().take_back(numQubits),
-                       dstBlock.getArguments()
-                           .drop_front(1 + numOriginalResults)
-                           .take_front(numRegisters));
-    openSlotValues(state, &newForOp.getRegion(), slots,
-                   dstBlock.getArguments()
-                       .drop_front(1 + numOriginalResults)
-                       .slice(numRegisters, numSlots));
+    bindCaptures(state, &newForOp.getRegion(), captures,
+                 dstBlock.getArguments().drop_front(1 + numOriginalResults));
 
-    auto values = std::move(state.structuredValues.find(op)->second);
-    state.structuredValues.erase(op);
-    state.structuredValues.try_emplace(newForOp, std::move(values));
-    if (!slots.empty()) {
-      state.structuredSlots.erase(op);
-      state.structuredSlots.try_emplace(newForOp, slots);
-    }
     rewriter.replaceOp(op,
                        newForOp.getResults().take_front(numOriginalResults));
 
@@ -1779,9 +1745,6 @@ struct ConvertSCFWhileOp final : LoweringPattern<scf::WhileOp> {
                                 PatternRewriter& rewriter) const override {
     auto& state = getState();
     auto* operation = op.getOperation();
-    auto& [qubits, registers] = state.structuredValues.find(op)->second;
-    const auto numRegisters = registers.size();
-    const auto numQubits = qubits.size();
 
     auto qcoTargets = resolveAllValues(state, operation, rewriter);
     const auto numOriginalInits = op.getInits().size();
@@ -1796,18 +1759,9 @@ struct ConvertSCFWhileOp final : LoweringPattern<scf::WhileOp> {
 
     auto newWhileOp =
         scf::WhileOp::create(rewriter, op.getLoc(), resultTypes, initArgs);
-    assignMappedTensors(state, op.getOperation(), registers,
-                        newWhileOp.getResults()
-                            .drop_front(numOriginalResults)
-                            .take_front(numRegisters));
-    assignMappedQubits(state, op.getOperation(), qubits,
-                       newWhileOp->getResults().take_back(numQubits));
-    const auto slots = state.structuredSlots.lookup(op);
-    const auto numSlots = slots.size();
-    openSlotValues(state, tensorRegion(state, op), slots,
-                   newWhileOp.getResults()
-                       .drop_front(numOriginalResults)
-                       .slice(numRegisters, numSlots));
+    const auto& captures = bindStructuredResults(
+        state, op, newWhileOp,
+        newWhileOp.getResults().drop_front(numOriginalResults));
 
     auto& newBeforeRegion = newWhileOp.getBefore();
     auto& newAfterRegion = newWhileOp.getAfter();
@@ -1840,32 +1794,11 @@ struct ConvertSCFWhileOp final : LoweringPattern<scf::WhileOp> {
       rewriter.replaceAllUsesWith(oldArgument, newArgument);
     }
 
-    seedRegionMappings(state, newWhileOp.getBefore(), qubits, registers,
-                       newBeforeBlock->getArguments().take_back(numQubits),
-                       newBeforeBlock->getArguments()
-                           .drop_front(numOriginalInits)
-                           .take_front(numRegisters));
-    seedRegionMappings(state, newWhileOp.getAfter(), qubits, registers,
-                       newAfterBlock->getArguments().take_back(numQubits),
-                       newAfterBlock->getArguments()
-                           .drop_front(numOriginalResults)
-                           .take_front(numRegisters));
-    openSlotValues(state, &newWhileOp.getBefore(), slots,
-                   newBeforeBlock->getArguments()
-                       .drop_front(numOriginalInits)
-                       .slice(numRegisters, numSlots));
-    openSlotValues(state, &newWhileOp.getAfter(), slots,
-                   newAfterBlock->getArguments()
-                       .drop_front(numOriginalResults)
-                       .slice(numRegisters, numSlots));
+    bindCaptures(state, &newBeforeRegion, captures,
+                 newBeforeBlock->getArguments().drop_front(numOriginalInits));
+    bindCaptures(state, &newAfterRegion, captures,
+                 newAfterBlock->getArguments().drop_front(numOriginalResults));
 
-    auto values = std::move(state.structuredValues.find(op)->second);
-    state.structuredValues.erase(op);
-    state.structuredValues.try_emplace(newWhileOp, std::move(values));
-    if (!slots.empty()) {
-      state.structuredSlots.erase(op);
-      state.structuredSlots.try_emplace(newWhileOp, slots);
-    }
     rewriter.replaceOp(op,
                        newWhileOp.getResults().take_front(numOriginalResults));
     return success();
@@ -1879,23 +1812,14 @@ struct ConvertSCFIfOp final : LoweringPattern<scf::IfOp> {
                                 PatternRewriter& rewriter) const override {
     auto& state = getState();
     auto* operation = op.getOperation();
-    auto& [qubits, registers] = state.structuredValues.find(op)->second;
-    const auto numRegisters = registers.size();
-    const auto numQubits = qubits.size();
 
     auto qcoTargets = resolveAllValues(state, operation, rewriter);
 
     auto newIfOp = IfOp::create(rewriter, op.getLoc(), op.getResultTypes(),
                                 ValueRange(qcoTargets).getTypes(),
                                 op.getCondition(), qcoTargets);
-    assignMappedTensors(state, op.getOperation(), registers,
-                        newIfOp.getLinearResults().take_front(numRegisters));
-    assignMappedQubits(state, op.getOperation(), qubits,
-                       newIfOp.getLinearResults().take_back(numQubits));
-    const auto slots = state.structuredSlots.lookup(op);
-    const auto numSlots = slots.size();
-    openSlotValues(state, tensorRegion(state, op), slots,
-                   newIfOp.getLinearResults().slice(numRegisters, numSlots));
+    const auto& captures =
+        bindStructuredResults(state, op, newIfOp, newIfOp.getLinearResults());
 
     auto& thenRegion = newIfOp.getThenRegion();
     auto& elseRegion = newIfOp.getElseRegion();
@@ -1916,11 +1840,8 @@ struct ConvertSCFIfOp final : LoweringPattern<scf::IfOp> {
     if (!op.getElseRegion().empty()) {
       elseBlock->getOperations().splice(
           elseBlock->end(), op.getElseRegion().front().getOperations());
-      seedRegionMappings(state, newIfOp.getElseRegion(), qubits, registers,
-                         elseBlock->getArguments().take_back(numQubits),
-                         elseBlock->getArguments().take_front(numRegisters));
-      openSlotValues(state, &newIfOp.getElseRegion(), slots,
-                     elseBlock->getArguments().slice(numRegisters, numSlots));
+      bindCaptures(state, &newIfOp.getElseRegion(), captures,
+                   elseBlock->getArguments());
 
     } else {
       // If the else block is empty, just create the new qco::YieldOp
@@ -1928,19 +1849,9 @@ struct ConvertSCFIfOp final : LoweringPattern<scf::IfOp> {
       qco::YieldOp::create(rewriter, op->getLoc(), elseBlock->getArguments());
     }
 
-    seedRegionMappings(state, newIfOp.getThenRegion(), qubits, registers,
-                       thenBlock->getArguments().take_back(numQubits),
-                       thenBlock->getArguments().take_front(numRegisters));
-    openSlotValues(state, &newIfOp.getThenRegion(), slots,
-                   thenBlock->getArguments().slice(numRegisters, numSlots));
+    bindCaptures(state, &newIfOp.getThenRegion(), captures,
+                 thenBlock->getArguments());
 
-    auto values = std::move(state.structuredValues.find(op)->second);
-    state.structuredValues.erase(op);
-    state.structuredValues.try_emplace(newIfOp, std::move(values));
-    if (!slots.empty()) {
-      state.structuredSlots.erase(op);
-      state.structuredSlots.try_emplace(newIfOp, slots);
-    }
     rewriter.replaceOp(op, newIfOp.getClassicalResults());
     return success();
   }
@@ -1953,9 +1864,6 @@ struct ConvertSCFIndexSwitchOp final : LoweringPattern<scf::IndexSwitchOp> {
                                 PatternRewriter& rewriter) const override {
     auto& state = getState();
     auto* operation = op.getOperation();
-    auto& [qubits, registers] = state.structuredValues.find(op)->second;
-    const auto numRegisters = registers.size();
-    const auto numQubits = qubits.size();
 
     const auto targets = resolveAllValues(state, operation, rewriter);
     const auto linearResultTypes = ValueRange(targets).getTypes();
@@ -1965,14 +1873,8 @@ struct ConvertSCFIndexSwitchOp final : LoweringPattern<scf::IndexSwitchOp> {
         rewriter, op.getLoc(), op.getResultTypes(), linearResultTypes,
         op.getArg(), op.getCases(), targets, op.getNumCases());
 
-    assignMappedTensors(state, op.getOperation(), registers,
-                        newOp.getLinearResults().take_front(numRegisters));
-    assignMappedQubits(state, op.getOperation(), qubits,
-                       newOp.getLinearResults().take_back(numQubits));
-    const auto slots = state.structuredSlots.lookup(op);
-    const auto numSlots = slots.size();
-    openSlotValues(state, tensorRegion(state, op), slots,
-                   newOp.getLinearResults().slice(numRegisters, numSlots));
+    const auto& captures =
+        bindStructuredResults(state, op, newOp, newOp.getLinearResults());
 
     const auto newCaseRegions = newOp.getCaseRegions();
     const auto oldCaseRegions = op.getCaseRegions();
@@ -1983,11 +1885,7 @@ struct ConvertSCFIndexSwitchOp final : LoweringPattern<scf::IndexSwitchOp> {
       newBlock->getOperations().splice(newBlock->end(),
                                        oldBlock->getOperations());
 
-      seedRegionMappings(state, newRegion, qubits, registers,
-                         newBlock->getArguments().take_back(numQubits),
-                         newBlock->getArguments().take_front(numRegisters));
-      openSlotValues(state, &newRegion, slots,
-                     newBlock->getArguments().slice(numRegisters, numSlots));
+      bindCaptures(state, &newRegion, captures, newBlock->getArguments());
     };
 
     for (auto [oldRegion, newRegion] :
@@ -1996,13 +1894,6 @@ struct ConvertSCFIndexSwitchOp final : LoweringPattern<scf::IndexSwitchOp> {
     }
     buildRegion(op.getDefaultRegion(), newOp.getDefaultRegion());
 
-    auto values = std::move(state.structuredValues.find(op)->second);
-    state.structuredValues.erase(op);
-    state.structuredValues.try_emplace(newOp, std::move(values));
-    if (!slots.empty()) {
-      state.structuredSlots.erase(op);
-      state.structuredSlots.try_emplace(newOp, slots);
-    }
     rewriter.replaceOp(op, newOp.getClassicalResults());
     return success();
   }

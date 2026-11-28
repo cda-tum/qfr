@@ -686,6 +686,42 @@ module {
       *moduleOp, switchOp.getClassicalResults().front());
 }
 
+TEST_F(QCToQCORegressionTest, BoundsNestedIndexSwitchCaptureWidth) {
+  constexpr llvm::StringLiteral source = R"mlir(
+module {
+  func.func @main(%enabled: i1, %selector: index) {
+    %reg = memref.alloc() : memref<3x!qc.qubit>
+    scf.if %enabled {
+      %c0 = arith.constant 0 : index
+      %c1 = arith.constant 1 : index
+      %c2 = arith.constant 2 : index
+      %q0 = memref.load %reg[%c0] : memref<3x!qc.qubit>
+      %q1 = memref.load %reg[%c1] : memref<3x!qc.qubit>
+      %q2 = memref.load %reg[%c2] : memref<3x!qc.qubit>
+      scf.index_switch %selector
+      case 0 { qc.x %q0 : !qc.qubit  scf.yield }
+      case 1 { qc.h %q1 : !qc.qubit  scf.yield }
+      case 2 { qc.y %q2 : !qc.qubit  scf.yield }
+      default { scf.yield }
+    }
+    memref.dealloc %reg : memref<3x!qc.qubit>
+    return
+  }
+}
+)mlir";
+
+  auto moduleOp = parseSourceString<ModuleOp>(source, &context);
+  ASSERT_TRUE(moduleOp);
+  ASSERT_TRUE(succeeded(runQCToQCOConversion(*moduleOp)));
+
+  qco::IndexSwitchOp switchOp;
+  moduleOp->walk([&](qco::IndexSwitchOp candidate) { switchOp = candidate; });
+  ASSERT_TRUE(switchOp);
+  EXPECT_EQ(switchOp.getLinearResults().size(), 1U);
+  ASSERT_TRUE(succeeded(runQCOToQCConversion(*moduleOp)));
+  EXPECT_TRUE(succeeded(verify(*moduleOp)));
+}
+
 TEST_F(QCToQCORegressionTest, ClosesOpenSlotsBeforePotentialAliases) {
   constexpr llvm::StringLiteral source = R"mlir(
 module {
@@ -824,6 +860,37 @@ module {
       mlir::mqt::MQTDialect::RegisterNameAttrHelper::getNameStr());
   ASSERT_TRUE(name);
   EXPECT_EQ(name.getValue(), "named_qubits");
+}
+
+TEST_F(QCToQCORegressionTest, KeepsGuardedRegisterAccessInsideBranch) {
+  constexpr llvm::StringLiteral source = R"mlir(
+module {
+  func.func @main(%size: index) attributes {mqt.entry_point} {
+    %reg = memref.alloc(%size) : memref<?x!qc.qubit>
+    %one = arith.constant 1 : index
+    %hasSecondSlot = arith.cmpi sgt, %size, %one : index
+    scf.if %hasSecondSlot {
+      %q = memref.load %reg[%one] : memref<?x!qc.qubit>
+      qc.x %q : !qc.qubit
+    }
+    memref.dealloc %reg : memref<?x!qc.qubit>
+    return
+  }
+}
+)mlir";
+
+  auto moduleOp = parseSourceString<ModuleOp>(source, &context);
+  ASSERT_TRUE(moduleOp);
+  ASSERT_TRUE(succeeded(runQCToQCOConversion(*moduleOp)));
+  ASSERT_TRUE(succeeded(runQCOToQCConversion(*moduleOp)));
+
+  auto main = mlir::mqt::getEntryPoint(*moduleOp);
+  ASSERT_TRUE(main);
+  EXPECT_TRUE(main.getOps<memref::LoadOp>().empty());
+  auto branches = main.getOps<scf::IfOp>();
+  ASSERT_FALSE(branches.empty());
+  auto& guarded = (*branches.begin()).getThenRegion().front();
+  EXPECT_FALSE(guarded.getOps<memref::LoadOp>().empty());
 }
 
 TEST_F(QCToQCORegressionTest, ConvertsRegisterBackedGenericCalls) {

@@ -21,14 +21,15 @@ def QCToQCO : Pass<"qc-to-qco", "mlir::ModuleOp"> {
     Private helpers may borrow fixed-size rank-one qubit memrefs with identity
     layout and default memory space. These become qubit tensors. Each updated
     qubit or register argument becomes an additional result in argument order.
-    Borrowed registers must stay complete across calls and region boundaries.
+    A register passed as a tensor to a call or region must be complete.
     A helper cannot consume a borrowed register or return it explicitly.
 
     Each loaded reference denotes a stable slot, including across helper calls.
-    Local registers with constant-index accesses confined to one block can keep
-    their qubits in scalar SSA form until deallocation. Other accesses extract
-    and restore the qubit for each operation. A store may initialize a slot in
-    a reference buffer or write the same reference back to its slot. Entry-block
+    Constant-index accesses can keep qubits in scalar SSA form. Structured
+    control flow can carry individual slots when their indices are statically
+    in bounds. Dynamic accesses and whole-register uses require the complete
+    tensor. A store may initialize a slot in a reference buffer or write the
+    same reference back to its slot. Entry-block
     reference buffers become tensors of distinct physical qubits or, in
     [gate-set synthesis](target_compilation.md#gate-set-synthesis), program
     qubits. Static qubit references are hoisted and coalesced as needed.
