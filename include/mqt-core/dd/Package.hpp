@@ -861,7 +861,8 @@ public:
     const CachedEdge<Node> right{y.p, y.w / scale};
 
     auto& computeTable = getAddComputeTable<Node>();
-    if (const auto* r = computeTable.lookup(left, right); r != nullptr) {
+    const auto key = computeTable.hash(left, right);
+    if (const auto* r = computeTable.lookupAt(key, left, right); r != nullptr) {
       return {r->p, r->w * scale};
     }
 
@@ -872,7 +873,7 @@ public:
                      weightedSuccessor(right, var, i), var - 1);
     }
     auto r = makeDDNode(var, edge);
-    computeTable.insert(left, right, r);
+    computeTable.insertAt(key, left, right, r);
     r.w = r.w * scale;
     return r;
   }
@@ -913,7 +914,8 @@ public:
     const CachedEdge<Node> right{y.p, y.w / scale};
 
     auto& computeTable = getAddMagnitudesComputeTable<Node>();
-    if (const auto* r = computeTable.lookup(left, right); r != nullptr) {
+    const auto key = computeTable.hash(left, right);
+    if (const auto* r = computeTable.lookupAt(key, left, right); r != nullptr) {
       return {r->p, r->w * scale};
     }
 
@@ -924,7 +926,7 @@ public:
                               weightedSuccessor(right, var, i), var - 1);
     }
     auto r = makeDDNode(var, edge);
-    computeTable.insert(left, right, r);
+    computeTable.insertAt(key, left, right, r);
     r.w = r.w * scale;
     return r;
   }
@@ -1072,7 +1074,8 @@ private:
     }
 
     auto& computeTable = getMultiplicationComputeTable<RightOperandNode>();
-    if (const auto* r = computeTable.lookup(x.p, y.p); r != nullptr) {
+    const auto key = computeTable.hash(x.p, y.p);
+    if (const auto* r = computeTable.lookupAt(key, x.p, y.p); r != nullptr) {
       return {r->p, r->w * rWeight};
     }
 
@@ -1135,7 +1138,7 @@ private:
     }
 
     auto e = makeDDNode(var, edge);
-    computeTable.insert(x.p, y.p, e);
+    computeTable.insertAt(key, x.p, y.p, e);
 
     e.w = e.w * rWeight;
     return e;
@@ -1323,7 +1326,8 @@ private:
 
     // check if we already computed the product before and return the result
     auto& computeTable = getKroneckerComputeTable<Node>();
-    if (const auto* r = computeTable.lookup(x.p, y.p); r != nullptr) {
+    const auto key = computeTable.hash(x.p, y.p);
+    if (const auto* r = computeTable.lookupAt(key, x.p, y.p); r != nullptr) {
       return {r->p, r->w * rWeight};
     }
 
@@ -1334,7 +1338,7 @@ private:
     }
 
     auto e = makeDDNode(static_cast<Qubit>(x.p->v + shift), edge);
-    computeTable.insert(x.p, y.p, {e.p, e.w});
+    computeTable.insertAt(key, x.p, y.p, {e.p, e.w});
     return {e.p, e.w * rWeight};
   }
 
