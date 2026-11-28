@@ -17,10 +17,9 @@ from typing import TYPE_CHECKING, cast
 
 import numpy as np
 import pytest
-from qiskit import QuantumCircuit
 
 from mqt.core import UntestedVersionWarning
-from mqt.core.mlir import CompilationOptions, TargetEnvironment, serialize_program
+from mqt.core.mlir import CompilationOptions, QCProgram, TargetEnvironment, serialize_program
 from mqt.core.qdmi import Job as QDMIJobHandle
 from mqt.core.qdmi import ProgramFormat
 from mqt.core.qdmi.builtin_driver import open_device
@@ -217,15 +216,29 @@ def test_retry_shot_copies_preserves_order_and_tracking(
         max_retries=max_retries,
         program_format=ProgramFormat.QASM3,
     )
-    native = QuantumCircuit(3, 3)
-    native.x(2)
-    native.measure([2, 0], [0, 2])
+    # Prepare a native program with reversed site readout and an implicit zero bit.
     program = serialize_program(
-        native,
+        QCProgram.from_mlir_str("""
+            module {
+              func.func @main() -> !cbit.reg<3> attributes {mqt.entry_point} {
+                %left = qc.static 0 : !qc.qubit
+                %right = qc.static 2 : !qc.qubit
+                %c = cbit.alloc(#cbit.init<zero>) : !cbit.reg<3>
+                %c0 = arith.constant 0 : index
+                %c2 = arith.constant 2 : index
+                qc.x %right : !qc.qubit
+                %right_bit = qc.measure %right : !qc.qubit -> i1
+                cbit.store %right_bit, %c[%c0] : !cbit.reg<3>
+                %left_bit = qc.measure %left : !qc.qubit -> i1
+                cbit.store %left_bit, %c[%c2] : !cbit.reg<3>
+                return %c : !cbit.reg<3>
+              }
+            }
+            """),
         target=TargetEnvironment.from_device(device.qdmi_device, program_format=ProgramFormat.QASM3),
     )
     assert program.result_layout is not None
-    # Inject an equivalent prepared program with permuted readout and a zero slot.
+    assert program.result_layout.bits == [1, None, 0]
     monkeypatch.setattr(device, "prepare_program", lambda _tape: program)
     tape = qp.tape.QuantumScript([qp.X("right")], [qp.sample(wires=["right", "left", "idle"])], shots=[2, 3, 4])
 

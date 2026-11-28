@@ -347,9 +347,8 @@ preview = true
 docstring-code-format = true
 
 [tool.ruff.lint.per-file-ignores]
-"test/python/**" = [ "INP001", "T20", "TID252" ]
-# Load optional SDKs only on workers executing their integration tests.
-"test/python/plugins/qdmi_pennylane/**" = [ "PLC0415" ]
+# Import SDKs where tests use them to keep pytest collection cheap.
+"test/python/**" = [ "INP001", "PLC0415", "T20", "TID252" ]
 "docs/**" = [ "INP001", "T20" ]
 "noxfile.py" = [ "PLC0415", "T20", "TID251" ]
 "mlir/unittests/**/*.py" = [ "INP001", "T201" ]
