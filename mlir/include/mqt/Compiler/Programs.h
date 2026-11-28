@@ -638,10 +638,10 @@ private:
   QIRProfile profile_;
 };
 
-/// Creates a context that holds every dialect the pipelines need.
+/// Create a context with the dialects registered for compilation.
 ///
-/// Callers that build a module themselves need a context with the same dialects
-/// that the conversions and the backends create operations from.
+/// The LLVM dialect loads on demand. Callers that build LLVM operations
+/// directly must load it first.
 [[nodiscard]] std::shared_ptr<MLIRContext> createCompilerContext();
 
 /// Valid input variants for the default compiler pipeline.

@@ -1424,10 +1424,11 @@ module {
 TEST(OpenQASM3EmissionTest, RoundTripsWholeRegisterRotations) {
   constexpr llvm::StringLiteral source = R"qasm(
 OPENQASM 3.1;
-qubit[5] q;
 output bit[5] result;
-result = measure q;
-result = rotl(result, 2);
+result = "00111";
+int[8] distance = -1;
+result = rotl(result, distance);
+result = rotr(result, 7);
 )qasm";
   MLIRContext context;
   auto moduleOp = qc::translateOpenQASMToQC(source, &context);
@@ -1436,7 +1437,9 @@ result = rotl(result, 2);
   auto emitted = qc::translateQCToOpenQASM3(std::move(moduleOp));
 
   ASSERT_TRUE(succeeded(emitted));
-  EXPECT_TRUE(qc::translateOpenQASMToQC(*emitted, &context)) << *emitted;
+  auto restored = qc::translateOpenQASMToQC(*emitted, &context);
+  ASSERT_TRUE(restored) << *emitted;
+  expectOneSample(*restored, "11100");
 }
 
 TEST(OpenQASM3EmissionTest, RoundTripsWideBitVectorBuiltins) {
