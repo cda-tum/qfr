@@ -395,4 +395,53 @@ TEST_F(ClassicalSimplificationTest, PromotesWideSnapshotComparisons) {
   check();
 }
 
+TEST_F(ClassicalSimplificationTest, RemovesDeadValuesOnlyWhereLivenessHelps) {
+  // The loop carries `%dead` only into itself, which canonicalization keeps.
+  constexpr llvm::StringRef loop = R"mlir(
+    module {
+      func.func @main(%n: index) -> i64 {
+        %c0 = arith.constant 0 : index
+        %c1 = arith.constant 1 : index
+        %zero = arith.constant 0 : i64
+        %one = arith.constant 1 : i64
+        %r:2 = scf.for %i = %c0 to %n step %c1
+            iter_args(%live = %zero, %dead = %zero) -> (i64, i64) {
+          %l = arith.addi %live, %one : i64
+          %d = arith.addi %dead, %one : i64
+          scf.yield %l, %d : i64, i64
+        }
+        return %r#0 : i64
+      }
+    }
+  )mlir";
+  // Without control flow or calls, liveness has nothing to add.
+  constexpr llvm::StringRef flat = R"mlir(
+    module {
+      func.func @main(%a: i64) -> i64 {
+        %unused = arith.addi %a, %a : i64
+        return %a : i64
+      }
+    }
+  )mlir";
+  const auto run = [&](llvm::StringRef source) {
+    auto moduleOp = parseSourceString<ModuleOp>(source, &context_);
+    EXPECT_TRUE(moduleOp);
+    PassManager manager(&context_);
+    manager.addPass(mqt::createRemoveDeadValues());
+    EXPECT_TRUE(succeeded(manager.run(*moduleOp)));
+    EXPECT_TRUE(succeeded(verify(*moduleOp)));
+    return moduleOp;
+  };
+
+  auto loopModule = run(loop);
+  loopModule->walk(
+      [](scf::ForOp forOp) { EXPECT_EQ(forOp.getNumResults(), 1U); });
+
+  auto flatModule = run(flat);
+  EXPECT_EQ(llvm::range_size(flatModule->lookupSymbol<func::FuncOp>("main")
+                                 .front()
+                                 .getOps<arith::AddIOp>()),
+            1U);
+}
+
 } // namespace

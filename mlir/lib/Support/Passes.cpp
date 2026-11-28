@@ -100,6 +100,7 @@ void registerMQTCompilerPasses() {
     mqt::registerNormalizeGlobalPhases();
     mqt::registerLegalizeControlFlow();
     mqt::registerPromoteClassicalMemory();
+    mqt::registerRemoveDeadValues();
     mqt::registerSimplifyClassicalControl();
     mqt::registerUnrollModifiers();
     qc::registerShrinkQubitRegistersPass();
@@ -346,7 +347,7 @@ void populateQCExportPipeline(OpPassManager& pm) {
 
 void populateQCCleanupPipeline(OpPassManager& pm) {
   populateQCExportPipeline(pm);
-  pm.addPass(createRemoveDeadValuesPass());
+  pm.addPass(mqt::createRemoveDeadValues());
 }
 
 void populateQCOCleanupPipeline(OpPassManager& pm, bool removeUnusedValues) {
@@ -361,7 +362,7 @@ void populateQCOCleanupPipeline(OpPassManager& pm, bool removeUnusedValues) {
   }
   pm.addPass(createSymbolDCEPass());
   if (removeUnusedValues) {
-    pm.addPass(createRemoveDeadValuesPass());
+    pm.addPass(mqt::createRemoveDeadValues());
   }
 }
 
