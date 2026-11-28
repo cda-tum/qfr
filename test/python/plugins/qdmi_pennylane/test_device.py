@@ -16,17 +16,11 @@ from importlib.util import find_spec
 from typing import TYPE_CHECKING, cast
 
 import numpy as np
-import pennylane as qp
 import pytest
 from qiskit import QuantumCircuit
 
 from mqt.core import UntestedVersionWarning
 from mqt.core.mlir import CompilationOptions, TargetEnvironment, serialize_program
-from mqt.core.plugins.pennylane import (
-    PennyLaneConfigurationError,
-    PennyLaneExecutionError,
-    QDMIDevice,
-)
 from mqt.core.qdmi import Job as QDMIJobHandle
 from mqt.core.qdmi import ProgramFormat
 from mqt.core.qdmi.builtin_driver import open_device
@@ -37,16 +31,27 @@ if TYPE_CHECKING:
     from pennylane.tape import QuantumScript
 
     from mqt.core.mlir import CompiledProgram
+    from mqt.core.plugins.pennylane import QDMIDevice
     from mqt.core.typing import QDMISessionParameters
 
 
-# Keep idle DDSIM sites beyond the largest eight-wire PennyLane circuit.
-_ddsim_device = partial(QDMIDevice, "mqt.ddsim.default", session_parameters={"custom1": "16"})
+@pytest.fixture(scope="module")
+def ddsim_device() -> partial[QDMIDevice]:
+    """Create a factory for generic QDMI adapters.
+
+    Returns:
+        A factory with idle sites beyond the largest eight-wire circuit.
+    """
+    from mqt.core.plugins.pennylane import QDMIDevice
+
+    return partial(QDMIDevice, "mqt.ddsim.default", session_parameters={"custom1": "16"})
 
 
 @pytest.mark.parametrize("installed", ["0.14.1", "0.15.0rc1", "1.0.0rc1", "1.0.0"])
 def test_rejects_incompatible_catalyst_abi(monkeypatch: pytest.MonkeyPatch, installed: str) -> None:
     """Reject unsupported runtimes before they can call an incompatible C++ vtable."""
+    from mqt.core.plugins.pennylane import PennyLaneConfigurationError, QDMIDevice
+
     monkeypatch.setattr("mqt.core.plugins.pennylane.device.version", lambda _name: installed)
     with pytest.raises(PennyLaneConfigurationError, match="unsupported device ABI"):
         QDMIDevice.get_c_interface()
@@ -54,6 +59,8 @@ def test_rejects_incompatible_catalyst_abi(monkeypatch: pytest.MonkeyPatch, inst
 
 def test_validates_configuration_and_width() -> None:
     """Reject invalid configuration before executing a circuit."""
+    from mqt.core.plugins.pennylane import PennyLaneConfigurationError, QDMIDevice
+
     provider = open_device("mqt.ddsim.default", custom1="16")
     with pytest.raises(PennyLaneConfigurationError, match="unknown"):
         QDMIDevice(
@@ -73,14 +80,18 @@ def test_validates_configuration_and_width() -> None:
 @pytest.mark.parametrize("value", [-1, True])
 def test_invalid_retry_configuration(value: object) -> None:
     """Retry limits are nonnegative integers."""
+    from mqt.core.plugins.pennylane import PennyLaneConfigurationError, QDMIDevice
+
     with pytest.raises(PennyLaneConfigurationError, match="max_retries"):
         QDMIDevice("mqt.ddsim.default", max_retries=cast("int", value))
 
 
 @pytest.mark.parametrize("all_wires", [False, True])
-def test_compiles_only_requested_wires(*, all_wires: bool) -> None:
+def test_compiles_only_requested_wires(ddsim_device: partial[QDMIDevice], *, all_wires: bool) -> None:
     """A small tape does not turn idle device wires into readout obligations."""
-    device = _ddsim_device(wires=8)
+    import pennylane as qp
+
+    device = ddsim_device(wires=8)
     tape = qp.tape.QuantumScript([qp.X(7)], [qp.sample() if all_wires else qp.sample(wires=[7])], shots=2)
     result = device.execute(tape)
     expected = [0] * 7 + [1] if all_wires else [1]
@@ -91,15 +102,21 @@ def test_compiles_only_requested_wires(*, all_wires: bool) -> None:
     assert entry.result.shape == (2, 8 if all_wires else 1)
 
 
-def test_forwards_job_parameters() -> None:
+def test_forwards_job_parameters(ddsim_device: partial[QDMIDevice]) -> None:
     """The DDSIM seed reaches the provider through native submission."""
+    import pennylane as qp
+
     tape = qp.tape.QuantumScript([qp.Hadamard(0)], [qp.sample(wires=[0, 1])], shots=64)
-    results = [_ddsim_device(wires=2, job_parameters={"custom1": 42}).execute(tape) for _ in range(2)]
+    results = [ddsim_device(wires=2, job_parameters={"custom1": 42}).execute(tape) for _ in range(2)]
     np.testing.assert_array_equal(results[0], results[1])
 
 
 def test_native_groups_preserve_heterogeneous_shot_partitions() -> None:
     """Real multi-program jobs preserve tape order, wire order, and shot copies."""
+    import pennylane as qp
+
+    from mqt.core.plugins.pennylane import QDMIDevice
+
     provider = open_device("mqt.ddsim.default", custom1="16")
     device = QDMIDevice(device=provider, wires=2)
     assert device.qdmi_device is provider
@@ -118,9 +135,11 @@ def test_native_groups_preserve_heterogeneous_shot_partitions() -> None:
     assert device.shots.total_shots is None
 
 
-def test_submit_exposes_native_jobs_before_collection() -> None:
+def test_submit_exposes_native_jobs_before_collection(ddsim_device: partial[QDMIDevice]) -> None:
     """Retain real provider handles without waiting or decoding the batch."""
-    device = _ddsim_device(wires=2)
+    import pennylane as qp
+
+    device = ddsim_device(wires=2)
     tapes = (
         qp.tape.QuantumScript([qp.X(0)], [qp.sample(wires=[1, 0])], shots=[2, 3]),
         qp.tape.QuantumScript([qp.X(1)], [qp.sample(wires=[1, 0])], shots=3),
@@ -141,9 +160,11 @@ def test_submit_exposes_native_jobs_before_collection() -> None:
         np.testing.assert_array_equal(result, np.tile(expected, (shots, 1)))
 
 
-def test_empty_batch_keeps_execution_state() -> None:
+def test_empty_batch_keeps_execution_state(ddsim_device: partial[QDMIDevice]) -> None:
     """Empty execution does not compile, submit, or record a batch."""
-    device = _ddsim_device(wires=2)
+    import pennylane as qp
+
+    device = ddsim_device(wires=2)
     with qp.Tracker(device) as tracker:
         assert device.execute(()) == ()
     assert device.last_job is None
@@ -153,11 +174,15 @@ def test_empty_batch_keeps_execution_state() -> None:
     assert device.submit(()).result() == ()
 
 
-def test_execution_time_accumulates_batch_wall_time(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_execution_time_accumulates_batch_wall_time(
+    ddsim_device: partial[QDMIDevice], monkeypatch: pytest.MonkeyPatch
+) -> None:
     """Count overlapping execution once per submit/collect phase."""
+    import pennylane as qp
+
     readings = iter([0.0, 0.5, 0.5, 1.5, 10.0, 11.0, 11.0, 12.25])
     monkeypatch.setattr("mqt.core.plugins.pennylane.job.monotonic", lambda: next(readings))
-    device = _ddsim_device(wires=2)
+    device = ddsim_device(wires=2)
     tape = qp.tape.QuantumScript([qp.X(0)], [qp.sample(wires=[0, 1])], shots=[(5, 2), 7])
     device.execute(tape)
     device.execute(tape)
@@ -166,8 +191,14 @@ def test_execution_time_accumulates_batch_wall_time(monkeypatch: pytest.MonkeyPa
 
 
 @pytest.mark.parametrize("max_retries", [0, 3])
-def test_retry_shot_copies_preserves_order_and_tracking(monkeypatch: pytest.MonkeyPatch, max_retries: int) -> None:
+def test_retry_shot_copies_preserves_order_and_tracking(
+    ddsim_device: partial[QDMIDevice], monkeypatch: pytest.MonkeyPatch, max_retries: int
+) -> None:
     """Inject one failed job while retaining real compiled programs and jobs."""
+    import pennylane as qp
+
+    from mqt.core.plugins.pennylane import PennyLaneExecutionError
+
     original_check = QDMIJobHandle.check
     failed: QDMIJobHandle | None = None
 
@@ -181,7 +212,7 @@ def test_retry_shot_copies_preserves_order_and_tracking(monkeypatch: pytest.Monk
 
     monkeypatch.setattr(QDMIJobHandle, "check", check)
     wires = ["left", "idle", "right"]
-    device = _ddsim_device(
+    device = ddsim_device(
         wires=wires,
         max_retries=max_retries,
         program_format=ProgramFormat.QASM3,
@@ -221,11 +252,15 @@ def test_retry_shot_copies_preserves_order_and_tracking(monkeypatch: pytest.Monk
 
 
 @pytest.mark.parametrize("compiled", [False, True])
-def test_openqasm2_execution(capfd: pytest.CaptureFixture[str], *, compiled: bool) -> None:
+def test_openqasm2_execution(
+    ddsim_device: partial[QDMIDevice], capfd: pytest.CaptureFixture[str], *, compiled: bool
+) -> None:
     """The shared compiler applies the format and compile options in both PennyLane paths."""
+    import pennylane as qp
+
     if compiled and find_spec("catalyst") is None:
         pytest.skip("Install Catalyst to run compiled device tests.")
-    device = _ddsim_device(
+    device = ddsim_device(
         wires=2,
         program_format=ProgramFormat.QASM2,
         compile_options=CompilationOptions(enable_timing=True),
@@ -244,6 +279,9 @@ def test_openqasm2_execution(capfd: pytest.CaptureFixture[str], *, compiled: boo
 
 def test_subclass_observes_each_compiled_program() -> None:
     """An override of prepare_program sees each tape's program in batch order."""
+    import pennylane as qp
+
+    from mqt.core.plugins.pennylane import QDMIDevice
 
     class RecordingDevice(QDMIDevice):
         programs: list[CompiledProgram | None]
@@ -271,6 +309,8 @@ def test_subclass_observes_each_compiled_program() -> None:
 
 def test_catalyst_patch_does_not_warn(monkeypatch: pytest.MonkeyPatch) -> None:
     """Patch releases share the tested minor interface and have a header canary."""
+    from mqt.core.plugins.pennylane import QDMIDevice
+
     monkeypatch.setattr("mqt.core.plugins.pennylane.device.version", lambda _name: "0.15.1")
     monkeypatch.setattr(QDMIDevice, "_warned_catalyst_version", False)
     with warnings.catch_warnings(record=True) as recorded:
@@ -282,6 +322,8 @@ def test_catalyst_patch_does_not_warn(monkeypatch: pytest.MonkeyPatch) -> None:
 @pytest.mark.parametrize("installed", ["0.16.0", "0.16.0.dev1"])
 def test_warns_once_for_new_catalyst_abi(monkeypatch: pytest.MonkeyPatch, installed: str) -> None:
     """Newer compatible-major runtimes warn before attempting their interface."""
+    from mqt.core.plugins.pennylane import QDMIDevice
+
     monkeypatch.setattr("mqt.core.plugins.pennylane.device.version", lambda _name: installed)
     monkeypatch.setattr(QDMIDevice, "_warned_catalyst_version", False)
     with pytest.warns(UntestedVersionWarning, match="interface change can crash"):
@@ -292,9 +334,11 @@ def test_warns_once_for_new_catalyst_abi(monkeypatch: pytest.MonkeyPatch, instal
     assert not recorded
 
 
-def test_local_results_need_no_provider_job() -> None:
+def test_local_results_need_no_provider_job(ddsim_device: partial[QDMIDevice]) -> None:
     """Empty readout and untouched measured wires are completed locally."""
-    device = _ddsim_device(wires=2)
+    import pennylane as qp
+
+    device = ddsim_device(wires=2)
     empty = qp.tape.QuantumScript([], [], shots=[2, 3])
     measured = qp.tape.QuantumScript(
         [],
@@ -312,10 +356,12 @@ def test_local_results_need_no_provider_job() -> None:
     assert all(entry.result is not None for entry in device.last_job.entries)
 
 
-def test_aggregate_readout_preserves_wires_and_shot_partitions() -> None:
+def test_aggregate_readout_preserves_wires_and_shot_partitions(ddsim_device: partial[QDMIDevice]) -> None:
     """Histograms retain all-wire measurements, subset ordering, and cached results."""
+    import pennylane as qp
+
     wires = ["left", "idle", "right"]
-    device = _ddsim_device(wires=wires)
+    device = ddsim_device(wires=wires)
     tape = qp.tape.QuantumScript(
         [qp.X("right")],
         [
@@ -338,8 +384,9 @@ def test_aggregate_readout_preserves_wires_and_shot_partitions() -> None:
     assert batch.collect()[0].result is retained
 
 
-def test_custom_measurement_keeps_sample_processing() -> None:
+def test_custom_measurement_keeps_sample_processing(ddsim_device: partial[QDMIDevice]) -> None:
     """A custom sample processor is not replaced by inherited counts processing."""
+    import pennylane as qp
 
     class TwiceExpectation(qp.measurements.ExpectationMP):
         def process_samples(
@@ -352,4 +399,4 @@ def test_custom_measurement_keeps_sample_processing() -> None:
             return 2 * super().process_samples(samples, wire_order, shot_range, bin_size)
 
     tape = qp.tape.QuantumScript([qp.X(0)], [TwiceExpectation(qp.Z(0))], shots=2)
-    assert _ddsim_device(wires=1).execute(tape) == -2
+    assert ddsim_device(wires=1).execute(tape) == -2
