@@ -229,12 +229,12 @@ jobs:
           allowed-skips: >-
             ${{ !fromJSON(needs.change-detection.outputs.run-docs) && 'docs,' || '' }}
             ${{
-              !fromJSON(needs.change-detection.outputs.run-cpp-tests)
-              && 'cpp-tests-ubuntu,cpp-tests-macos,cpp-tests-windows,' || ''
+              (github.event.pull_request.draft || !fromJSON(needs.change-detection.outputs.run-cpp-tests))
+              && 'cpp-tests-ubuntu,' || ''
             }}
             ${{
               !fromJSON(needs.change-detection.outputs.run-cpp-tests)
-              && 'cpp-coverage,' || ''
+              && 'cpp-tests-macos,cpp-tests-windows,cpp-coverage,' || ''
             }}
             ${{
               !fromJSON(needs.change-detection.outputs.run-cpp-linter)
