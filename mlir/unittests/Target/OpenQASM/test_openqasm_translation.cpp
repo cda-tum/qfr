@@ -150,6 +150,15 @@ static Value legacyTripleControlledSx(qc::QCProgramBuilder& b) {
   return measureToRegister(b, q.qubits);
 }
 
+static Value nativeAliases(qc::QCProgramBuilder& b) {
+  auto q = b.allocQubitRegister(2);
+  b.gphase(std::numbers::pi / 2.);
+  b.r(std::numbers::pi, 0.3, q[0]);
+  b.r(std::numbers::pi / 2., 0.4, q[1]);
+  b.xx_plus_yy(-std::numbers::pi / 2., 0., q[0], q[1]);
+  return measureToRegister(b, {q[0], q[1]});
+}
+
 [[nodiscard]] static qco::Matrix2x2
 openQASM3UMatrix(const double theta, const double phi, const double lambda) {
   using namespace std::complex_literals;
@@ -1091,6 +1100,11 @@ INSTANTIATE_TEST_SUITE_P(
             MQT_NAMED_BUILDER(legacyTripleControlledSx)},
         OpenQASMTranslationTestCase{"SXdg", qasm::sxdg,
                                     MQT_NAMED_BUILDER(qc::sxdg)},
+        OpenQASMTranslationTestCase{
+            "NativeAliases",
+            "OPENQASM 3.0; qubit[2] q; gpi(0.3) q[0]; gpi2(0.4) q[1]; "
+            "sqrt_iswap q[0], q[1]; bit[2] c = measure q;",
+            MQT_NAMED_BUILDER(nativeAliases)},
         OpenQASMTranslationTestCase{
             "SingleControlledSXdg", qasm::singleControlledSxdg,
             MQT_NAMED_BUILDER(qc::singleControlledSxdg)},

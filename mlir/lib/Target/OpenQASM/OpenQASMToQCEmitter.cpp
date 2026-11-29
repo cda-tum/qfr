@@ -1134,7 +1134,7 @@ private:
       LogicalResult result = success();
       qc::CtrlOp::create(
           opBuilder, loc, controlValues, targets, [&](ValueRange aliases) {
-            result = qc::emitStandardGate(opBuilder, loc, qc::StandardGate::U3,
+            result = qc::emitStandardGate(opBuilder, loc, qc::StandardGate::U,
                                           parameters.take_front(3), aliases);
           });
       return result;
@@ -1143,8 +1143,7 @@ private:
     const auto emitCatalogLowering = [&](ValueRange primitiveQubits) {
       const auto emitBody = [&](ValueRange bodyQubits) {
         // Native aliases share the compiler's standard-gate definition.
-        if (const auto alias = nativeGateAlias(
-                qc::getStandardGateDescriptor(catalog->gate).operationSymbol)) {
+        if (const auto alias = nativeGateAlias(catalog->name)) {
           const auto constant = [&](double value) -> Value {
             return arith::ConstantFloatOp::create(
                 opBuilder, loc, opBuilder.getF64Type(), APFloat(value));
@@ -1154,14 +1153,12 @@ private:
           }
           SmallVector<Value> native(parameters);
           return qc::emitStandardGate(
-              opBuilder, loc,
-              qc::lookupStandardGateByOperationSymbol(alias->canonicalName)
-                  ->gate,
+              opBuilder, loc, catalog->gate,
               alias->expandParameters<Value>(native, constant), bodyQubits);
         }
         if (catalog->gate == qc::StandardGate::BuiltinU ||
             catalog->gate == qc::StandardGate::U2 ||
-            (catalog->gate == qc::StandardGate::U3 && catalog->name != "u")) {
+            (catalog->gate == qc::StandardGate::U && catalog->name != "u")) {
           Value phase;
           if (catalog->gate == qc::StandardGate::BuiltinU &&
               !program.openQASM2) {
@@ -1172,7 +1169,7 @@ private:
           qc::GPhaseOp::create(opBuilder, loc, phase);
           const auto primitive = catalog->gate == qc::StandardGate::U2
                                      ? qc::StandardGate::U2
-                                     : qc::StandardGate::U3;
+                                     : qc::StandardGate::U;
           return qc::emitStandardGate(opBuilder, loc, primitive, parameters,
                                       bodyQubits);
         }
