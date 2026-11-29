@@ -171,7 +171,8 @@ class TargetEnvironment {
 public:
   TargetEnvironment(const CompilerTarget& target, PayloadSpecification payload);
 
-  /// Reconstruct the context-free pair from its typed MLIR attribute.
+  /// Read the effective target and payload, using the routing target if
+  /// present.
   [[nodiscard]] static llvm::Expected<TargetEnvironment>
   create(mqt::TargetEnvAttr attribute);
 
@@ -200,7 +201,7 @@ private:
 
 /// Attach the canonical typed target environment to a module.
 ///
-/// Abandons any execution-environment restoration saved by staged compilation.
+/// Replaces the physical target, payload, and any staged routing target.
 void attachTargetEnvironment(ModuleOp moduleOp,
                              const TargetEnvironment& environment);
 

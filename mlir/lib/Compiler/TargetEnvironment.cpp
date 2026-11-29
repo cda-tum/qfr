@@ -389,7 +389,9 @@ TargetEnvironment::create(const mqt::TargetEnvAttr attribute) {
     return llvm::createStringError(llvm::errc::invalid_argument,
                                    "Target environment must not be null");
   }
-  auto target = CompilerTarget::create(attribute.getCompilationTarget());
+  auto target = CompilerTarget::create(attribute.getRoutingTarget()
+                                           ? attribute.getRoutingTarget()
+                                           : attribute.getCompilationTarget());
   if (!target) {
     return target.takeError();
   }
@@ -426,7 +428,6 @@ mqt::TargetEnvAttr TargetEnvironment::materialize(MLIRContext& context) const {
 void attachTargetEnvironment(ModuleOp moduleOp,
                              const TargetEnvironment& environment) {
   MLIRContext& context = *moduleOp.getContext();
-  moduleOp->removeAttr(mqt::ORIGINAL_TARGET_ENV_ATTR);
   moduleOp->setAttr(mqt::TargetEnvAttr::name, environment.materialize(context));
 }
 

@@ -93,7 +93,9 @@ static void insertResonatorMoves(ModuleOp moduleOp,
     return;
   }
   using SiteId = CompilerTarget::SiteId;
-  const auto placeable = target.placeableSites();
+  auto subset = target.placeableSiteSubset();
+  const ArrayRef<SiteId> placeable =
+      subset ? ArrayRef<SiteId>(*subset) : target.siteIds();
   DenseMap<std::pair<SiteId, SiteId>, std::pair<SiteId, bool>> routes;
   forEachVirtualCZ(target, placeable, [&](auto a, auto b, auto r, bool first) {
     routes.try_emplace({a, b}, r, first);

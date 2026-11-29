@@ -472,6 +472,10 @@ public:
   /// If the target supports measurement, require readout on these sites too.
   [[nodiscard]] std::vector<SiteId> placeableSites() const;
 
+  /// Return the placeable sites if placement does not admit every site.
+  [[nodiscard]] std::optional<llvm::SmallVector<SiteId>>
+  placeableSiteSubset() const;
+
   /// Return candidate sites that support a complete single-qubit basis.
   [[nodiscard]] std::vector<SiteId>
   singleQubitSynthesisSites(llvm::ArrayRef<SiteId> candidates) const;
