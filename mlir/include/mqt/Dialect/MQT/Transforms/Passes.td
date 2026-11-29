@@ -96,10 +96,10 @@ def RemoveDeadValues : Pass<"mqt-remove-dead-values", "mlir::ModuleOp"> {
   let summary = "Remove dead values where liveness can find more than DCE";
   let description = [{
     Runs the upstream `remove-dead-values` pass only when liveness can remove
-    more than canonicalization: for region branch operations, unstructured
-    control flow, calls, or non-public functions. Without these, values cannot
-    be carried around cycles or across calls, so the canonicalizer's dead code
-    elimination already reaches the same result. Run after canonicalization.
+    more than the preceding canonicalizer. SCF and QCO conditionals with live
+    results can skip the analysis. Unused conditional results, other region
+    branches, explicit CFG edges, calls, and non-public function definitions
+    retain the full analysis.
   }];
 }
 

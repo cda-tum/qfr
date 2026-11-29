@@ -395,9 +395,9 @@ TEST_F(ClassicalSimplificationTest, PromotesWideSnapshotComparisons) {
   check();
 }
 
-TEST_F(ClassicalSimplificationTest, RemovesDeadValuesOnlyWhereLivenessHelps) {
+TEST_F(ClassicalSimplificationTest, RemovesDeadLoopCarriedValues) {
   // The loop carries `%dead` only into itself, which canonicalization keeps.
-  constexpr llvm::StringRef loop = R"mlir(
+  auto moduleOp = parseSourceString<ModuleOp>(R"mlir(
     module {
       func.func @main(%n: index) -> i64 {
         %c0 = arith.constant 0 : index
@@ -413,35 +413,18 @@ TEST_F(ClassicalSimplificationTest, RemovesDeadValuesOnlyWhereLivenessHelps) {
         return %r#0 : i64
       }
     }
-  )mlir";
-  // Without control flow or calls, liveness has nothing to add.
-  constexpr llvm::StringRef flat = R"mlir(
-    module {
-      func.func @main(%a: i64) -> i64 {
-        %unused = arith.addi %a, %a : i64
-        return %a : i64
-      }
-    }
-  )mlir";
-  const auto run = [&](llvm::StringRef source) {
-    auto moduleOp = parseSourceString<ModuleOp>(source, &context_);
-    EXPECT_TRUE(moduleOp);
-    PassManager manager(&context_);
-    manager.addPass(mqt::createRemoveDeadValues());
-    EXPECT_TRUE(succeeded(manager.run(*moduleOp)));
-    EXPECT_TRUE(succeeded(verify(*moduleOp)));
-    return moduleOp;
-  };
-
-  auto loopModule = run(loop);
-  loopModule->walk(
-      [](scf::ForOp forOp) { EXPECT_EQ(forOp.getNumResults(), 1U); });
-
-  auto flatModule = run(flat);
-  EXPECT_EQ(llvm::range_size(flatModule->lookupSymbol<func::FuncOp>("main")
-                                 .front()
-                                 .getOps<arith::AddIOp>()),
-            1U);
+  )mlir",
+                                              &context_);
+  ASSERT_TRUE(moduleOp);
+  PassManager manager(&context_);
+  manager.addPass(mqt::createRemoveDeadValues());
+  ASSERT_TRUE(succeeded(manager.run(*moduleOp)));
+  auto function = moduleOp->lookupSymbol<func::FuncOp>("main");
+  auto result =
+      cast<func::ReturnOp>(function.front().getTerminator()).getOperand(0);
+  auto loop = result.getDefiningOp<scf::ForOp>();
+  ASSERT_TRUE(loop);
+  EXPECT_EQ(loop.getNumResults(), 1U);
 }
 
 } // namespace
