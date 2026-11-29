@@ -24,7 +24,9 @@
 
 #include "llvm/ADT/ArrayRef.h"
 #include "llvm/ADT/SmallVector.h"
+#include "llvm/Support/Error.h"
 
+#include <array>
 #include <complex>
 #include <cstddef>
 #include <cstdint>
@@ -32,27 +34,39 @@
 #include <optional>
 #include <random>
 #include <string>
+#include <variant>
 #include <vector>
 
 namespace mqt::catalyst {
 
+using JobParameter =
+    std::variant<std::string, bool, int, double, std::vector<std::byte>>;
+/// Owned values of the custom job parameters `CUSTOM1` to `CUSTOM5`.
+using JobParameters = std::array<std::optional<JobParameter>, 5>;
+
 /// Retain an execution context under an ID used by Catalyst's device factory.
+///
+/// Catalyst submits through the device API, which carries no job parameters,
+/// so the context retains them.
 class Context : public runtime::Context {
 public:
   static std::shared_ptr<Context>
-  create(const qdmi::Device& device, runtime::JobParameters parameters = {},
+  create(const qdmi::Device& device, JobParameters parameters = {},
          std::optional<QDMI_Program_Format> programFormat = std::nullopt,
          mlir::CompilationOptions options = {});
   ~Context();
   [[nodiscard]] uint64_t id() const noexcept;
   [[nodiscard]] size_t qubits() const noexcept;
   [[nodiscard]] const mlir::CompilationOptions& options() const noexcept;
+  /// Submit one compiled program with the retained job parameters.
+  [[nodiscard]] llvm::Expected<qdmi::Job>
+  submit(const mlir::CompiledProgram& program, size_t shots) const;
 
 private:
-  explicit Context(const qdmi::Device& device,
-                   runtime::JobParameters parameters,
+  explicit Context(const qdmi::Device& device, JobParameters parameters,
                    std::optional<QDMI_Program_Format> programFormat,
                    mlir::CompilationOptions options);
+  JobParameters parameters_;
   size_t qubits_;
   mlir::CompilationOptions options_;
   uint64_t id_ = 0;
