@@ -13,6 +13,7 @@
 #include "mqt/Compiler/Target.h"
 #include "mqt/Dialect/CBit/IR/CBitOps.h"
 #include "mqt/Dialect/MQT/IR/MQTDialect.h"
+#include "mqt/Dialect/MQT/IR/PayloadVersion.h"
 #include "mqt/Dialect/MQT/Transforms/GlobalPhaseNormalization.h"
 #include "mqt/Dialect/MQT/Transforms/LegalizePayloadControlFlow.h"
 #include "mqt/Dialect/MQT/Transforms/Passes.h"
@@ -698,15 +699,17 @@ static bool supportsCapability(const ProgramCapability& compiled,
 
 static Expected<QDMI_Program_Format>
 qdmiFormatForPayload(const PayloadSpecification& payload) {
-  if (payload.format().id == "qpy" &&
+  if (payload.format().id == mqt::QPY_FORMAT_ID &&
       payload.format().encoding == PayloadEncoding::Binary &&
       payload.versionRange() &&
       payload.versionRange()->contains(llvm::VersionTuple(17))) {
     return QDMI_PROGRAM_FORMAT_QPY;
   }
-  auto output = payload.compilerOutput();
+  const auto output = payload.compilerOutput();
   if (!output) {
-    return output.takeError();
+    return createStringError(
+        std::errc::invalid_argument,
+        "MQT Core cannot emit the selected payload format");
   }
   const bool binary = payload.format().encoding == PayloadEncoding::Binary;
   switch (*output) {
@@ -735,7 +738,11 @@ payloadSpecificationForProgramFormat(QDMI_Program_Format format) {
   switch (format) {
   case QDMI_PROGRAM_FORMAT_QPY:
     return PayloadSpecification::create(
-        {.id = "qpy", .version = "17", .encoding = PayloadEncoding::Binary},
+        {
+            .id = mqt::QPY_FORMAT_ID.str(),
+            .version = "17",
+            .encoding = PayloadEncoding::Binary,
+        },
         {
             {.id = ProgramCapability::FORWARD_BRANCHING.str()},
             {.id = ProgramCapability::COUNTED_ITERATION.str()},
@@ -950,7 +957,7 @@ Error validateTargetCompatibility(const TargetEnvironment& compiled,
   if (lhs.siteIds() != rhs.siteIds()) {
     return incompatible("ordered site mapping differs");
   }
-  if (compiled.payloadSpecification().format().id == "iqm-json" &&
+  if (compiled.payloadSpecification().format().id == mqt::IQM_JSON_FORMAT_ID &&
       !std::ranges::equal(
           lhs.sites(), rhs.sites(),
           [](const auto& a, const auto& b) { return a.name() == b.name(); })) {
@@ -1114,12 +1121,10 @@ CompiledProgram::serialize(QCProgram program,
     return CompiledProgram(environment, std::move(*payload), *format,
                            std::move(layout), resultWidth);
   }
-  auto output = environment.payloadSpecification().compilerOutput();
-  if (!output) {
-    return output.takeError();
-  }
-  auto exported =
-      exportQCProgram(std::move(program), *output, &environment, options);
+  // qdmiFormatForPayload accepted the format, so the compiler emits it.
+  auto exported = exportQCProgram(
+      std::move(program), *environment.payloadSpecification().compilerOutput(),
+      &environment, options);
   if (failed(exported)) {
     return diagnostics.takeError(
         std::make_error_code(std::errc::invalid_argument));

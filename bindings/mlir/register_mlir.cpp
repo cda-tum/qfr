@@ -761,18 +761,14 @@ qpyCircuit(mlir::QCProgram program,
     auto payload = payloadForOutput(selected);
     if (targetEnvironment) {
       const auto& requested = targetEnvironment->payloadSpecification();
-      auto targetOutput = requested.compilerOutput();
+      const auto targetOutput = requested.compilerOutput();
       if (selected == OutputFormat::QC ||
           selected == OutputFormat::QCOOptimized ||
           selected == OutputFormat::Jeff ||
-          (targetOutput && selected != OutputFormat::Qiskit &&
-           *targetOutput == static_cast<mlir::ProgramFormat>(selected))) {
-        if (!targetOutput) {
-          llvm::consumeError(targetOutput.takeError());
-        }
+          (selected != OutputFormat::Qiskit &&
+           targetOutput == static_cast<mlir::ProgramFormat>(selected))) {
         payload = requested;
       } else {
-        llvm::consumeError(targetOutput.takeError());
         payload = payload.restrictCapabilities(requested);
       }
       outputEnvironment.emplace(targetEnvironment->target(),
