@@ -71,7 +71,6 @@ TEST(GenerateProgramTest, EmitsWeakMeasurementAfterEachGroverIteration) {
 
   auto angle = rotation.getTheta().getDefiningOp<arith::ConstantOp>();
   ASSERT_TRUE(angle);
-  ASSERT_TRUE(angle);
   auto angleValue = dyn_cast<FloatAttr>(angle.getValue());
   ASSERT_TRUE(angleValue);
   EXPECT_NEAR(angleValue.getValueAsDouble(), std::numbers::pi / 2., 1e-15);
