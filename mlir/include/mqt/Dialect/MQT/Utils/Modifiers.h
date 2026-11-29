@@ -169,6 +169,17 @@ LogicalResult foldTrivialPower(PowOp op, PatternRewriter& rewriter) {
   return success();
 }
 
+/// Erase a modifier without body unitaries and forward its qubits.
+template <typename UnitaryInterface, typename ModifierOp>
+LogicalResult eraseEmptyModifier(ModifierOp op, PatternRewriter& rewriter) {
+  if (!op.getBody()->template getOps<UnitaryInterface>().empty()) {
+    return failure();
+  }
+  // The qubits are the trailing operands in both dialects.
+  rewriter.replaceOp(op, op->getOperands().take_back(op->getNumResults()));
+  return success();
+}
+
 /// Inline @p source into the current block and return its yielded values.
 [[nodiscard]] SmallVector<Value>
 inlineBodyReturningYields(Block& source, ValueRange blockArgReplacements,
