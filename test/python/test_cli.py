@@ -21,7 +21,6 @@ from subprocess import check_output
 from typing import TYPE_CHECKING
 
 import pytest
-from qiskit import qpy
 
 from mqt.core import __version__ as mqt_core_version
 from mqt.core.mlir import (
@@ -267,6 +266,8 @@ def test_simulate_cli(script_runner: ScriptRunner, tmp_path: Path, input_format:
 
 def test_run_installed_provider(script_runner: ScriptRunner, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """Discover a provider from wheel metadata and compile/run through its device ID."""
+    from qiskit import qpy
+
     package = Path(str(distribution("mqt-core").locate_file("mqt/core")))
     manifest = next(package.rglob("*ddsim*.qdmi.json"))
     device = json.loads(manifest.read_text())["qdmi"]["devices"][0]

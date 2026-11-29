@@ -19,8 +19,6 @@ from pathlib import Path
 from unittest.mock import Mock
 
 import pytest
-from qiskit import qpy
-from qiskit.quantum_info import Statevector
 
 from mqt.core.mlir import CompilerTarget, OutputFormat, QCProgram, compile_program
 
@@ -110,6 +108,9 @@ def test_decomposition_threshold(tmp_path: Path) -> None:
 
 def test_qpy_export(tmp_path: Path) -> None:
     """Decode QPY from stdout after a custom pipeline removes the global phase."""
+    from qiskit import qpy
+    from qiskit.quantum_info import Statevector
+
     source = tmp_path / "input.qasm"
     source.write_text(
         'OPENQASM 3; include "stdgates.inc"; input float unused; qubit[8] q; '
@@ -135,6 +136,9 @@ def test_qpy_export(tmp_path: Path) -> None:
 )
 def test_qpy_target_export(tmp_path: Path, gate_name: str, input_format: str, payload_format: str) -> None:
     """Retain native gate names, sparse device addresses, and logical layout."""
+    from qiskit import qpy
+    from qiskit.quantum_info import Statevector
+
     target = CompilerTarget(
         "sparse device",
         [CompilerTarget.Site(2), CompilerTarget.Site(5)],
@@ -188,7 +192,7 @@ def test_qpy_target_export(tmp_path: Path, gate_name: str, input_format: str, pa
 @pytest.mark.parametrize("arguments", [["--help"], ["-o", "output.qasm"], ["-o", "output.qpy"]])
 def test_compile_dispatch(monkeypatch: pytest.MonkeyPatch, arguments: list[str]) -> None:
     """Every compiler output uses the same in-process command."""
-    from mqt.core import mlir  # ruff: ignore[import-outside-top-level] - Patch the private command entry.
+    from mqt.core import mlir
 
     compiler = Mock(return_value=7)
     monkeypatch.setattr(mlir, "_run_compiler", compiler)
