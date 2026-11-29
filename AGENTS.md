@@ -168,8 +168,9 @@ overrides may select another supported preset.
 | Repository lint before handoff                  | `uvx nox -s lint`                                                  |
 
 Use `debug` for debug builds. Run component binaries directly with GoogleTest
-filters when useful, such as
-`build/release/mlir/unittests/Compiler/mqt-core-mlir-unittests-compiler`. Python
+filters when useful. Each MLIR test area builds one binary, such as
+`build/release/mlir/unittests/Dialect/mqt-core-mlir-unittests-dialect`;
+`Conversion`, `Target`, and `Compiler/runtime` follow the same pattern. Python
 3.15 test sessions are `tests-3.15` and `minimums-3.15`.
 
 Choose build configurations that exercise the change, including affected
