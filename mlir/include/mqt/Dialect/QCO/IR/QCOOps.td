@@ -224,7 +224,6 @@ def GPhaseOp
     /// Populate explicit quantum simplification patterns.
     static void getOptimizationPatterns(::mlir::RewritePatternSet &patterns, ::mlir::MLIRContext *context);
 
-        [[nodiscard]] static StringRef getBaseSymbol() { return "gphase"; }
         [[nodiscard]] static Matrix1x1 unitaryMatrix(double theta);
     }];
 
@@ -250,7 +249,6 @@ def IdOp
   let assemblyFormat = "$qubit_in attr-dict `:` type($qubit_in)";
 
   let extraClassDeclaration = [{
-        [[nodiscard]] static StringRef getBaseSymbol() { return "id"; }
         [[nodiscard]] static Matrix2x2 getUnitaryMatrix();
     }];
 }
@@ -275,7 +273,6 @@ def XOp
     /// Populate explicit quantum simplification patterns.
     static void getOptimizationPatterns(::mlir::RewritePatternSet &patterns, ::mlir::MLIRContext *context);
 
-        [[nodiscard]] static StringRef getBaseSymbol() { return "x"; }
         [[nodiscard]] static Matrix2x2 getUnitaryMatrix();
     }];
 }
@@ -300,7 +297,6 @@ def YOp
     /// Populate explicit quantum simplification patterns.
     static void getOptimizationPatterns(::mlir::RewritePatternSet &patterns, ::mlir::MLIRContext *context);
 
-        [[nodiscard]] static StringRef getBaseSymbol() { return "y"; }
         [[nodiscard]] static Matrix2x2 getUnitaryMatrix();
     }];
 }
@@ -325,7 +321,6 @@ def ZOp
     /// Populate explicit quantum simplification patterns.
     static void getOptimizationPatterns(::mlir::RewritePatternSet &patterns, ::mlir::MLIRContext *context);
 
-        [[nodiscard]] static StringRef getBaseSymbol() { return "z"; }
         [[nodiscard]] static Matrix2x2 getUnitaryMatrix();
     }];
 }
@@ -350,7 +345,6 @@ def HOp
     /// Populate explicit quantum simplification patterns.
     static void getOptimizationPatterns(::mlir::RewritePatternSet &patterns, ::mlir::MLIRContext *context);
 
-        [[nodiscard]] static StringRef getBaseSymbol() { return "h"; }
         [[nodiscard]] static Matrix2x2 getUnitaryMatrix();
     }];
 }
@@ -375,7 +369,6 @@ def SOp
     /// Populate explicit quantum simplification patterns.
     static void getOptimizationPatterns(::mlir::RewritePatternSet &patterns, ::mlir::MLIRContext *context);
 
-        [[nodiscard]] static StringRef getBaseSymbol() { return "s"; }
         [[nodiscard]] static Matrix2x2 getUnitaryMatrix();
     }];
 }
@@ -400,7 +393,6 @@ def SdgOp : QCOOp<"sdg",
     /// Populate explicit quantum simplification patterns.
     static void getOptimizationPatterns(::mlir::RewritePatternSet &patterns, ::mlir::MLIRContext *context);
 
-        [[nodiscard]] static StringRef getBaseSymbol() { return "sdg"; }
         [[nodiscard]] static Matrix2x2 getUnitaryMatrix();
     }];
 }
@@ -425,7 +417,6 @@ def TOp
     /// Populate explicit quantum simplification patterns.
     static void getOptimizationPatterns(::mlir::RewritePatternSet &patterns, ::mlir::MLIRContext *context);
 
-        [[nodiscard]] static StringRef getBaseSymbol() { return "t"; }
         [[nodiscard]] static Matrix2x2 getUnitaryMatrix();
     }];
 }
@@ -450,7 +441,6 @@ def TdgOp : QCOOp<"tdg",
     /// Populate explicit quantum simplification patterns.
     static void getOptimizationPatterns(::mlir::RewritePatternSet &patterns, ::mlir::MLIRContext *context);
 
-        [[nodiscard]] static StringRef getBaseSymbol() { return "tdg"; }
         [[nodiscard]] static Matrix2x2 getUnitaryMatrix();
     }];
 }
@@ -475,7 +465,6 @@ def SXOp
     /// Populate explicit quantum simplification patterns.
     static void getOptimizationPatterns(::mlir::RewritePatternSet &patterns, ::mlir::MLIRContext *context);
 
-        [[nodiscard]] static StringRef getBaseSymbol() { return "sx"; }
         [[nodiscard]] static Matrix2x2 getUnitaryMatrix();
     }];
 }
@@ -500,7 +489,6 @@ def SXdgOp : QCOOp<"sxdg", traits = [UnitaryOpInterface, OneTargetZeroParameter,
     /// Populate explicit quantum simplification patterns.
     static void getOptimizationPatterns(::mlir::RewritePatternSet &patterns, ::mlir::MLIRContext *context);
 
-        [[nodiscard]] static StringRef getBaseSymbol() { return "sxdg"; }
         [[nodiscard]] static Matrix2x2 getUnitaryMatrix();
     }];
 }
@@ -526,7 +514,6 @@ def RXOp
     /// Populate explicit quantum simplification patterns.
     static void getOptimizationPatterns(::mlir::RewritePatternSet &patterns, ::mlir::MLIRContext *context);
 
-        [[nodiscard]] static StringRef getBaseSymbol() { return "rx"; }
         [[nodiscard]] static Matrix2x2 unitaryMatrix(double theta);
     }];
 
@@ -555,7 +542,6 @@ def RYOp
     /// Populate explicit quantum simplification patterns.
     static void getOptimizationPatterns(::mlir::RewritePatternSet &patterns, ::mlir::MLIRContext *context);
 
-        [[nodiscard]] static StringRef getBaseSymbol() { return "ry"; }
         [[nodiscard]] static Matrix2x2 unitaryMatrix(double theta);
     }];
 
@@ -584,7 +570,6 @@ def RZOp
     /// Populate explicit quantum simplification patterns.
     static void getOptimizationPatterns(::mlir::RewritePatternSet &patterns, ::mlir::MLIRContext *context);
 
-        [[nodiscard]] static StringRef getBaseSymbol() { return "rz"; }
         [[nodiscard]] static Matrix2x2 unitaryMatrix(double theta);
     }];
 
@@ -613,7 +598,6 @@ def POp
     /// Populate explicit quantum simplification patterns.
     static void getOptimizationPatterns(::mlir::RewritePatternSet &patterns, ::mlir::MLIRContext *context);
 
-        [[nodiscard]] static StringRef getBaseSymbol() { return "p"; }
         [[nodiscard]] static Matrix2x2 unitaryMatrix(double theta);
     }];
 
@@ -644,7 +628,6 @@ def ROp
     /// Populate explicit quantum simplification patterns.
     static void getOptimizationPatterns(::mlir::RewritePatternSet &patterns, ::mlir::MLIRContext *context);
 
-        [[nodiscard]] static StringRef getBaseSymbol() { return "r"; }
         [[nodiscard]] static Matrix2x2 unitaryMatrix(double theta, double phi);
     }];
 
@@ -676,7 +659,6 @@ def U2Op
     /// Populate explicit quantum simplification patterns.
     static void getOptimizationPatterns(::mlir::RewritePatternSet &patterns, ::mlir::MLIRContext *context);
 
-        [[nodiscard]] static StringRef getBaseSymbol() { return "u2"; }
         [[nodiscard]] static Matrix2x2 unitaryMatrix(double phi, double lambda);
     }];
 
@@ -709,7 +691,6 @@ def UOp
     /// Populate explicit quantum simplification patterns.
     static void getOptimizationPatterns(::mlir::RewritePatternSet &patterns, ::mlir::MLIRContext *context);
 
-        [[nodiscard]] static StringRef getBaseSymbol() { return "u"; }
         [[nodiscard]] static Matrix2x2 unitaryMatrix(double theta, double phi,
                                                      double lambda);
     }];
@@ -743,7 +724,6 @@ def SWAPOp : QCOOp<"swap", traits = [UnitaryOpInterface, TwoTargetZeroParameter,
     /// Populate explicit quantum simplification patterns.
     static void getOptimizationPatterns(::mlir::RewritePatternSet &patterns, ::mlir::MLIRContext *context);
 
-        [[nodiscard]] static StringRef getBaseSymbol() { return "swap"; }
         [[nodiscard]] static Matrix4x4 getUnitaryMatrix();
     }];
 }
@@ -768,7 +748,6 @@ def iSWAPOp : QCOOp<"iswap", traits = [UnitaryOpInterface,
       "type($qubit1_in)";
 
   let extraClassDeclaration = [{
-        [[nodiscard]] static StringRef getBaseSymbol() { return "iswap"; }
         [[nodiscard]] static Matrix4x4 getUnitaryMatrix();
     }];
 }
@@ -796,7 +775,6 @@ def DCXOp : QCOOp<"dcx",
     /// Populate explicit quantum simplification patterns.
     static void getOptimizationPatterns(::mlir::RewritePatternSet &patterns, ::mlir::MLIRContext *context);
 
-        [[nodiscard]] static StringRef getBaseSymbol() { return "dcx"; }
         [[nodiscard]] static Matrix4x4 getUnitaryMatrix();
     }];
 }
@@ -824,7 +802,6 @@ def ECROp : QCOOp<"ecr",
     /// Populate explicit quantum simplification patterns.
     static void getOptimizationPatterns(::mlir::RewritePatternSet &patterns, ::mlir::MLIRContext *context);
 
-        [[nodiscard]] static StringRef getBaseSymbol() { return "ecr"; }
         [[nodiscard]] static Matrix4x4 getUnitaryMatrix();
     }];
 }
@@ -853,7 +830,6 @@ def RXXOp
     /// Populate explicit quantum simplification patterns.
     static void getOptimizationPatterns(::mlir::RewritePatternSet &patterns, ::mlir::MLIRContext *context);
 
-        [[nodiscard]] static StringRef getBaseSymbol() { return "rxx"; }
         [[nodiscard]] static Matrix4x4 unitaryMatrix(double theta);
     }];
 
@@ -885,7 +861,6 @@ def RYYOp
     /// Populate explicit quantum simplification patterns.
     static void getOptimizationPatterns(::mlir::RewritePatternSet &patterns, ::mlir::MLIRContext *context);
 
-        [[nodiscard]] static StringRef getBaseSymbol() { return "ryy"; }
         [[nodiscard]] static Matrix4x4 unitaryMatrix(double theta);
     }];
 
@@ -917,7 +892,6 @@ def RZXOp
     /// Populate explicit quantum simplification patterns.
     static void getOptimizationPatterns(::mlir::RewritePatternSet &patterns, ::mlir::MLIRContext *context);
 
-        [[nodiscard]] static StringRef getBaseSymbol() { return "rzx"; }
         [[nodiscard]] static Matrix4x4 unitaryMatrix(double theta);
     }];
 
@@ -949,7 +923,6 @@ def RZZOp
     /// Populate explicit quantum simplification patterns.
     static void getOptimizationPatterns(::mlir::RewritePatternSet &patterns, ::mlir::MLIRContext *context);
 
-        [[nodiscard]] static StringRef getBaseSymbol() { return "rzz"; }
         [[nodiscard]] static Matrix4x4 unitaryMatrix(double theta);
     }];
 
@@ -981,7 +954,6 @@ def XXPlusYYOp : QCOOp<"xx_plus_yy", traits = [UnitaryOpInterface,
     /// Populate explicit quantum simplification patterns.
     static void getOptimizationPatterns(::mlir::RewritePatternSet &patterns, ::mlir::MLIRContext *context);
 
-        [[nodiscard]] static StringRef getBaseSymbol() { return "xx_plus_yy"; }
         [[nodiscard]] static Matrix4x4 unitaryMatrix(double theta, double beta);
     }];
 
@@ -1014,7 +986,6 @@ def XXMinusYYOp : QCOOp<"xx_minus_yy", traits = [UnitaryOpInterface,
     /// Populate explicit quantum simplification patterns.
     static void getOptimizationPatterns(::mlir::RewritePatternSet &patterns, ::mlir::MLIRContext *context);
 
-        [[nodiscard]] static StringRef getBaseSymbol() { return "xx_minus_yy"; }
         [[nodiscard]] static Matrix4x4 unitaryMatrix(double theta, double beta);
     }];
 
@@ -1049,7 +1020,6 @@ def RCCXOp : QCOOp<"rccx", traits = [UnitaryOpInterface,
     /// Populate explicit quantum simplification patterns.
     static void getOptimizationPatterns(::mlir::RewritePatternSet &patterns, ::mlir::MLIRContext *context);
 
-        [[nodiscard]] static StringRef getBaseSymbol() { return "rccx"; }
         [[nodiscard]] static Matrix8x8 getUnitaryMatrix();
     }];
 }
@@ -1104,7 +1074,6 @@ def UnitaryOp
         static size_t getNumParams() { return 0; }
         static Value getParameter(size_t i) { llvm::reportFatalUsageError("UnitaryOp has no parameters"); }
         static OperandRange getParameters() { return {nullptr, 0}; }
-        [[nodiscard]] static StringRef getBaseSymbol() { return "unitary"; }
         [[nodiscard]] static bool hasCompileTimeKnownUnitaryMatrix() { return true; }
         [[nodiscard]] DynamicMatrix getUnitaryMatrix();
     }];
@@ -1157,7 +1126,6 @@ def BarrierOp
         static size_t getNumParams() { return 0; }
         static Value getParameter(size_t i) { llvm::reportFatalUsageError("BarrierOp has no parameters"); }
         static OperandRange getParameters() { return {nullptr, 0}; }
-        [[nodiscard]] static StringRef getBaseSymbol() { return "barrier"; }
         [[nodiscard]] bool hasCompileTimeKnownUnitaryMatrix() const { return true; }
         [[nodiscard]] DynamicMatrix getUnitaryMatrix();
     }];
@@ -1358,7 +1326,6 @@ def CtrlOp
         size_t getNumParams() { return 0; }
         Value getParameter(size_t i) { llvm::reportFatalUsageError("CtrlOp does not have parameters"); }
         OperandRange getParameters() { return {nullptr, 0}; }
-        [[nodiscard]] static StringRef getBaseSymbol() { return "ctrl"; }
         [[nodiscard]] bool hasCompileTimeKnownUnitaryMatrix();
         [[nodiscard]] std::optional<DynamicMatrix> getUnitaryMatrix();
     }];
@@ -1444,7 +1411,6 @@ def InvOp
         size_t getNumParams() { return 0; }
         Value getParameter(size_t i) { llvm::reportFatalUsageError("InvOp does not have parameters"); }
         OperandRange getParameters() { return {nullptr, 0}; }
-        [[nodiscard]] static StringRef getBaseSymbol() { return "inv"; }
         [[nodiscard]] bool hasCompileTimeKnownUnitaryMatrix();
         [[nodiscard]] std::optional<DynamicMatrix> getUnitaryMatrix();
     }];
@@ -1540,7 +1506,6 @@ def PowOp
         }
         OperandRange getParameters() { return getOperation()->getOperands().slice(0, 1); }
         std::optional<double> getExponentValue();
-        [[nodiscard]] static StringRef getBaseSymbol() { return "pow"; }
         [[nodiscard]] bool hasCompileTimeKnownUnitaryMatrix();
         /// Computes the unitary matrix of `pow(p) { U }`, i.e. `U^p`.
         ///

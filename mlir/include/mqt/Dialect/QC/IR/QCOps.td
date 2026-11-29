@@ -194,10 +194,6 @@ def GPhaseOp
   let arguments = (ins Arg<F64, "the rotation angle theta in radians">:$theta);
   let assemblyFormat = "`(` $theta `)` attr-dict";
 
-  let extraClassDeclaration = [{
-        static StringRef getBaseSymbol() { return "gphase"; }
-    }];
-
   let builders = [OpBuilder<(ins "const std::variant<double, Value>&":$theta)>];
 
   let hasVerifier = 1;
@@ -216,10 +212,6 @@ def IdOp : QCOp<"id", traits = [UnitaryOpInterface, OneTargetZeroParameter]> {
 
   let arguments = (ins QubitArg<QubitType, "the target qubit">:$qubit_in);
   let assemblyFormat = "$qubit_in attr-dict `:` type($qubit_in)";
-
-  let extraClassDeclaration = [{
-        static StringRef getBaseSymbol() { return "id"; }
-    }];
 }
 
 def XOp : QCOp<"x", traits = [UnitaryOpInterface, OneTargetZeroParameter]> {
@@ -235,10 +227,6 @@ def XOp : QCOp<"x", traits = [UnitaryOpInterface, OneTargetZeroParameter]> {
 
   let arguments = (ins QubitArg<QubitType, "the target qubit">:$qubit_in);
   let assemblyFormat = "$qubit_in attr-dict `:` type($qubit_in)";
-
-  let extraClassDeclaration = [{
-        static StringRef getBaseSymbol() { return "x"; }
-    }];
 }
 
 def YOp : QCOp<"y", traits = [UnitaryOpInterface, OneTargetZeroParameter]> {
@@ -254,10 +242,6 @@ def YOp : QCOp<"y", traits = [UnitaryOpInterface, OneTargetZeroParameter]> {
 
   let arguments = (ins QubitArg<QubitType, "the target qubit">:$qubit_in);
   let assemblyFormat = "$qubit_in attr-dict `:` type($qubit_in)";
-
-  let extraClassDeclaration = [{
-        static StringRef getBaseSymbol() { return "y"; }
-    }];
 }
 
 def ZOp : QCOp<"z", traits = [UnitaryOpInterface, OneTargetZeroParameter]> {
@@ -273,10 +257,6 @@ def ZOp : QCOp<"z", traits = [UnitaryOpInterface, OneTargetZeroParameter]> {
 
   let arguments = (ins QubitArg<QubitType, "the target qubit">:$qubit_in);
   let assemblyFormat = "$qubit_in attr-dict `:` type($qubit_in)";
-
-  let extraClassDeclaration = [{
-        static StringRef getBaseSymbol() { return "z"; }
-    }];
 }
 
 def HOp : QCOp<"h", traits = [UnitaryOpInterface, OneTargetZeroParameter]> {
@@ -292,10 +272,6 @@ def HOp : QCOp<"h", traits = [UnitaryOpInterface, OneTargetZeroParameter]> {
 
   let arguments = (ins QubitArg<QubitType, "the target qubit">:$qubit_in);
   let assemblyFormat = "$qubit_in attr-dict `:` type($qubit_in)";
-
-  let extraClassDeclaration = [{
-        static StringRef getBaseSymbol() { return "h"; }
-    }];
 }
 
 def SOp : QCOp<"s", traits = [UnitaryOpInterface, OneTargetZeroParameter]> {
@@ -311,10 +287,6 @@ def SOp : QCOp<"s", traits = [UnitaryOpInterface, OneTargetZeroParameter]> {
 
   let arguments = (ins QubitArg<QubitType, "the target qubit">:$qubit_in);
   let assemblyFormat = "$qubit_in attr-dict `:` type($qubit_in)";
-
-  let extraClassDeclaration = [{
-        static StringRef getBaseSymbol() { return "s"; }
-    }];
 }
 
 def SdgOp : QCOp<"sdg", traits = [UnitaryOpInterface, OneTargetZeroParameter]> {
@@ -330,10 +302,6 @@ def SdgOp : QCOp<"sdg", traits = [UnitaryOpInterface, OneTargetZeroParameter]> {
 
   let arguments = (ins QubitArg<QubitType, "the target qubit">:$qubit_in);
   let assemblyFormat = "$qubit_in attr-dict `:` type($qubit_in)";
-
-  let extraClassDeclaration = [{
-        static StringRef getBaseSymbol() { return "sdg"; }
-    }];
 }
 
 def TOp : QCOp<"t", traits = [UnitaryOpInterface, OneTargetZeroParameter]> {
@@ -349,10 +317,6 @@ def TOp : QCOp<"t", traits = [UnitaryOpInterface, OneTargetZeroParameter]> {
 
   let arguments = (ins QubitArg<QubitType, "the target qubit">:$qubit_in);
   let assemblyFormat = "$qubit_in attr-dict `:` type($qubit_in)";
-
-  let extraClassDeclaration = [{
-        static StringRef getBaseSymbol() { return "t"; }
-    }];
 }
 
 def TdgOp : QCOp<"tdg", traits = [UnitaryOpInterface, OneTargetZeroParameter]> {
@@ -368,10 +332,6 @@ def TdgOp : QCOp<"tdg", traits = [UnitaryOpInterface, OneTargetZeroParameter]> {
 
   let arguments = (ins QubitArg<QubitType, "the target qubit">:$qubit_in);
   let assemblyFormat = "$qubit_in attr-dict `:` type($qubit_in)";
-
-  let extraClassDeclaration = [{
-        static StringRef getBaseSymbol() { return "tdg"; }
-    }];
 }
 
 def SXOp : QCOp<"sx", traits = [UnitaryOpInterface, OneTargetZeroParameter]> {
@@ -387,10 +347,6 @@ def SXOp : QCOp<"sx", traits = [UnitaryOpInterface, OneTargetZeroParameter]> {
 
   let arguments = (ins QubitArg<QubitType, "the target qubit">:$qubit_in);
   let assemblyFormat = "$qubit_in attr-dict `:` type($qubit_in)";
-
-  let extraClassDeclaration = [{
-        static StringRef getBaseSymbol() { return "sx"; }
-    }];
 }
 
 def SXdgOp
@@ -407,10 +363,6 @@ def SXdgOp
 
   let arguments = (ins QubitArg<QubitType, "the target qubit">:$qubit_in);
   let assemblyFormat = "$qubit_in attr-dict `:` type($qubit_in)";
-
-  let extraClassDeclaration = [{
-        static StringRef getBaseSymbol() { return "sxdg"; }
-    }];
 }
 
 def RXOp : QCOp<"rx", traits = [UnitaryOpInterface, OneTargetOneParameter]> {
@@ -427,10 +379,6 @@ def RXOp : QCOp<"rx", traits = [UnitaryOpInterface, OneTargetOneParameter]> {
   let arguments = (ins QubitArg<QubitType, "the target qubit">:$qubit_in,
       Arg<F64, "the rotation angle theta in radians">:$theta);
   let assemblyFormat = "`(` $theta `)` $qubit_in attr-dict `:` type($qubit_in)";
-
-  let extraClassDeclaration = [{
-        static StringRef getBaseSymbol() { return "rx"; }
-    }];
 
   let builders = [OpBuilder<(ins "Value":$qubit_in,
       "const std::variant<double, Value>&":$theta)>];
@@ -451,10 +399,6 @@ def RYOp : QCOp<"ry", traits = [UnitaryOpInterface, OneTargetOneParameter]> {
       Arg<F64, "the rotation angle theta in radians">:$theta);
   let assemblyFormat = "`(` $theta `)` $qubit_in attr-dict `:` type($qubit_in)";
 
-  let extraClassDeclaration = [{
-        static StringRef getBaseSymbol() { return "ry"; }
-    }];
-
   let builders = [OpBuilder<(ins "Value":$qubit_in,
       "const std::variant<double, Value>&":$theta)>];
 }
@@ -474,10 +418,6 @@ def RZOp : QCOp<"rz", traits = [UnitaryOpInterface, OneTargetOneParameter]> {
       Arg<F64, "the rotation angle theta in radians">:$theta);
   let assemblyFormat = "`(` $theta `)` $qubit_in attr-dict `:` type($qubit_in)";
 
-  let extraClassDeclaration = [{
-        static StringRef getBaseSymbol() { return "rz"; }
-    }];
-
   let builders = [OpBuilder<(ins "Value":$qubit_in,
       "const std::variant<double, Value>&":$theta)>];
 }
@@ -496,10 +436,6 @@ def POp : QCOp<"p", traits = [UnitaryOpInterface, OneTargetOneParameter]> {
   let arguments = (ins QubitArg<QubitType, "the target qubit">:$qubit_in,
       Arg<F64, "the rotation angle theta in radians">:$theta);
   let assemblyFormat = "`(` $theta `)` $qubit_in attr-dict `:` type($qubit_in)";
-
-  let extraClassDeclaration = [{
-        static StringRef getBaseSymbol() { return "p"; }
-    }];
 
   let builders = [OpBuilder<(ins "Value":$qubit_in,
       "const std::variant<double, Value>&":$theta)>];
@@ -522,10 +458,6 @@ def ROp : QCOp<"r", traits = [UnitaryOpInterface, OneTargetTwoParameter]> {
   let assemblyFormat =
       "`(` $theta `,` $phi `)` $qubit_in attr-dict `:` type($qubit_in)";
 
-  let extraClassDeclaration = [{
-        static StringRef getBaseSymbol() { return "r"; }
-    }];
-
   let builders = [OpBuilder<(ins "Value":$qubit_in,
       "const std::variant<double, Value>&":$theta,
       "const std::variant<double, Value>&":$phi)>];
@@ -547,10 +479,6 @@ def U2Op : QCOp<"u2", traits = [UnitaryOpInterface, OneTargetTwoParameter]> {
       Arg<F64, "the rotation angle lambda in radians">:$lambda);
   let assemblyFormat =
       "`(` $phi `,` $lambda `)` $qubit_in attr-dict `:` type($qubit_in)";
-
-  let extraClassDeclaration = [{
-        static StringRef getBaseSymbol() { return "u2"; }
-    }];
 
   let builders = [OpBuilder<(ins "Value":$qubit_in,
       "const std::variant<double, Value>&":$phi,
@@ -575,10 +503,6 @@ def UOp : QCOp<"u", traits = [UnitaryOpInterface, OneTargetThreeParameter]> {
   let assemblyFormat = "`(` $theta `,` $phi `,` $lambda `)` $qubit_in "
                        "attr-dict `:` type($qubit_in)";
 
-  let extraClassDeclaration = [{
-        static StringRef getBaseSymbol() { return "u"; }
-    }];
-
   let builders = [OpBuilder<(ins "Value":$qubit_in,
       "const std::variant<double, Value>&":$theta,
       "const std::variant<double, Value>&":$phi,
@@ -601,10 +525,6 @@ def SWAPOp
       QubitArg<QubitType, "the second target qubit">:$qubit1_in);
   let assemblyFormat = "$qubit0_in `,` $qubit1_in attr-dict `:` "
                        "type($qubit0_in) `,` type($qubit1_in)";
-
-  let extraClassDeclaration = [{
-        static StringRef getBaseSymbol() { return "swap"; }
-    }];
 }
 
 def iSWAPOp
@@ -623,10 +543,6 @@ def iSWAPOp
       QubitArg<QubitType, "the second target qubit">:$qubit1_in);
   let assemblyFormat = "$qubit0_in `,` $qubit1_in attr-dict `:` "
                        "type($qubit0_in) `,` type($qubit1_in)";
-
-  let extraClassDeclaration = [{
-        static StringRef getBaseSymbol() { return "iswap"; }
-    }];
 }
 
 def DCXOp : QCOp<"dcx", traits = [UnitaryOpInterface, TwoTargetZeroParameter]> {
@@ -644,10 +560,6 @@ def DCXOp : QCOp<"dcx", traits = [UnitaryOpInterface, TwoTargetZeroParameter]> {
       QubitArg<QubitType, "the second target qubit">:$qubit1_in);
   let assemblyFormat = "$qubit0_in `,` $qubit1_in attr-dict `:` "
                        "type($qubit0_in) `,` type($qubit1_in)";
-
-  let extraClassDeclaration = [{
-        static StringRef getBaseSymbol() { return "dcx"; }
-    }];
 }
 
 def ECROp : QCOp<"ecr", traits = [UnitaryOpInterface, TwoTargetZeroParameter]> {
@@ -665,10 +577,6 @@ def ECROp : QCOp<"ecr", traits = [UnitaryOpInterface, TwoTargetZeroParameter]> {
       QubitArg<QubitType, "the second target qubit">:$qubit1_in);
   let assemblyFormat = "$qubit0_in `,` $qubit1_in attr-dict `:` "
                        "type($qubit0_in) `,` type($qubit1_in)";
-
-  let extraClassDeclaration = [{
-        static StringRef getBaseSymbol() { return "ecr"; }
-    }];
 }
 
 def RXXOp : QCOp<"rxx", traits = [UnitaryOpInterface, TwoTargetOneParameter]> {
@@ -687,10 +595,6 @@ def RXXOp : QCOp<"rxx", traits = [UnitaryOpInterface, TwoTargetOneParameter]> {
       Arg<F64, "the rotation angle theta in radians">:$theta);
   let assemblyFormat = "`(` $theta `)` $qubit0_in `,` $qubit1_in attr-dict `:` "
                        "type($qubit0_in) `,` type($qubit1_in)";
-
-  let extraClassDeclaration = [{
-        static StringRef getBaseSymbol() { return "rxx"; }
-    }];
 
   let builders = [OpBuilder<(ins "Value":$qubit0_in, "Value":$qubit1_in,
       "const std::variant<double, Value>&":$theta)>];
@@ -713,10 +617,6 @@ def RYYOp : QCOp<"ryy", traits = [UnitaryOpInterface, TwoTargetOneParameter]> {
   let assemblyFormat = "`(` $theta `)` $qubit0_in `,` $qubit1_in attr-dict `:` "
                        "type($qubit0_in) `,` type($qubit1_in)";
 
-  let extraClassDeclaration = [{
-        static StringRef getBaseSymbol() { return "ryy"; }
-    }];
-
   let builders = [OpBuilder<(ins "Value":$qubit0_in, "Value":$qubit1_in,
       "const std::variant<double, Value>&":$theta)>];
 }
@@ -738,10 +638,6 @@ def RZXOp : QCOp<"rzx", traits = [UnitaryOpInterface, TwoTargetOneParameter]> {
   let assemblyFormat = "`(` $theta `)` $qubit0_in `,` $qubit1_in attr-dict `:` "
                        "type($qubit0_in) `,` type($qubit1_in)";
 
-  let extraClassDeclaration = [{
-        static StringRef getBaseSymbol() { return "rzx"; }
-    }];
-
   let builders = [OpBuilder<(ins "Value":$qubit0_in, "Value":$qubit1_in,
       "const std::variant<double, Value>&":$theta)>];
 }
@@ -762,10 +658,6 @@ def RZZOp : QCOp<"rzz", traits = [UnitaryOpInterface, TwoTargetOneParameter]> {
       Arg<F64, "the rotation angle theta in radians">:$theta);
   let assemblyFormat = "`(` $theta `)` $qubit0_in `,` $qubit1_in attr-dict `:` "
                        "type($qubit0_in) `,` type($qubit1_in)";
-
-  let extraClassDeclaration = [{
-        static StringRef getBaseSymbol() { return "rzz"; }
-    }];
 
   let builders = [OpBuilder<(ins "Value":$qubit0_in, "Value":$qubit1_in,
       "const std::variant<double, Value>&":$theta)>];
@@ -789,10 +681,6 @@ def XXPlusYYOp
       Arg<F64, "the rotation angle beta in radians">:$beta);
   let assemblyFormat = "`(` $theta `,` $beta `)` $qubit0_in `,` $qubit1_in "
                        "attr-dict `:` type($qubit0_in) `,` type($qubit1_in)";
-
-  let extraClassDeclaration = [{
-        static StringRef getBaseSymbol() { return "xx_plus_yy"; }
-    }];
 
   let builders = [OpBuilder<(ins "Value":$qubit0_in, "Value":$qubit1_in,
       "const std::variant<double, Value>&":$theta,
@@ -818,10 +706,6 @@ def XXMinusYYOp : QCOp<"xx_minus_yy",
   let assemblyFormat = "`(` $theta `,` $beta `)` $qubit0_in `,` $qubit1_in "
                        "attr-dict `:` type($qubit0_in) `,` type($qubit1_in)";
 
-  let extraClassDeclaration = [{
-        static StringRef getBaseSymbol() { return "xx_minus_yy"; }
-    }];
-
   let builders = [OpBuilder<(ins "Value":$qubit0_in, "Value":$qubit1_in,
       "const std::variant<double, Value>&":$theta,
       "const std::variant<double, Value>&":$beta)>];
@@ -846,10 +730,6 @@ def RCCXOp
   let assemblyFormat = "$qubit0_in `,` $qubit1_in `,` $qubit2_in attr-dict `:` "
                        "type($qubit0_in) `,` type($qubit1_in) `,` "
                        "type($qubit2_in)";
-
-  let extraClassDeclaration = [{
-        static StringRef getBaseSymbol() { return "rccx"; }
-    }];
 }
 
 def UnitaryOp : QCOp<"unitary", traits = [UnitaryOpInterface]> {
@@ -890,7 +770,6 @@ def UnitaryOp : QCOp<"unitary", traits = [UnitaryOpInterface]> {
         static size_t getNumParams() { return 0; }
         static Value getParameter(size_t i) { llvm::reportFatalUsageError("UnitaryOp does not have parameters"); }
         static OperandRange getParameters() { return {nullptr, 0}; }
-        static StringRef getBaseSymbol() { return "unitary"; }
     }];
 
   let hasVerifier = 1;
@@ -930,7 +809,6 @@ def BarrierOp : QCOp<"barrier", traits = [UnitaryOpInterface]> {
         static size_t getNumParams() { return 0; }
         static Value getParameter(size_t i) { llvm::reportFatalUsageError("BarrierOp does not have parameters"); }
         static OperandRange getParameters() { return {nullptr, 0}; }
-        static StringRef getBaseSymbol() { return "barrier"; }
     }];
 }
 
@@ -1064,7 +942,6 @@ def CtrlOp
         size_t getNumParams() { return 0; }
         Value getParameter(size_t i) { llvm::reportFatalUsageError("CtrlOp does not have parameters"); }
         OperandRange getParameters() { return {nullptr, 0}; }
-        static StringRef getBaseSymbol() { return "ctrl"; }
     }];
 
   let builders = [OpBuilder<(ins "ValueRange":$controls, "ValueRange":$targets,
@@ -1130,7 +1007,6 @@ def InvOp : QCOp<"inv",
         size_t getNumParams() { return 0; }
         Value getParameter(size_t i) { llvm::reportFatalUsageError("InvOp does not have parameters"); }
         OperandRange getParameters() { return {nullptr, 0}; }
-        static StringRef getBaseSymbol() { return "inv"; }
     }];
 
   let builders = [OpBuilder<(ins "ValueRange":$qubits,
@@ -1206,7 +1082,6 @@ def PowOp : QCOp<"pow",
           }
           OperandRange getParameters() { return getOperation()->getOperands().slice(0, 1); }
           std::optional<double> getExponentValue();
-          static StringRef getBaseSymbol() { return "pow"; }
       }];
 
   let builders =

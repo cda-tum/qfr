@@ -67,7 +67,7 @@ struct GateSpecification {
 };
 
 constexpr std::array GATE_SPECIFICATIONS{
-    GateSpecification{GateKind::U, qc::StandardGate::U3},
+    GateSpecification{GateKind::U, qc::StandardGate::U},
     GateSpecification{GateKind::X, qc::StandardGate::X},
     GateSpecification{GateKind::SX, qc::StandardGate::SX},
     GateSpecification{GateKind::RZ, qc::StandardGate::RZ},
@@ -79,13 +79,22 @@ constexpr std::array GATE_SPECIFICATIONS{
     GateSpecification{GateKind::RZX, qc::StandardGate::RZX},
     GateSpecification{GateKind::RZZ, qc::StandardGate::RZZ},
     GateSpecification{GateKind::SQRTISWAP, qc::StandardGate::XXPlusYY},
-    GateSpecification{GateKind::ISWAP, qc::StandardGate::ISWAP},
+    GateSpecification{GateKind::ISWAP, qc::StandardGate::iSWAP},
     GateSpecification{GateKind::CZ, qc::StandardGate::Z, 1},
     GateSpecification{GateKind::CX, qc::StandardGate::X, 1},
     GateSpecification{GateKind::ECR, qc::StandardGate::ECR},
 };
 
 } // namespace
+
+/// Return whether targets may name controlled forms of `op`, such as `cx`.
+[[nodiscard]] static bool isStandardGate(Operation* op) {
+  return isa<qco::GPhaseOp
+#define MQT_GATE(KEY, NAME, GETTER, TARGETS, PARAMS, SUFFIX, CTL_SUFFIX)       \
+  , qco::KEY##Op
+#include "mqt/Conversion/GateTable.def"
+             >(op);
+}
 
 [[nodiscard]] static const GateSpecification& gateSpecification(GateKind gate) {
   // NOLINTNEXTLINE(readability-qualified-auto): portable iterator type.
@@ -1705,8 +1714,7 @@ bool CompilerTarget::supportsImpl(::mlir::Operation* operation,
       };
       if (controlled.getNumControls() == 1 && controlled.getNumTargets() == 1 &&
           nativeOperationsKind() == NativeOperations::Kind::Explicit &&
-          qc::lookupStandardGateByOperationSymbol(
-              body->getName().stripDialect()) != nullptr) {
+          isStandardGate(body)) {
         return findOperation(body.getBaseSymbol(), 2, body.getNumParams(),
                              parameterAt, sites, 1)
                    .capability != nullptr;

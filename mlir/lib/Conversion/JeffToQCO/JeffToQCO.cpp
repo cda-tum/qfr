@@ -49,6 +49,7 @@
 
 #include "llvm/ADT/STLExtras.h"
 #include "llvm/ADT/SmallVector.h"
+#include "llvm/ADT/StringSwitch.h"
 
 #include <cstddef>
 #include <cstdint>
@@ -911,14 +912,6 @@ struct ConvertJeffCustomOpToQCO final : OpConversionPattern<jeff::CustomOp> {
     auto params = op.getParams();
     auto name = op.getName();
 
-    if (name == "sx") {
-      if (targets.size() != 1 || !params.empty()) {
-        return rewriter.notifyMatchFailure(
-            op, "Custom sx expects exactly one target and no parameters");
-      }
-      return createGateFromJeffArity<SXOp, jeff::CustomOp, 1, 0>(
-          op, rewriter, controls, targets, params);
-    }
     if (name == "barrier") {
       if (!params.empty()) {
         return rewriter.notifyMatchFailure(
@@ -927,61 +920,26 @@ struct ConvertJeffCustomOpToQCO final : OpConversionPattern<jeff::CustomOp> {
       createBarrierOp(op, adaptor, rewriter);
       return success();
     }
-    if (name == "r") {
-      if (targets.size() != 1 || params.size() != 2) {
-        return rewriter.notifyMatchFailure(
-            op, "Custom r expects one target and two parameters");
-      }
-      return createGateFromJeffArity<ROp, jeff::CustomOp, 1, 2>(
-          op, rewriter, controls, targets, params);
-    }
-    if (name == "iswap") {
-      if (targets.size() != 2 || !params.empty()) {
-        return rewriter.notifyMatchFailure(
-            op, "Custom iswap expects two targets and no parameters");
-      }
-      return createGateFromJeffArity<iSWAPOp, jeff::CustomOp, 2, 0>(
-          op, rewriter, controls, targets, params);
-    }
-    if (name == "dcx") {
-      if (targets.size() != 2 || !params.empty()) {
-        return rewriter.notifyMatchFailure(
-            op, "Custom dcx expects two targets and no parameters");
-      }
-      return createGateFromJeffArity<DCXOp, jeff::CustomOp, 2, 0>(
-          op, rewriter, controls, targets, params);
-    }
-    if (name == "ecr") {
-      if (targets.size() != 2 || !params.empty()) {
-        return rewriter.notifyMatchFailure(
-            op, "Custom ecr expects two targets and no parameters");
-      }
-      return createGateFromJeffArity<ECROp, jeff::CustomOp, 2, 0>(
-          op, rewriter, controls, targets, params);
-    }
-    if (name == "xx_plus_yy") {
-      if (targets.size() != 2 || params.size() != 2) {
-        return rewriter.notifyMatchFailure(
-            op, "Custom xx_plus_yy expects two targets and two parameters");
-      }
-      return createGateFromJeffArity<XXPlusYYOp, jeff::CustomOp, 2, 2>(
-          op, rewriter, controls, targets, params);
-    }
-    if (name == "xx_minus_yy") {
-      if (targets.size() != 2 || params.size() != 2) {
-        return rewriter.notifyMatchFailure(
-            op, "Custom xx_minus_yy expects two targets and two parameters");
-      }
-      return createGateFromJeffArity<XXMinusYYOp, jeff::CustomOp, 2, 2>(
-          op, rewriter, controls, targets, params);
-    }
-    if (name == "rccx") {
-      if (targets.size() != 3 || !params.empty()) {
-        return rewriter.notifyMatchFailure(
-            op, "Custom rccx expects three targets and no parameters");
-      }
-      return createGateFromJeffArity<RCCXOp, jeff::CustomOp, 3, 0>(
-          op, rewriter, controls, targets, params);
+    // jeff spells the standard gates it lacks as custom operations.
+    using Converter =
+        LogicalResult (*)(jeff::CustomOp&, ConversionPatternRewriter&,
+                          ValueRange, ValueRange, ValueRange);
+    const auto convert =
+        llvm::StringSwitch<Converter>(name)
+            .Case("sx", createGateFromJeffArity<SXOp, jeff::CustomOp, 1, 0>)
+            .Case("r", createGateFromJeffArity<ROp, jeff::CustomOp, 1, 2>)
+            .Case("iswap",
+                  createGateFromJeffArity<iSWAPOp, jeff::CustomOp, 2, 0>)
+            .Case("dcx", createGateFromJeffArity<DCXOp, jeff::CustomOp, 2, 0>)
+            .Case("ecr", createGateFromJeffArity<ECROp, jeff::CustomOp, 2, 0>)
+            .Case("xx_plus_yy",
+                  createGateFromJeffArity<XXPlusYYOp, jeff::CustomOp, 2, 2>)
+            .Case("xx_minus_yy",
+                  createGateFromJeffArity<XXMinusYYOp, jeff::CustomOp, 2, 2>)
+            .Case("rccx", createGateFromJeffArity<RCCXOp, jeff::CustomOp, 3, 0>)
+            .Default(nullptr);
+    if (convert != nullptr) {
+      return convert(op, rewriter, controls, targets, params);
     }
     return rewriter.notifyMatchFailure(op,
                                        "Unsupported custom operation: " + name);

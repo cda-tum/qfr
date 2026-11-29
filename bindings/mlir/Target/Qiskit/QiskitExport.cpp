@@ -702,8 +702,7 @@ static void invertGate(ExportedInstruction& instruction) {
         UnaryParameterKind::Negate, std::move(instruction.parameters.front()));
     return;
   }
-  if (instruction.gate.gate == Gate::U3 &&
-      instruction.parameters.size() == 3U) {
+  if (instruction.gate.gate == Gate::U && instruction.parameters.size() == 3U) {
     auto parameters = std::move(instruction.parameters);
     instruction.parameters = {
         Parameter::unary(UnaryParameterKind::Negate, std::move(parameters[0])),
@@ -875,15 +874,12 @@ collectUnitaryInstruction(mlir::Operation& operation,
       .kind = ExportedInstruction::Kind::Gate,
       .qubits = mapQubits(gate.getTargets(), qubits),
   };
-  const auto* descriptor =
-      mlir::qc::lookupStandardGateByOperationSymbol(gate.getBaseSymbol());
-  if (descriptor == nullptr ||
-      descriptor->gate == mlir::qc::StandardGate::BuiltinU ||
-      descriptor->gate == mlir::qc::StandardGate::CU) {
+  const auto standardGate = mlir::qc::getStandardGate(&operation);
+  if (!standardGate) {
     throw std::runtime_error(
         "QC operation has no constructible standard Qiskit gate");
   }
-  result.gate.gate = descriptor->gate;
+  result.gate.gate = *standardGate;
   for (auto parameter : gate.getParameters()) {
     result.parameters.push_back(exportParameter(parameter, parameters));
   }
