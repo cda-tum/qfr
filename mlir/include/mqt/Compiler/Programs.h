@@ -303,17 +303,17 @@ public:
   /// Consume this program and translate it to portable OpenQASM 3.
   ///
   /// Promote eligible classical storage to SSA values before translation.
+  /// An attached `mqt.target_env` selects native names and payload limits; if
+  /// it drops global phases, the entry-point phase is discarded.
   /// Export consumes the program even on failure. Call copy() first to preserve
   /// it.
-  [[nodiscard]] FailureOr<OpenQASMProgram>
-  intoOpenQASM3(const TargetEnvironment* environment = nullptr) &&;
+  [[nodiscard]] FailureOr<OpenQASMProgram> intoOpenQASM3() &&;
 
   /// Consume this program and emit OpenQASM 2.
   ///
   /// Normalize and discard program-wide phase. Keep device indices and gate
   /// calls; reject unsupported control flow, assignments, and modifiers.
-  [[nodiscard]] FailureOr<OpenQASMProgram>
-  intoOpenQASM2(const TargetEnvironment* environment = nullptr) &&;
+  [[nodiscard]] FailureOr<OpenQASMProgram> intoOpenQASM2() &&;
 
   /// Consume this program and convert it to QCO.
   [[nodiscard]] FailureOr<QCOProgram> intoQCO() &&;
@@ -326,10 +326,10 @@ public:
   /// Base conversion requires straight-line quantum operations;
   /// Adaptive conversion retains loops. Calls with quantum-register arguments
   /// must be inlined.
+  /// An attached `mqt.target_env` selects native names and payload checks; if
+  /// it drops global phases, the entry-point phase is discarded.
   /// Use runDefaultPipeline for compilation before export.
-  [[nodiscard]] FailureOr<QIRProgram>
-  intoQIR(QIRProfile profile,
-          const TargetEnvironment* environment = nullptr) &&;
+  [[nodiscard]] FailureOr<QIRProgram> intoQIR(QIRProfile profile) &&;
 
   /// Consume this program and serialize PRX/CZ gates and readout as IQM JSON.
   ///

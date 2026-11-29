@@ -2019,7 +2019,9 @@ TEST_F(CompilerPipelineTest, QIRChecksLoopBoundsBeforeLowering) {
     auto output = [&] {
       ScopedDiagnosticHandler handler(input->module().getContext(),
                                       [](Diagnostic&) { return success(); });
-      return input->copy().intoQIR(QIRProfile::Adaptive, &environment);
+      auto copy = input->copy();
+      attachTargetEnvironment(copy.module(), environment);
+      return std::move(copy).intoQIR(QIRProfile::Adaptive);
     }();
     ASSERT_EQ(succeeded(output), branchFlag != 0);
     if (branchFlag == 0) {
@@ -2093,16 +2095,12 @@ TEST_F(CompilerPipelineTest, QIRReceiverRangePromotesMinimumVersion) {
   for (const auto* version : {">=2,<3", ">=2.1,<3", "2.99"}) {
     auto input = QCProgram::fromOpenQASMString("OPENQASM 3; qubit q; h q;");
     MQT_ASSERT_SUCCESS(input);
-    const auto payload = llvm::cantFail(PayloadSpecification::create(
-        {.id = "qir", .version = version, .profile = "base"}));
     attachTargetEnvironment(
         input->module(),
-        TargetEnvironment(
-            makeUnrestrictedTarget(),
-            llvm::cantFail(PayloadSpecification::create(
-                {.id = "qir", .version = "2.0", .profile = "base"}))));
-    const TargetEnvironment environment(makeUnrestrictedTarget(), payload);
-    auto result = std::move(*input).intoQIR(QIRProfile::Base, &environment);
+        {makeUnrestrictedTarget(),
+         llvm::cantFail(PayloadSpecification::create(
+             {.id = "qir", .version = version, .profile = "base"}))});
+    auto result = std::move(*input).intoQIR(QIRProfile::Base);
     MQT_ASSERT_SUCCESS(result);
     ASSERT_TRUE(succeeded(result->cleanup()));
     auto ir = std::move(*result).intoLLVMIR();
@@ -2122,7 +2120,8 @@ TEST_F(CompilerPipelineTest, ValidatesCapabilitiesAfterMemoryPromotion) {
         makeUnrestrictedTarget(),
         llvm::cantFail(PayloadSpecification::create(
             {.id = "qir", .version = version, .profile = "adaptive"})));
-    auto program = std::move(*qc).intoQIR(QIRProfile::Adaptive, &environment);
+    attachTargetEnvironment(qc->module(), environment);
+    auto program = std::move(*qc).intoQIR(QIRProfile::Adaptive);
     MQT_ASSERT_SUCCESS(program);
     auto ir = std::move(*program).intoLLVMIR();
     MQT_ASSERT_SUCCESS(ir);
@@ -5664,7 +5663,9 @@ TEST_F(CompilerPipelineTest, TableSwitchCountsExplicitLabelsAgainstPayload) {
                     .constraints = {{.id = "max-case-count", .value = limit}},
                 },
             })));
-    auto source = program->copy().intoOpenQASM3(&environment);
+    auto copy = program->copy();
+    attachTargetEnvironment(copy.module(), environment);
+    auto source = std::move(copy).intoOpenQASM3();
     ASSERT_EQ(succeeded(source), limit == 2);
     if (succeeded(source)) {
       EXPECT_TRUE(StringRef(source->source()).contains("case 1, 3"));
@@ -6517,6 +6518,57 @@ ctrl(2) @ rz(0.2) q[0], q[1], q[2];
   }
 }
 
+TEST_F(CompilerPipelineTest, QIRPipelineHonorsAttachedGlobalPhaseRule) {
+  auto program = QCProgram::fromOpenQASMString(
+      "OPENQASM 3; include \"stdgates.inc\"; qubit q; gphase(0.25); x q;");
+  MQT_ASSERT_SUCCESS(program);
+  const auto payload = llvm::cantFail(
+      PayloadSpecification::forProgramFormat(ProgramFormat::QIRBase));
+  for (const bool keepsPhase : {false, true}) {
+    SCOPED_TRACE(keepsPhase);
+    using Capability = CompilerTarget::OperationCapability;
+    std::vector operations{llvm::cantFail(Capability::create("x", 1, 0))};
+    if (keepsPhase) {
+      operations.push_back(llvm::cantFail(Capability::create("gphase", 0, 1)));
+    }
+    const auto target = llvm::cantFail(CompilerTarget::forGateSet(
+        CompilerTarget::NativeOperations::fromOperations(operations)));
+    attachTargetEnvironment(program->module(), {target, payload});
+    auto compiled = runDefaultPipeline(program->copy(), ProgramFormat::QIRBase);
+    MQT_ASSERT_SUCCESS(compiled);
+    auto ir = std::move(std::get<QIRProgram>(*compiled)).intoLLVMIR();
+    MQT_ASSERT_SUCCESS(ir);
+    EXPECT_EQ(
+        StringRef(*ir).contains("call void @__quantum__qis__gphase__body"),
+        keepsPhase);
+  }
+}
+
+TEST_F(CompilerPipelineTest, OpenQASMDiscardsInlinedEntryPhase) {
+  auto program = QCProgram::fromMLIRString(R"mlir(module {
+    func.func private @phase(%theta: f64) -> f64 {
+      %angle = math.tanh %theta : f64
+      qc.gphase(%angle)
+      return %theta : f64
+    }
+    func.func @main(%theta: f64 {mqt.input_name = "theta"}) attributes {mqt.entry_point} {
+      %q = qc.static 0 : !qc.qubit
+      %value = func.call @phase(%theta) : (f64) -> f64
+      qc.rx(%value) %q : !qc.qubit
+      return
+    }
+  })mlir");
+  MQT_ASSERT_SUCCESS(program);
+  attachTargetEnvironment(
+      program->module(), {makeCZTarget({{"rx", 1}}),
+                          llvm::cantFail(PayloadSpecification::forProgramFormat(
+                              ProgramFormat::OpenQASM3))});
+  auto qasm = std::move(*program).intoOpenQASM3();
+  ASSERT_TRUE(succeeded(qasm));
+  EXPECT_TRUE(StringRef(qasm->source()).contains("rx(theta) $0;"));
+  EXPECT_FALSE(StringRef(qasm->source()).contains("gphase"));
+}
+
 TEST_F(CompilerPipelineTest, NativePulseOpenQASMPreservesArityAndPhase) {
   using Capability = CompilerTarget::OperationCapability;
   const auto target = llvm::cantFail(CompilerTarget::create(
@@ -6526,15 +6578,35 @@ TEST_F(CompilerPipelineTest, NativePulseOpenQASMPreservesArityAndPhase) {
           llvm::cantFail(Capability::create("gpi2", 1, 1)),
           llvm::cantFail(Capability::create("measure", 1, 0)),
       })));
-  const TargetEnvironment environment(target, makePayloadSpecification());
+  const TargetEnvironment environment(
+      target, llvm::cantFail(PayloadSpecification::forProgramFormat(
+                  ProgramFormat::OpenQASM3)));
   auto qc = QCProgram::fromOpenQASMString(
       "OPENQASM 3; include \"stdgates.inc\"; qubit q; "
-      "ry(0.73) q; rz(0.37) q; rx(-1.2) q;");
+      "gphase(0.25); ry(0.73) q; rz(0.37) q; rx(-1.2) q;");
   MQT_ASSERT_SUCCESS(qc);
   auto original = std::move(*qc).intoQCO();
   ASSERT_TRUE(succeeded(original));
+  auto executable = runDefaultPipeline(original->copy(),
+                                       ProgramFormat::OpenQASM3, environment);
+  MQT_ASSERT_SUCCESS(executable);
+  const auto& payload = std::get<OpenQASMProgram>(*executable).source();
+  EXPECT_NE(payload.find("gpi("), std::string::npos);
+  EXPECT_EQ(payload.find("gphase("), std::string::npos);
+  // A target that supports gphase keeps the alias phase corrections.
+  const TargetEnvironment phased(
+      llvm::cantFail(CompilerTarget::create(
+          1, CompilerTarget::Connectivity::allToAll(),
+          CompilerTarget::NativeOperations::fromOperations({
+              llvm::cantFail(Capability::create("gpi", 1, 1)),
+              llvm::cantFail(Capability::create("gpi2", 1, 1)),
+              llvm::cantFail(Capability::create("gphase", 0, 1)),
+              llvm::cantFail(Capability::create("measure", 1, 0)),
+          }))),
+      llvm::cantFail(
+          PayloadSpecification::forProgramFormat(ProgramFormat::OpenQASM3)));
   auto native = original->copy();
-  ASSERT_TRUE(succeeded(native.compileForTarget(environment)));
+  ASSERT_TRUE(succeeded(native.compileForTarget(phased)));
   auto lowered = std::move(native).intoQC();
   ASSERT_TRUE(succeeded(lowered));
   auto emitted = std::move(*lowered).intoOpenQASM3();
@@ -7524,7 +7596,8 @@ TEST_F(CompilerPipelineTest,
   EXPECT_LE(count, 4U);
   auto qc = std::move(*program).intoQC();
   MQT_ASSERT_SUCCESS(qc);
-  auto output = std::move(*qc).intoOpenQASM3(&environment);
+  attachTargetEnvironment(qc->module(), environment);
+  auto output = std::move(*qc).intoOpenQASM3();
   MQT_ASSERT_SUCCESS(output);
   EXPECT_EQ(StringRef(output->source()).count("sqrt_iswap "), count);
 }

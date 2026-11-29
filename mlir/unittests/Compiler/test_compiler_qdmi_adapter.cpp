@@ -546,8 +546,7 @@ TEST(CompilerQDMIAdapterTest,
     const auto resetExporter =
         llvm::scope_exit([] { mlir::setQPYExporter(nullptr); });
     mlir::setQPYExporter(
-        +[](mlir::QCProgram program,
-            const mlir::TargetEnvironment&) -> llvm::Expected<std::string> {
+        +[](mlir::QCProgram program) -> llvm::Expected<std::string> {
           const auto expectedLayout =
               mlir::mqt::QubitLayout{
                   .initial = {0},
@@ -1433,6 +1432,8 @@ TEST(CompilerQDMIAdapterTest, RejectsScalarQIROutputs) {
 TEST(CompilerQDMIAdapterTest, PreservesNativeGateNamesThroughExport) {
   auto program = mlir::QCProgram::fromMLIRString(R"mlir(module {
     func.func @main() attributes {mqt.entry_point} {
+      %phase = arith.constant 0.25 : f64
+      qc.gphase(%phase)
       %q0 = qc.static 0 : !qc.qubit
       %q1 = qc.static 1 : !qc.qubit
       %q2 = qc.static 2 : !qc.qubit
@@ -1457,11 +1458,13 @@ TEST(CompilerQDMIAdapterTest, PreservesNativeGateNamesThroughExport) {
   const mlir::TargetEnvironment environment(
       target, llvm::cantFail(mlir::payloadSpecificationForProgramFormat(
                   QDMI_PROGRAM_FORMAT_QIRBASESTRING)));
-  auto qasm = program->copy().intoOpenQASM3(&environment);
+  mlir::attachTargetEnvironment(program->module(), environment);
+  auto qasm = program->copy().intoOpenQASM3();
   ASSERT_TRUE(mlir::succeeded(qasm));
   EXPECT_NE(qasm->source().find("cnot $0, $1;"), std::string::npos);
   EXPECT_NE(qasm->source().find("cnot $1, $2;"), std::string::npos);
-  auto qir = std::move(*program).intoQIR(mlir::QIRProfile::Base, &environment);
+  EXPECT_EQ(qasm->source().find("gphase("), std::string::npos);
+  auto qir = std::move(*program).intoQIR(mlir::QIRProfile::Base);
   ASSERT_TRUE(mlir::succeeded(qir));
   auto references =
       mlir::parseSourceString<mlir::ModuleOp>(R"mlir(module {
@@ -1479,6 +1482,7 @@ TEST(CompilerQDMIAdapterTest, PreservesNativeGateNamesThroughExport) {
     ASSERT_TRUE(mlir::succeeded(qir->cleanup()));
     auto text = qir->copy().intoLLVMIR();
     ASSERT_TRUE(mlir::succeeded(text));
+    EXPECT_EQ(text->find("__quantum__qis__gphase__body"), std::string::npos);
     EXPECT_EQ(text->find("call void @__quantum__qis__cx__body"),
               std::string::npos);
     EXPECT_NE(text->find("call void @__quantum__qis__cnot__body"),

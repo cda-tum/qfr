@@ -10,12 +10,11 @@
 
 #include "mqt/Conversion/QCToQIR/QIRCommon.h"
 
+#include "mqt/Compiler/ProgramFormat.h"
 #include "mqt/Compiler/TargetEnvironment.h"
 #include "mqt/Dialect/CBit/IR/CBitDialect.h"
 #include "mqt/Dialect/CBit/IR/CBitOps.h"
-#include "mqt/Dialect/MQT/IR/MQTAttributes.h"
 #include "mqt/Dialect/MQT/IR/MQTDialect.h"
-#include "mqt/Dialect/MQT/IR/PayloadVersion.h"
 #include "mqt/Dialect/MQT/Transforms/LegalizePayloadControlFlow.h"
 #include "mqt/Dialect/MQT/Transforms/Passes.h"
 #include "mqt/Dialect/MQT/Utils/ConstantFolding.h"
@@ -145,30 +144,22 @@ void registerQIRClassicalTensorDialects(DialectRegistry& registry) {
 FailureOr<std::optional<PayloadSpecification>>
 prepareQIRTarget(ModuleOp moduleOp, QIRProfile profile, LoweringState& state,
                  function_ref<LogicalResult(OpPassManager&)> runPipeline,
-                 const TargetEnvironment* preparedEnvironment) {
-  if (preparedEnvironment != nullptr) {
-    attachTargetEnvironment(moduleOp, *preparedEnvironment);
-  } else if (!moduleOp->hasAttr(mqt::TargetEnvAttr::name)) {
+                 const TargetEnvironment* environment) {
+  if (environment == nullptr) {
     return std::optional<PayloadSpecification>{};
   }
-  const TargetEnvironmentAnalysis environment(moduleOp, preparedEnvironment);
-  if (!environment) {
-    moduleOp.emitError(environment.error());
-    return failure();
-  }
-  const auto& target = environment.environment().target();
+  const auto& target = environment->target();
   if (target.nativeOperationsKind() ==
       CompilerTarget::NativeOperations::Kind::Explicit) {
     state.nativeTarget = target;
   }
-  auto payload = environment.environment().payloadSpecification();
-  const auto& format = payload.format();
+  const auto& attachedPayload = environment->payloadSpecification();
   const bool adaptive = profile == QIRProfile::Adaptive;
-  if (format.id != mqt::QIR_FORMAT_ID ||
-      format.profile !=
-          (adaptive ? mqt::QIR_ADAPTIVE_PROFILE : mqt::QIR_BASE_PROFILE)) {
+  if (attachedPayload.compilerOutput() !=
+      (adaptive ? ProgramFormat::QIRAdaptive : ProgramFormat::QIRBase)) {
     return std::optional<PayloadSpecification>{};
   }
+  auto payload = attachedPayload;
   if (adaptive &&
       llvm::any_of(payload.capabilities(), [](const auto& capability) {
         return (capability.id == ProgramCapability::COUNTED_ITERATION ||
