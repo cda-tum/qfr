@@ -230,6 +230,12 @@ sites requires a coupling. With no listed placements, it is available on every
 coupling in either order. A list specifies the supported ordered pairs. Branch
 exits and loop backedges must retain compatible physical sites.
 
+Global phase is a native operation like any other. Compile for a target that
+lists `gphase` to keep the program-wide phase. Otherwise, and always for IQM
+JSON, compilation and export drop the entry-point global phase, which no
+measurement can observe. Compilation keeps phases in controlled operations and
+reusable gate definitions because they can affect relative phase.
+
 ### Native single-qubit gates
 
 The
@@ -244,11 +250,13 @@ by
 \operatorname{GPi2}(\phi) = R(\pi/2, \phi).
 ```
 
-Native OpenQASM export therefore emits `gphase(-π/2)` when replacing `R(π, φ)`
-with `gpi(φ)`; `gpi2` needs no phase correction. MQT Core's OpenQASM angles are
-in radians. IonQ's API expresses the phase in turns, so the same axis angle
-there is `φ / (2π)`. Check the destination interface's units when exchanging
-these gates.
+Native OpenQASM export emits `gphase(-π/2)` when replacing `R(π, φ)` with
+`gpi(φ)` for a target that supports `gphase`. A target without `gphase` drops
+global phase, so its OpenQASM omits the correction; export without a target to
+keep the exact phase. The `gpi2` gate needs no phase correction. MQT Core's
+OpenQASM angles are in radians. IonQ's API expresses the phase in turns, so the
+same axis angle there is `φ / (2π)`. Check the destination interface's units
+when exchanging these gates.
 
 MQT Core's default OpenQASM import mode accepts `gpi(φ)`, `gpi2(φ)`, and the
 two-qubit `zz(θ)` alias of `rzz(θ)` with these radian definitions. Native QIR
@@ -563,11 +571,12 @@ attaches available placement and routing information, including unused sites, as
 a `TranspileLayout`. Apply the layout when remapping observables. See
 [transpiler layouts](qiskit.md#transpiler-layouts) for layout options.
 
-For lower-level export, pass the device target to
-`to_qiskit(target=compiler_target)` to reconstruct the recorded physical layout.
-Each static site ID is a wire index in the output register `q`. For example,
-sites 1 and 3 use wires 1 and 3 of a four-qubit register. Target-free export
-keeps the static indices and omits the recorded physical layout.
+For lower-level export, `to_qiskit()` uses the device target attached to the
+program to reconstruct the recorded physical layout. Each static site ID is a
+wire index. For example, sites 1 and 3 use wires 1 and 3 of a four-qubit
+circuit. Pass `target=compiler_target` to select the mapping explicitly. QPY
+serialization for a device requires qubits to be placed on its sites. Use
+`compile_program()` to place program qubits before serialization.
 
 ## Layout metadata
 

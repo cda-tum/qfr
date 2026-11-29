@@ -433,12 +433,15 @@ TargetEnvironment::payloadSpecification() const noexcept {
 }
 
 bool TargetEnvironment::supportsIndexedQubits() const noexcept {
-  const auto& format = payloadSpecification_.format();
-  return format.id == mqt::QIR_FORMAT_ID &&
-         format.profile == mqt::QIR_ADAPTIVE_PROFILE &&
+  return payloadSpecification_.compilerOutput() == ProgramFormat::QIRAdaptive &&
          target_.connectivityKind() ==
              CompilerTarget::Connectivity::Kind::AllToAll &&
          target_.supportsIndexedSynthesis();
+}
+
+bool TargetEnvironment::dropsGlobalPhases() const {
+  return payloadSpecification_.compilerOutput() == ProgramFormat::IQMJSON ||
+         !target_.supportsOperation("gphase", 0, 1);
 }
 
 mqt::TargetEnvAttr TargetEnvironment::materialize(MLIRContext& context) const {
@@ -452,13 +455,10 @@ void attachTargetEnvironment(ModuleOp moduleOp,
   moduleOp->setAttr(mqt::TargetEnvAttr::name, environment.materialize(context));
 }
 
-TargetEnvironmentAnalysis::TargetEnvironmentAnalysis(
-    Operation* operation, const TargetEnvironment* environment)
+TargetEnvironmentAnalysis::TargetEnvironmentAnalysis(Operation* operation)
     : moduleOp_(cast<ModuleOp>(operation)),
       attribute_(moduleOp_->getAttrOfType<mqt::TargetEnvAttr>(
-          mqt::TargetEnvAttr::name)),
-      environment_(environment != nullptr ? std::optional(*environment)
-                                          : std::nullopt) {}
+          mqt::TargetEnvAttr::name)) {}
 
 void TargetEnvironmentAnalysis::initialize(
     const TargetEnvironment& environment) {

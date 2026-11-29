@@ -27,6 +27,9 @@ inline constexpr llvm::StringLiteral QPY_FORMAT_ID = "qpy";
 inline constexpr llvm::StringLiteral QIR_BASE_PROFILE = "base";
 inline constexpr llvm::StringLiteral QIR_ADAPTIVE_PROFILE = "adaptive";
 
+/// QPY version produced by the Qiskit bindings.
+inline constexpr unsigned QPY_VERSION = 17U;
+
 /// Numeric receiver-version interval with an inclusive lower bound.
 ///
 /// Constraints support >=, <, and <=, joined by commas. Bare versions retain

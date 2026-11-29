@@ -19,6 +19,7 @@
 #include "mqt/Conversion/QCToQCO/QCToQCO.h"
 #include "mqt/Conversion/QCToQIR/QCToQIR.h"
 #include "mqt/Dialect/MQT/IR/MQTAttributes.h"
+#include "mqt/Dialect/MQT/IR/PayloadVersion.h"
 #include "mqt/Dialect/QCO/Utils/LinearityUtils.h"
 #include "mqt/Support/Passes.h"
 #include "qdmi/QDMI.hpp"
@@ -327,7 +328,7 @@ int mqtCoreRunCompiler(int argc, char** argv, MQTQPYWriter qpyWriter) {
   llvm::cl::ParseCommandLineOptions(argc, argv,
                                     "MQT Compiler Collection Driver\n");
   return exitCode([&]() -> llvm::Error {
-    const bool emitQPY = outputFormat == "qpy" ||
+    const bool emitQPY = outputFormat.getValue() == mlir::mqt::QPY_FORMAT_ID ||
                          (outputFormat.getNumOccurrences() == 0 &&
                           llvm::sys::path::extension(outputFilename) == ".qpy");
     const bool hasExplicitTarget = explicitTarget.getNumOccurrences() != 0;
@@ -681,9 +682,7 @@ int mqtCoreRunCompiler(int argc, char** argv, MQTQPYWriter qpyWriter) {
     }
 
     if (emitQPY) {
-      auto payload =
-          qpyWriter(std::move(std::get<QCProgram>(*compiled)),
-                    targetEnvironment ? &*targetEnvironment : nullptr);
+      auto payload = qpyWriter(std::move(std::get<QCProgram>(*compiled)));
       if (!payload) {
         return llvm::createStringError("QPY export failed: " +
                                        llvm::toString(payload.takeError()));

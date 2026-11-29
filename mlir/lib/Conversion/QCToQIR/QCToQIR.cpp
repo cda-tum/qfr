@@ -15,6 +15,7 @@
 #include "mqt/Dialect/CBit/IR/CBitAttributes.h"
 #include "mqt/Dialect/CBit/IR/CBitDialect.h"
 #include "mqt/Dialect/CBit/IR/CBitOps.h"
+#include "mqt/Dialect/MQT/IR/MQTAttributes.h"
 #include "mqt/Dialect/MQT/IR/MQTDialect.h"
 #include "mqt/Dialect/MQT/IR/QubitLayout.h"
 #include "mqt/Dialect/MQT/Transforms/GlobalPhaseNormalization.h"
@@ -1196,9 +1197,6 @@ namespace {
 /// Matching target payloads are checked before and after lowering.
 struct QCToQIR final : impl::QCToQIRBase<QCToQIR> {
   using QCToQIRBase::QCToQIRBase;
-  QCToQIR(const QCToQIROptions& options, const TargetEnvironment& target)
-      : QCToQIRBase(options), environment(target) {}
-  std::optional<TargetEnvironment> environment;
 
   void getDependentDialects(DialectRegistry& registry) const override {
     QCToQIRBase::getDependentDialects(registry);
@@ -1238,15 +1236,25 @@ private:
           "QIR Base Profile requires a single-block entry function");
     }
     auto entryPointName = entryPoint.getSymNameAttr();
-    if (failed(mqt::normalizeGlobalPhases(moduleOp))) {
+    const TargetEnvironment* environment = nullptr;
+    if (moduleOp->hasAttr(mqt::TargetEnvAttr::name)) {
+      const auto& attached = getAnalysis<TargetEnvironmentAnalysis>();
+      if (!attached) {
+        return moduleOp.emitError(attached.error());
+      }
+      environment = &attached.environment();
+    }
+    IRRewriter rewriter(ctx);
+    if (failed(environment != nullptr && environment->dropsGlobalPhases()
+                   ? mqt::normalizeAndDropEntryPhase(moduleOp, rewriter)
+                   : mqt::normalizeGlobalPhases(moduleOp, rewriter))) {
       return failure();
     }
     const auto run = [&](OpPassManager& pm) {
       return runPipeline(pm, moduleOp);
     };
     LoweringState state;
-    auto payload = prepareQIRTarget(moduleOp, profile, state, run,
-                                    environment ? &*environment : nullptr);
+    auto payload = prepareQIRTarget(moduleOp, profile, state, run, environment);
     if (failed(payload)) {
       return failure();
     }
@@ -1338,10 +1346,5 @@ private:
 };
 
 } // namespace
-
-std::unique_ptr<Pass> createQCToQIR(const QCToQIROptions& options,
-                                    const TargetEnvironment& environment) {
-  return std::make_unique<QCToQIR>(options, environment);
-}
 
 } // namespace mlir

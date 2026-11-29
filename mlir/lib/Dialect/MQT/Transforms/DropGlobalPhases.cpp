@@ -36,6 +36,11 @@ void dropGlobalPhases(ModuleOp moduleOp, RewriterBase& rewriter) {
   });
 }
 
+void dropGlobalPhases(ModuleOp moduleOp) {
+  IRRewriter rewriter(moduleOp.getContext());
+  dropGlobalPhases(moduleOp, rewriter);
+}
+
 namespace {
 struct DropGlobalPhases final : impl::DropGlobalPhasesBase<DropGlobalPhases> {
 protected:

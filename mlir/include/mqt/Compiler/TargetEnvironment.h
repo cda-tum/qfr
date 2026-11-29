@@ -198,6 +198,11 @@ public:
   /// execution format's other control-flow limits still apply.
   [[nodiscard]] bool supportsIndexedQubits() const noexcept;
 
+  /// Whether payloads must not contain global phases.
+  ///
+  /// IQM JSON cannot express them, and targets may not support `gphase`.
+  [[nodiscard]] bool dropsGlobalPhases() const;
+
   /// Materialize the pair as a typed MLIR attribute.
   [[nodiscard]] mqt::TargetEnvAttr materialize(MLIRContext& context) const;
 
@@ -215,9 +220,8 @@ void attachTargetEnvironment(ModuleOp moduleOp,
 /// Cached, validated view of a module's canonical target environment.
 class TargetEnvironmentAnalysis {
 public:
-  /// Prefer the prepared environment; otherwise decode the module attribute.
-  explicit TargetEnvironmentAnalysis(
-      Operation* operation, const TargetEnvironment* environment = nullptr);
+  /// Decode the module attribute on first use.
+  explicit TargetEnvironmentAnalysis(Operation* operation);
 
   /// Attach and cache a prepared environment without rebuilding its target.
   void initialize(const TargetEnvironment& environment);
@@ -238,7 +242,7 @@ public:
   isInvalidated(const AnalysisManager::PreservedAnalyses& analyses) const;
 
 private:
-  /// Decode IR only when no prepared environment was supplied.
+  /// Decode the attribute unless an environment was initialized.
   void resolve() const;
 
   ModuleOp moduleOp_;

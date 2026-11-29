@@ -702,7 +702,7 @@ qdmiFormatForPayload(const PayloadSpecification& payload) {
   if (payload.format().id == mqt::QPY_FORMAT_ID &&
       payload.format().encoding == PayloadEncoding::Binary &&
       payload.versionRange() &&
-      payload.versionRange()->contains(llvm::VersionTuple(17))) {
+      payload.versionRange()->contains(llvm::VersionTuple(mqt::QPY_VERSION))) {
     return QDMI_PROGRAM_FORMAT_QPY;
   }
   const auto output = payload.compilerOutput();
@@ -740,7 +740,7 @@ payloadSpecificationForProgramFormat(QDMI_Program_Format format) {
     return PayloadSpecification::create(
         {
             .id = mqt::QPY_FORMAT_ID.str(),
-            .version = "17",
+            .version = std::to_string(mqt::QPY_VERSION),
             .encoding = PayloadEncoding::Binary,
         },
         {
@@ -957,7 +957,8 @@ Error validateTargetCompatibility(const TargetEnvironment& compiled,
   if (lhs.siteIds() != rhs.siteIds()) {
     return incompatible("ordered site mapping differs");
   }
-  if (compiled.payloadSpecification().format().id == mqt::IQM_JSON_FORMAT_ID &&
+  if (compiled.payloadSpecification().compilerOutput() ==
+          ProgramFormat::IQMJSON &&
       !std::ranges::equal(
           lhs.sites(), rhs.sites(),
           [](const auto& a, const auto& b) { return a.name() == b.name(); })) {
@@ -1048,8 +1049,9 @@ CompiledProgram::compile(CompilerInput program,
         if (!native) {
           return native.takeError();
         }
-        return serialize(std::move(std::get<QCProgram>(*native)), environment,
-                         stepOptions);
+        // Target compilation attached the environment.
+        return serializeAttached(std::move(std::get<QCProgram>(*native)),
+                                 environment, stepOptions);
       });
 }
 
@@ -1061,6 +1063,14 @@ CompiledProgram::serialize(QCProgram program,
     return createStringError(std::errc::invalid_argument,
                              "Executable programs require a device target");
   }
+  attachTargetEnvironment(program.module(), environment);
+  return serializeAttached(std::move(program), environment, options);
+}
+
+Expected<CompiledProgram>
+CompiledProgram::serializeAttached(QCProgram program,
+                                   const TargetEnvironment& environment,
+                                   const CompilationOptions& options) {
   auto format = qdmiFormatForPayload(environment.payloadSpecification());
   if (!format) {
     return format.takeError();
@@ -1078,11 +1088,6 @@ CompiledProgram::serialize(QCProgram program,
           program.module(), environment.payloadSpecification()))) {
     return diagnostics.takeError(
         std::make_error_code(std::errc::invalid_argument));
-  }
-  if (*format != QDMI_PROGRAM_FORMAT_IQMJSON &&
-      !environment.target().supportsOperation("gphase", 0, 1)) {
-    IRRewriter rewriter(context.get());
-    mqt::dropGlobalPhases(program.module(), rewriter);
   }
   std::optional<size_t> resultWidth = 0;
   if (auto entry = mqt::getEntryPoint(program.module())) {
@@ -1114,7 +1119,7 @@ CompiledProgram::serialize(QCProgram program,
           std::make_error_code(std::errc::not_supported),
           "QPY output requires the Python Qiskit bindings");
     }
-    auto payload = exporter(std::move(program), environment);
+    auto payload = exporter(std::move(program));
     if (!payload) {
       return payload.takeError();
     }
@@ -1124,7 +1129,7 @@ CompiledProgram::serialize(QCProgram program,
   // qdmiFormatForPayload accepted the format, so the compiler emits it.
   auto exported = exportQCProgram(
       std::move(program), *environment.payloadSpecification().compilerOutput(),
-      &environment, options);
+      options);
   if (failed(exported)) {
     return diagnostics.takeError(
         std::make_error_code(std::errc::invalid_argument));
