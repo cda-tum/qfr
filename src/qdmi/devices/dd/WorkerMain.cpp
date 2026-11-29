@@ -174,8 +174,9 @@ struct Execution {
                    large ? size_t{32} : size_t{8});
     size_t workers = 1;
     size_t streamCount = 1;
+    const bool groupWorkers = !capture && jitSession.canGroupWorkerCounts();
     if (sampling && !jitSession.canSampleTerminal() &&
-        (capture || !jitSession.canSampleBranches())) {
+        (groupWorkers || capture || !jitSession.canSampleBranches())) {
       workers =
           automaticWorkers_ ? std::min(maxWorkers_, automatic) : maxWorkers_;
       workers = std::min(workers, numShots_);
@@ -277,17 +278,23 @@ struct Execution {
           }
         }
         const size_t count = streams[i].shots;
-        const auto emit = [&](std::string_view shot) {
+        const auto emit = [&](std::string_view shot, size_t population = 1) {
           if (capture) {
             appendShot(results[i].shots, shot);
           } else {
-            ++results[i].counts[shot];
+            results[i].counts[shot] += population;
           }
         };
-        auto code = workerRuntime ? jitSession.sampleWithRuntime(*worker, count,
-                                                                 emit, false)
-                                  : (i == 0 ? jitSession : *peer)
-                                        .sample(count, emit, nullptr, false);
+        auto code = [&] {
+          if (groupWorkers) {
+            return jitSession.sampleBranchesWithRuntime(*worker, count, emit);
+          }
+          if (workerRuntime) {
+            return jitSession.sampleWithRuntime(*worker, count, emit, false);
+          }
+          return (i == 0 ? jitSession : *peer)
+              .sample(count, emit, nullptr, false);
+        }();
         if (!code) {
           qdmi::diagnostics::error("DDSIM program failed: {0}",
                                    llvm::toString(code.takeError()));

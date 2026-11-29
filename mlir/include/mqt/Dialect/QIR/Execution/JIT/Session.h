@@ -13,6 +13,8 @@
 
 #pragma once
 
+#include "mqt/Dialect/QIR/Execution/JIT/IRRewriter.h"
+
 #include "llvm/ADT/STLFunctionalExtras.h"
 #include "llvm/ADT/StringRef.h"
 #include "llvm/ExecutionEngine/Orc/LLJIT.h"
@@ -142,7 +144,21 @@ public:
                                        bool* stateAvailable = nullptr);
 
   /// Whether histogram sampling can group measurement paths.
-  [[nodiscard]] bool canSampleBranches() const { return sampleBranches_; }
+  [[nodiscard]] bool canSampleBranches() const {
+    return branchSampling_ != BranchSampling::PerShot;
+  }
+
+  /// Whether DDSIM can group adaptive counts with its existing worker plan.
+  [[nodiscard]] bool canGroupWorkerCounts() const {
+    return branchSampling_ == BranchSampling::GroupedWithControls;
+  }
+
+  /// Emit histograms grouped by measurement path. The reference is valid only
+  /// during the callback. Concurrent calls require separate runtimes from
+  /// makeWorkerRuntime().
+  llvm::Expected<int64_t> sampleBranchesWithRuntime(
+      Runtime& runtime, size_t shots,
+      llvm::function_ref<void(const std::string&, size_t)> emit);
 
   /// Whether sampling may share the compiled entry point.
   ///
@@ -191,8 +207,7 @@ private:
   std::optional<std::vector<uintptr_t>> samplingOutputs_;
   bool initializesRuntime_ = false;
   bool shareCompiledCode_ = false;
-  bool sampleBranches_ = false;
-  bool tryTerminalSampling_ = false;
+  BranchSampling branchSampling_ = BranchSampling::PerShot;
   size_t quantumCallSites_ = 0;
   Execution execution_;
 

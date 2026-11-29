@@ -556,7 +556,8 @@ JitSession::sampleCounts(size_t shots, std::map<std::string, size_t>& counts,
   auto* output = runtime.os;
   runtime.disableOutput();
   const auto restore = llvm::scope_exit([&] { runtime.os = output; });
-  if (shots != 0 && (samplingOutputs_ || tryTerminalSampling_)) {
+  if (shots != 0 &&
+      (samplingOutputs_ || branchSampling_ == BranchSampling::TerminalTrial)) {
     std::vector<dd::SamplingOutput> outputs;
     runtime.deferredOutputs_ = &outputs;
     runtime.extractState_ = true;
@@ -583,7 +584,7 @@ JitSession::sampleCounts(size_t shots, std::map<std::string, size_t>& counts,
       return 0;
     }
   }
-  if (!sampleBranches_ || shots == 0) {
+  if (!canSampleBranches() || shots == 0) {
     return sample(
         shots, [&](std::string_view shot) { ++counts[std::string(shot)]; },
         stateAvailable, false);
@@ -591,6 +592,26 @@ JitSession::sampleCounts(size_t shots, std::map<std::string, size_t>& counts,
   if (stateAvailable != nullptr) {
     *stateAvailable = false;
   }
+  return sampleBranchesWithRuntime(
+      runtime, shots,
+      [&](const std::string& shot, size_t count) { counts[shot] += count; });
+}
+
+Expected<int64_t> JitSession::sampleBranchesWithRuntime(
+    Runtime& runtime, size_t shots,
+    llvm::function_ref<void(const std::string&, size_t)> emit) {
+  if (!canSampleBranches() ||
+      (&runtime != runtime_.get() && !shareCompiledCode_)) {
+    return createStringError(
+        std::errc::invalid_argument,
+        "QIR entry point cannot group branches with this runtime");
+  }
+  if (shots == 0) {
+    return 0;
+  }
+  auto* output = runtime.os;
+  runtime.disableOutput();
+  const auto restoreOutput = llvm::scope_exit([&] { runtime.os = output; });
   Runtime::SamplingBranches branches{.count = shots};
   runtime.samplingBranches_ = &branches;
   const auto restoreBranches =
@@ -602,7 +623,7 @@ JitSession::sampleCounts(size_t shots, std::map<std::string, size_t>& counts,
     if (auto code = runWithRuntime(runtime); !code || *code != 0) {
       return code;
     }
-    counts[runtime.getMeasurements()] += branches.count;
+    emit(runtime.getMeasurements(), branches.count);
     if (branches.pending.empty()) {
       return 0;
     }
@@ -1130,10 +1151,12 @@ Error JitSession::initialize(llvm::orc::ThreadSafeModule loadedModule,
       if (allowTerminalSampling) {
         samplingOutputs_ = getStaticSamplingOutputs(entryPoint);
       }
-      sampleBranches_ = !samplingOutputs_ && execution == Execution::Sampling &&
-                        qir::canSampleBranches(entryPoint);
-      tryTerminalSampling_ =
-          sampleBranches_ && qir::canDeferMeasurements(entryPoint);
+      if (!samplingOutputs_ && execution == Execution::Sampling) {
+        branchSampling_ = classifyBranchSampling(entryPoint);
+        if (!canShareCompiledCode() && canGroupWorkerCounts()) {
+          branchSampling_ = BranchSampling::PerShot;
+        }
+      }
     });
   }
 

@@ -124,17 +124,18 @@ seed.
 Adaptive sampling selects its worker count automatically by default. QCO
 programs share work before measurements and resets when these operations occur
 in the top-level stream, for/while loops, conditionals or index switches. Other
-QCO programs and adaptive QIR programs can run independent shots in parallel.
-Terminal measurements still use one simulation for all shots. Set
-`QDMI_DEVICE_JOB_PARAMETER_CUSTOM3` to a `size_t` maximum worker count
-(`custom3` in Python). Zero selects automatic allocation; one selects serial
-execution. For QCO and short QIR programs, automatic allocation uses roughly one
-worker per 256 shots, up to eight. Large QIR programs with shareable JIT code
-may use up to 32 workers. The DDSIM device reserves one CPU slot for each active
-program process and shares its remaining slots among their shot workers.
-Programs in one native job each receive at most their share of the budget. Set
-`MQT_CORE_DD_WORKER_BUDGET` to a positive integer before starting the parent
-process to cap the total active slots; the default uses LLVM's
+QCO programs and Adaptive QIR programs can run shots in parallel. For Adaptive
+QIR with local controlled-gate arguments, each worker can group shots that
+follow the same measurement path. Terminal sampling uses one simulation for all
+shots. Set `QDMI_DEVICE_JOB_PARAMETER_CUSTOM3` to a `size_t` maximum worker
+count (`custom3` in Python). Zero selects automatic allocation; one selects
+serial execution. For QCO and short QIR programs, automatic allocation uses
+roughly one worker per 256 shots, up to eight. Large QIR programs with shareable
+JIT code may use up to 32 workers. The DDSIM device reserves one CPU slot for
+each active program process and shares its remaining slots among their shot
+workers. Programs in one native job each receive at most their share of the
+budget. Set `MQT_CORE_DD_WORKER_BUDGET` to a positive integer before starting
+the parent process to cap the total active slots; the default uses LLVM's
 physical-core-aware thread strategy. An invalid value falls back to that
 default. Each host process has its own budget; coordinate separate host
 processes externally. Direct QCO sampling applies the same setting
@@ -185,16 +186,16 @@ return `QDMI_ERROR_OUTOFMEM` and can be retried.
 DDSIM executes programs concurrently in reusable worker processes. A shared LLVM
 thread pool and CPU-slot budget bound active simulation workers using physical
 cores and process affinity. Each program starts with one slot. After
-preparation, a worker requests extra slots only for parallel adaptive sampling;
-terminal and structured-branch sampling keep one slot. Extra slots return to the
-budget when the worker responds. An earlier adaptive program can occupy all
-slots until it finishes. Each program creates its own compiler, JIT, runtime,
-and DD state. Results retain serialized state after workers become available
-again and reconstruct an independent DD package on the first state or
-probability query. Sampling-only queries do not reconstruct the state. An
-invalid serialized state returns `QDMI_ERROR_FATAL` from state and probability
-queries; the completed program and its samples remain available. DDSIM requires
-an LLVM build with threading enabled.
+preparation, a worker requests extra slots for parallel adaptive sampling.
+Terminal sampling uses one slot. Extra slots return to the budget when the
+worker responds. An earlier adaptive program can occupy all slots until it
+finishes. Each program creates its own compiler, JIT, runtime, and DD state.
+Results retain serialized state after workers become available again and
+reconstruct an independent DD package on the first state or probability query.
+Sampling-only queries do not reconstruct the state. An invalid serialized state
+returns `QDMI_ERROR_FATAL` from state and probability queries; the completed
+program and its samples remain available. DDSIM requires an LLVM build with
+threading enabled.
 
 One failing or cancelled program does not discard completed siblings. Cancelling
 a job stops its active workers and prevents its queued programs from running.
