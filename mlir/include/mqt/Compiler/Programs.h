@@ -302,17 +302,22 @@ public:
 
   /// Consume this program and translate it to portable OpenQASM 3.
   ///
-  /// Promote eligible classical storage to SSA values before translation.
-  /// An attached `mqt.target_env` selects native names and payload limits; if
-  /// it drops global phases, the entry-point phase is discarded.
-  /// Export consumes the program even on failure. Call copy() first to preserve
-  /// it.
+  /// Apply the OpenQASM preparation of runDefaultPipeline without its
+  /// optimization and cleanup: promote eligible classical storage to SSA
+  /// values, inline helper functions, and fold array views. Qubits and
+  /// registers are preserved. An attached `mqt.target_env` selects native names
+  /// and payload limits; if it drops global phases, the entry-point phase is
+  /// discarded. Export consumes the program even on failure. Call copy() first
+  /// to preserve it.
   [[nodiscard]] FailureOr<OpenQASMProgram> intoOpenQASM3() &&;
 
   /// Consume this program and emit OpenQASM 2.
   ///
-  /// Normalize and discard program-wide phase. Keep device indices and gate
-  /// calls; reject unsupported control flow, assignments, and modifiers.
+  /// Apply the OpenQASM 2 preparation of runDefaultPipeline without its
+  /// optimization and cleanup: unroll bounded loops, lower quantum modifiers,
+  /// and inline functions. Normalize and discard program-wide phase. Keep
+  /// qubits, device indices, and gate calls; reject remaining control flow,
+  /// assignments, and modifiers.
   [[nodiscard]] FailureOr<OpenQASMProgram> intoOpenQASM2() &&;
 
   /// Consume this program and convert it to QCO.

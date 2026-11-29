@@ -994,11 +994,12 @@ class QCProgram(Program):
     def to_openqasm2(self, *, copy: bool = False) -> OpenQASMProgram:
         """Emit OpenQASM 2, discarding program-wide global phase.
 
-        Parameters must be bound, indices static, and classical storage limited to
-        output registers written by measurements. Register-equality conditions can guard
-        gates, resets, and measurements. Other runtime control flow and unsupported
-        modifiers raise an error. Use ``compile_program`` to lower static loops before
-        export.
+        Export unrolls bounded loops, lowers quantum modifiers, and inlines functions
+        without optimizing or removing qubits. Parameters must be bound, indices
+        static, and classical storage limited to output registers written by
+        measurements. Register-equality conditions can guard gates, resets, and
+        measurements. Other runtime control flow and modifiers without an OpenQASM 2
+        form raise an error.
 
         The source is consumed, including on failure. Set ``copy=True`` to preserve it.
 
@@ -1009,8 +1010,9 @@ class QCProgram(Program):
     def to_openqasm3(self, *, copy: bool = False) -> OpenQASMProgram:
         """Emit this QC program as OpenQASM 3.
 
-        Export promotes eligible classical storage to SSA values. Use ``compile_program``
-        for optimization before export.
+        Export promotes eligible classical storage to SSA values, inlines helper
+        functions, and folds array views without optimizing or removing qubits. Use
+        ``compile_program`` for optimization before export.
 
         The source is consumed, including when export fails. Set ``copy=True`` to preserve it.
 

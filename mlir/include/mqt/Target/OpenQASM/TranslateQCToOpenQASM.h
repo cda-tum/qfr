@@ -13,6 +13,7 @@
 #include "mlir/IR/OwningOpRef.h"
 #include "mlir/Support/LLVM.h"
 
+#include <memory>
 #include <string>
 
 namespace llvm {
@@ -21,23 +22,37 @@ class raw_ostream;
 
 namespace mlir {
 class ModuleOp;
+class Pass;
 
 namespace qc {
+
+/// Create the pass that prepares a QC module for OpenQASM translation.
+///
+/// Inline called functions that cannot become gate definitions, fold array
+/// views into their accesses, and lower the resulting affine index arithmetic.
+/// Set @p openqasm2 to inline every defined function, because OpenQASM 2
+/// output has no gate definitions.
+[[nodiscard]] std::unique_ptr<Pass>
+createPrepareOpenQASMExportPass(bool openqasm2);
+
+/// Register `mqt-prepare-openqasm-export` for textual pipelines.
+void registerPrepareOpenQASMExportPass();
 
 /// Consume a verified QC module and translate it to portable OpenQASM.
 ///
 /// An attached `mqt.target_env` selects native gate names and payload limits.
 /// If the target drops global phases, translation discards the entry-point
-/// phase after inlining and omits native alias phase corrections there.
+/// phase and omits native alias phase corrections there.
 ///
 /// Only builds with assertions verify the module again; programs and pass
 /// pipelines already guarantee valid IR.
 ///
-/// Non-gate helpers are inlined and array views normalized in the supplied
-/// module. Gate definitions and supported structured control flow are
-/// preserved. Static sites use physical references. The module is consumed
-/// even on failure. Translation is buffered: the
-/// output stream is unchanged if the module cannot be translated.
+/// Calls must target gate definitions or external gates;
+/// createPrepareOpenQASMExportPass inlines other functions. Gate definitions
+/// and supported structured control flow are preserved. Static sites use
+/// physical references. The module is consumed even on failure. Translation is
+/// buffered: the output stream is unchanged if the module cannot be
+/// translated.
 LogicalResult translateQCToOpenQASM3(OwningOpRef<ModuleOp> moduleOp,
                                      llvm::raw_ostream& output);
 
@@ -46,9 +61,11 @@ FailureOr<std::string> translateQCToOpenQASM3(OwningOpRef<ModuleOp> moduleOp);
 
 /// Consume a verified QC module and emit OpenQASM 2 with bound parameters.
 ///
-/// Measurements must write output registers. Register-equality conditions are
-/// supported; other control flow, classical assignments, and residual modifiers
-/// are rejected. Translation does not compile or change device qubit indices.
+/// Prepare the module with `createPrepareOpenQASMExportPass(true)` and lower
+/// loops and modifiers first. Measurements must write output registers.
+/// Register-equality conditions are supported; other control flow, classical
+/// assignments, and residual modifiers are rejected. Translation does not
+/// compile or change device qubit indices.
 FailureOr<std::string> translateQCToOpenQASM2(OwningOpRef<ModuleOp> moduleOp);
 FailureOr<std::string> translateQCToOpenQASM2(ModuleOp) = delete;
 

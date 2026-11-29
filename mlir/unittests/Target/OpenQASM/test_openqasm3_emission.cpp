@@ -74,6 +74,12 @@ static DialectRegistry emissionDialects() {
   return registry;
 }
 
+static void prepareForOpenQASM(ModuleOp moduleOp) {
+  PassManager manager(moduleOp.getContext());
+  manager.addPass(qc::createPrepareOpenQASMExportPass(/*openqasm2=*/false));
+  ASSERT_TRUE(succeeded(manager.run(moduleOp)));
+}
+
 static void expectOneSample(ModuleOp moduleOp, StringRef expected = "1",
                             bool sampleQubits = false) {
   if (sampleQubits) {
@@ -333,6 +339,7 @@ TEST(OpenQASM3EmissionTest, InlinesClassicalHelpersAndPreservesGates) {
   MLIRContext context(emissionDialects());
   auto original = parseSourceString<ModuleOp>(source, &context);
   ASSERT_TRUE(original);
+  prepareForOpenQASM(*original);
   auto emitted = qc::translateQCToOpenQASM3(std::move(original));
   ASSERT_TRUE(succeeded(emitted));
   EXPECT_NE(emitted->find("gate flip"), std::string::npos) << *emitted;
@@ -572,6 +579,7 @@ TEST(OpenQASM3EmissionTest, RoundTripsClassicalArrayStorageAndCopies) {
             "result = measure q;",
         &context);
     ASSERT_TRUE(moduleOp);
+    prepareForOpenQASM(*moduleOp);
     auto source = qc::translateQCToOpenQASM3(std::move(moduleOp));
     ASSERT_TRUE(succeeded(source));
     auto restored = qc::translateOpenQASMToQC(*source, &context);
@@ -668,6 +676,7 @@ TEST(OpenQASM3EmissionTest, KeepsSnapshotAcrossSourceWrites) {
   })mlir",
                                              &context);
   ASSERT_TRUE(program);
+  prepareForOpenQASM(*program);
   auto emitted = qc::translateQCToOpenQASM3(std::move(program));
   ASSERT_TRUE(succeeded(emitted));
   auto restored = qc::translateOpenQASMToQC(*emitted, &context);
@@ -2121,8 +2130,9 @@ TEST(OpenQASM3EmissionTest, InlinesNonGateBodies) {
     MLIRContext context(emissionDialects());
     auto original = parseSourceString<ModuleOp>(sources[index], &context);
     ASSERT_TRUE(original);
-    auto emitted =
-        qc::translateQCToOpenQASM3(OwningOpRef<ModuleOp>(original->clone()));
+    OwningOpRef<ModuleOp> prepared(original->clone());
+    prepareForOpenQASM(*prepared);
+    auto emitted = qc::translateQCToOpenQASM3(std::move(prepared));
     ASSERT_TRUE(succeeded(emitted));
     auto restored = qc::translateOpenQASMToQC(*emitted, &context);
     ASSERT_TRUE(restored) << *emitted;
@@ -2132,6 +2142,7 @@ TEST(OpenQASM3EmissionTest, InlinesNonGateBodies) {
         function.setNoInline(true);
       }
     }
+    prepareForOpenQASM(*original);
     EXPECT_TRUE(failed(qc::translateQCToOpenQASM3(std::move(original))));
   }
 }

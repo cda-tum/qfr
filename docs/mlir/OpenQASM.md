@@ -337,11 +337,20 @@ remains a one-element qubit register.
 The exporter prints validated QC and SCF operations. It writes to the requested
 stream only after preparing the complete source.
 
-Use the translation API with an owned MLIR module:
+The translator does not rewrite its input. Calls must target gate definitions or
+receiver-defined gates. The `mqt-prepare-openqasm-export` pass inlines other
+functions and folds array views into their accesses; the compiler API below runs
+it for you. To use the translation API with an owned MLIR module, prepare the
+module first:
 
 ```cpp
 #include "mqt/Target/OpenQASM/TranslateQCToOpenQASM.h"
 
+mlir::PassManager pm(moduleOp->getContext());
+pm.addPass(mlir::qc::createPrepareOpenQASMExportPass(/*openqasm2=*/false));
+if (mlir::failed(pm.run(*moduleOp))) {
+  // An MLIR diagnostic describes the failure.
+}
 auto source = mlir::qc::translateQCToOpenQASM3(std::move(moduleOp));
 if (mlir::failed(source)) {
   // An MLIR diagnostic describes the unsupported operation.
@@ -384,12 +393,14 @@ mqt-core compile input.qasm --emit=openqasm3 -o optimized.qasm
 ```
 
 The compiler-pipeline path performs target compilation when requested, runs the
-QCO optimization pipeline, converts back to QC, and then exports. Calling
-{py:meth}`~mqt.core.mlir.QCProgram.to_openqasm3` or
-{code}`mlir::QCProgram::intoOpenQASM3` promotes eligible classical storage to
-SSA values before translation. Both paths consume the input, including on
-failure. In Python, set `copy=True` to preserve it. The low-level translation
-API also consumes its module; only the output stream is unchanged on failure.
+QCO optimization pipeline, converts back to QC, and then exports and removes
+idle qubits. Calling {py:meth}`~mqt.core.mlir.QCProgram.to_openqasm3` or
+{code}`mlir::QCProgram::intoOpenQASM3` runs only the shared export preparation:
+it promotes eligible classical storage to SSA values, inlines helper functions,
+and folds array views, preserving qubits and registers. Both paths consume the
+input, including on failure. In Python, set `copy=True` to preserve it. The
+low-level translation API also consumes its module; only the output stream is
+unchanged on failure.
 
 Use `to_openqasm2()`, `OutputFormat.OPENQASM2`, or `--emit=openqasm2` for
 OpenQASM 2 output. Defined gates are inlined; receiver-defined gates use
@@ -406,8 +417,8 @@ lower indices. A conditional measurement that overwrites its selector must fit a
 single output statement, including a complete emitted `qreg` for a
 whole-register measurement.
 
-Explicit compilation lowers bounded constant loops and quantum modifiers using
-the existing compiler passes. Export diagnoses unsupported remaining gates and
+Both export paths lower bounded constant loops and quantum modifiers using the
+existing compiler passes. Export diagnoses unsupported remaining gates and
 modifiers. Other runtime control flow and classical assignments cannot be
 represented. A conditional block can contain multiple statements only while the
 condition register remains unchanged; its final statement may overwrite that

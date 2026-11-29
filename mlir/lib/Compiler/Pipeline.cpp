@@ -117,21 +117,18 @@ LogicalResult QCProgram::normalizeGlobalPhases() {
   return mqt::normalizeGlobalPhases(mod());
 }
 
+/// Export native QC as the program type of the selected output format.
+template <typename T>
+static FailureOr<T> exportAs(QCProgram qc, ProgramFormat output) {
+  auto exported = exportQCProgram(std::move(qc), output);
+  if (failed(exported)) {
+    return failure();
+  }
+  return std::move(std::get<T>(*exported));
+}
+
 FailureOr<OpenQASMProgram> QCProgram::intoOpenQASM3() && {
-  auto storage = std::move(*this).releaseStorage();
-  if (failed(runWithPassManager(
-          *storage.mod,
-          [](OpPassManager& pm) {
-            pm.addPass(mqt::createPromoteClassicalMemory());
-          },
-          "failed to prepare QC for OpenQASM export"))) {
-    return failure();
-  }
-  auto source = qc::translateQCToOpenQASM3(std::move(storage.mod));
-  if (failed(source)) {
-    return failure();
-  }
-  return OpenQASMProgram(std::move(*source));
+  return exportAs<OpenQASMProgram>(std::move(*this), ProgramFormat::OpenQASM3);
 }
 
 static FailureOr<IQMJSONProgram> exportIQMJSON(QIRProgram& qir,
@@ -155,20 +152,11 @@ QCProgram::intoIQMJSON(const CompilerTarget& target) && {
       mod(), TargetEnvironment(
                  target, llvm::cantFail(PayloadSpecification::forProgramFormat(
                              ProgramFormat::IQMJSON))));
-  auto exported = exportQCProgram(std::move(*this), ProgramFormat::IQMJSON);
-  if (failed(exported)) {
-    return failure();
-  }
-  return std::move(std::get<IQMJSONProgram>(*exported));
+  return exportAs<IQMJSONProgram>(std::move(*this), ProgramFormat::IQMJSON);
 }
 
 FailureOr<OpenQASMProgram> QCProgram::intoOpenQASM2() && {
-  auto storage = std::move(*this).releaseStorage();
-  auto source = qc::translateQCToOpenQASM2(std::move(storage.mod));
-  if (failed(source)) {
-    return failure();
-  }
-  return OpenQASMProgram(std::move(*source));
+  return exportAs<OpenQASMProgram>(std::move(*this), ProgramFormat::OpenQASM2);
 }
 
 FailureOr<QIRProgram> QCProgram::intoQIR(QIRProfile profile) && {
@@ -424,18 +412,24 @@ static void populateExportPipeline(OpPassManager& pm, ProgramFormat output,
                                    MLIRContext& context) {
   switch (output) {
   case ProgramFormat::OpenQASM3:
-    populateQCStructuralCleanupPipeline(pm);
     pm.addPass(mqt::createPromoteClassicalMemory());
+    pm.addPass(qc::createPrepareOpenQASMExportPass(/*openqasm2=*/false));
     return;
-  case ProgramFormat::OpenQASM2:
+  case ProgramFormat::OpenQASM2: {
+    // OpenQASM 2 has no loops or modifiers.
+    qco::UnrollLoopsForPayloadOptions unroll;
+    llvm::raw_string_ostream(unroll.payloadSpec)
+        << llvm::cantFail(
+               PayloadSpecification::forProgramFormat(ProgramFormat::OpenQASM2))
+               .materialize(context);
     pm.addPass(mqt::createSimplifyClassicalControl());
     pm.addPass(mqt::createPromoteClassicalMemory());
-    populateOpenQASM2PreparationPipeline(
-        pm, llvm::cantFail(PayloadSpecification::forProgramFormat(
-                               ProgramFormat::OpenQASM2))
-                .materialize(context));
-    populateQCStructuralCleanupPipeline(pm);
+    pm.addPass(qco::createUnrollLoopsForPayload(unroll));
+    pm.addPass(mqt::createUnrollModifiers());
+    pm.addPass(mqt::createLowerQuantumModifiers());
+    pm.addPass(qc::createPrepareOpenQASMExportPass(/*openqasm2=*/true));
     return;
+  }
   case ProgramFormat::QIRBase:
   case ProgramFormat::QIRAdaptive:
   case ProgramFormat::IQMJSON: {
@@ -597,6 +591,11 @@ runDefaultPipelineImpl(CompilerInput program, ProgramFormat output,
     }
     populateQCOToQCPipeline(pm);
     populateExportPipeline(pm, output, *moduleOp.getContext());
+    if (output == ProgramFormat::OpenQASM2 ||
+        output == ProgramFormat::OpenQASM3) {
+      // Export preserves resources; remove those that compilation left idle.
+      populateQCStructuralCleanupPipeline(pm);
+    }
   };
   // Target compilation composes input layouts. The QIR and `jeff` conversions
   // drop layouts; untargeted optimization invalidates them.

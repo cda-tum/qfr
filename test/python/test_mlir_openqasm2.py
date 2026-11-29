@@ -85,16 +85,15 @@ def test_openqasm2_native_opaque_calls_preserve_parameters() -> None:
     assert [restored.find_bit(qubit).index for qubit in instruction.qubits] == [3, 1]
 
 
-def test_openqasm2_compilation_unrolls_static_loop() -> None:
-    """Explicit compilation lowers finite loops while direct export rejects them."""
+def test_openqasm2_export_unrolls_static_loop() -> None:
+    """Direct export and compilation both lower finite loops."""
     source = 'OPENQASM 3; include "stdgates.inc"; qubit[3] q; for int i in [0:2] { x q[i]; } bit[3] c = measure q;'
-    with pytest.raises(RuntimeError, match="lowering"):
-        QCProgram.from_openqasm_str(source).to_openqasm2()
     compiled = compile_program(source, output=OutputFormat.OPENQASM2)
     assert_type(compiled, OpenQASMProgram)
-    restored = qasm2.loads(compiled.source, strict=True)
-    assert restored.num_clbits == 3
-    assert sample(compiled, shots=8, seed=1) == {"111": 8}
+    for program in (QCProgram.from_openqasm_str(source).to_openqasm2(), compiled):
+        restored = qasm2.loads(program.source, strict=True)
+        assert restored.num_clbits == 3
+        assert sample(program, shots=8, seed=1) == {"111": 8}
 
 
 def test_openqasm2_requires_bound_inputs() -> None:

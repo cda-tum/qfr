@@ -48,8 +48,8 @@ add_mlir_library(
   MLIRLLVMIRTransforms
   MLIRTransforms
   MLIRAffineToStandard
+  MLIRAffineTransforms
   MLIRArithDialect
-  MLIRArithValueBoundsOpInterfaceImpl
   MLIRCBitDialect
   MLIRFuncDialect
   MLIRLLVMDialect

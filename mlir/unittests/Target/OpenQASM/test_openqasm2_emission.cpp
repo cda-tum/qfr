@@ -25,6 +25,7 @@
 #include "mlir/IR/DialectRegistry.h"
 #include "mlir/IR/MLIRContext.h"
 #include "mlir/Parser/Parser.h"
+#include "mlir/Pass/PassManager.h"
 #include "mlir/Support/LogicalResult.h"
 
 #include <string>
@@ -150,6 +151,10 @@ measure r -> c;
 )",
                                                  &context);
   ASSERT_TRUE(program);
+  mlir::PassManager manager(&context);
+  manager.addPass(
+      mlir::qc::createPrepareOpenQASMExportPass(/*openqasm2=*/true));
+  ASSERT_TRUE(mlir::succeeded(manager.run(*program)));
   auto emitted = mlir::qc::translateQCToOpenQASM2(std::move(program));
   ASSERT_TRUE(mlir::succeeded(emitted));
   EXPECT_TRUE(mlir::qc::translateOpenQASMToQC(*emitted, &context));

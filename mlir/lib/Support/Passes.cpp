@@ -136,16 +136,6 @@ void populateDefaultQCOOptimizationPipeline(OpPassManager& pm) {
   pm.addPass(mqt::createRemoveUnusedQubits());
 }
 
-void populateOpenQASM2PreparationPipeline(OpPassManager& pm,
-                                          mqt::PayloadSpecAttr payload) {
-  qco::UnrollLoopsForPayloadOptions options;
-  llvm::raw_string_ostream stream(options.payloadSpec);
-  stream << payload;
-  pm.addPass(qco::createUnrollLoopsForPayload(options));
-  pm.addPass(mqt::createUnrollModifiers());
-  pm.addPass(mqt::createLowerQuantumModifiers());
-}
-
 void populateQIRPreparationPipeline(OpPassManager& pm,
                                     mqt::PayloadSpecAttr payload) {
   pm.addPass(createInlinerPass({}, [](OpPassManager&) {}));
