@@ -88,7 +88,8 @@ using Clang 23.1.6, mold from the SDK, and ThinLTO. macOS builds use Apple Clang
 and ThinLTO with a macOS 13.3 deployment target. Windows wheels use Visual
 Studio’s clang-cl and lld-link with ThinLTO. Select the same tools with
 `cmake --preset windows-clang` in an x64 or ARM64 Visual Studio 2026 developer
-shell with Clang and the MSVC 14.52 or newer C++ libraries installed.
+shell with Clang and the MSVC 14.52 or newer C++ libraries installed. Python
+package builds in such a shell select this preset automatically.
 
 ### Command-line tools
 
