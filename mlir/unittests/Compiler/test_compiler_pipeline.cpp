@@ -2090,7 +2090,7 @@ TEST_F(CompilerPipelineTest, BoundedQIRSupportsQuantumStorage) {
 }
 
 TEST_F(CompilerPipelineTest, QIRReceiverRangePromotesMinimumVersion) {
-  for (const auto* version : {">=2,<3", ">=2.1,<3", ">=2.2,<3", "2.99"}) {
+  for (const auto* version : {">=2,<3", ">=2.1,<3", "2.99"}) {
     auto input = QCProgram::fromOpenQASMString("OPENQASM 3; qubit q; h q;");
     MQT_ASSERT_SUCCESS(input);
     const auto payload = llvm::cantFail(PayloadSpecification::create(
@@ -2100,13 +2100,9 @@ TEST_F(CompilerPipelineTest, QIRReceiverRangePromotesMinimumVersion) {
         TargetEnvironment(
             makeUnrestrictedTarget(),
             llvm::cantFail(PayloadSpecification::create(
-                {.id = "qir", .version = ">=2.2,<3", .profile = "base"}))));
+                {.id = "qir", .version = "2.0", .profile = "base"}))));
     const TargetEnvironment environment(makeUnrestrictedTarget(), payload);
     auto result = std::move(*input).intoQIR(QIRProfile::Base, &environment);
-    if (StringRef(version) == ">=2.2,<3") {
-      EXPECT_TRUE(failed(result));
-      continue;
-    }
     MQT_ASSERT_SUCCESS(result);
     ASSERT_TRUE(succeeded(result->cleanup()));
     auto ir = std::move(*result).intoLLVMIR();

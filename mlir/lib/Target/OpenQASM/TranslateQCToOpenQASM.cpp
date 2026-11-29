@@ -17,6 +17,7 @@
 #include "mqt/Dialect/CBit/IR/CBitOps.h"
 #include "mqt/Dialect/MQT/IR/MQTAttributes.h"
 #include "mqt/Dialect/MQT/IR/MQTDialect.h"
+#include "mqt/Dialect/MQT/IR/PayloadVersion.h"
 #include "mqt/Dialect/MQT/Transforms/GlobalPhaseNormalization.h"
 #include "mqt/Dialect/MQT/Transforms/LegalizePayloadControlFlow.h"
 #include "mqt/Dialect/MQT/Utils/ConstantFolding.h"
@@ -857,7 +858,7 @@ private:
       }
       const auto& format =
           environment.environment().payloadSpecification().format();
-      if (format.id == "openqasm") {
+      if (format.id == mqt::OPENQASM_FORMAT_ID) {
         acceptedVersions_ =
             environment.environment().payloadSpecification().versionRange();
         controlSupport_ =
