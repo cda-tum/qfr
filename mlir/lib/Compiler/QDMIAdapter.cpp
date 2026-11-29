@@ -950,10 +950,16 @@ inspectTargetEnvironment(const qdmi::Device& device,
   return snapshotTargetEnvironment(device, format, includeCalibration);
 }
 
-Error validateTargetCompatibility(const TargetEnvironment& compiled,
-                                  const TargetEnvironment& destination) {
+static Error
+validateHardwareCompatibility(const TargetEnvironment& compiled,
+                              const TargetEnvironment& destination) {
   const auto& lhs = compiled.target();
   const auto& rhs = destination.target();
+  // Programs compiled from this snapshot or one of its copies match by
+  // construction.
+  if (lhs.sharesSnapshot(rhs)) {
+    return Error::success();
+  }
   if (lhs.siteIds() != rhs.siteIds()) {
     return incompatible("ordered site mapping differs");
   }
@@ -979,6 +985,14 @@ Error validateTargetCompatibility(const TargetEnvironment& compiled,
       !std::ranges::is_permutation(lhs.operations(), rhs.operations(),
                                    sameOperation)) {
     return incompatible("native operations or ordered applicability differ");
+  }
+  return Error::success();
+}
+
+Error validateTargetCompatibility(const TargetEnvironment& compiled,
+                                  const TargetEnvironment& destination) {
+  if (auto error = validateHardwareCompatibility(compiled, destination)) {
+    return error;
   }
   const auto& a = compiled.payloadSpecification();
   const auto& b = destination.payloadSpecification();
@@ -1290,10 +1304,6 @@ checkProgramSubmission(const qdmi::Device& device,
       return llvm::createStringError(
           std::make_error_code(std::errc::invalid_argument),
           "A program batch must use the same payload format");
-    }
-    // A program compiled for this destination is compatible by construction.
-    if (&program->environment() == destination) {
-      continue;
     }
     if (auto error =
             validateTargetCompatibility(program->environment(), *destination)) {

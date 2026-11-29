@@ -43,9 +43,10 @@ public:
     return environment_;
   }
   /// Validate one format group, taking a fresh snapshot for foreign programs.
+  ///
+  /// Programs compiled for this context's environment or a copy reuse it.
   [[nodiscard]] llvm::Expected<mlir::TargetEnvironment>
-  prepare(llvm::ArrayRef<const mlir::CompiledProgram*> programs,
-          bool retained) const;
+  prepare(llvm::ArrayRef<const mlir::CompiledProgram*> programs) const;
   /// Submit compatible programs with defaults or a complete per-call override.
   [[nodiscard]] llvm::Expected<std::optional<qdmi::Job>>
   trySubmit(llvm::ArrayRef<const mlir::CompiledProgram*> programs, size_t shots,

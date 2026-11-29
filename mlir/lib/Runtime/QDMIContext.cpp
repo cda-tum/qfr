@@ -12,6 +12,7 @@
 
 #include "qdmi/common/Common.hpp"
 
+#include "llvm/ADT/STLExtras.h"
 #include "llvm/Support/Error.h"
 
 #include <array>
@@ -32,8 +33,14 @@ Context::Context(qdmi::Device device, mlir::TargetEnvironment environment,
       environment_(std::move(environment)) {}
 
 llvm::Expected<mlir::TargetEnvironment>
-Context::prepare(llvm::ArrayRef<const mlir::CompiledProgram*> programs,
-                 bool retained) const {
+Context::prepare(llvm::ArrayRef<const mlir::CompiledProgram*> programs) const {
+  const bool retained =
+      llvm::all_of(programs, [&](const mlir::CompiledProgram* program) {
+        const auto& environment = program->environment();
+        return environment.target().sharesSnapshot(environment_.target()) &&
+               environment.payloadSpecification().format() ==
+                   environment_.payloadSpecification().format();
+      });
   return mlir::prepareProgramSubmission(device_, programs,
                                         retained ? &environment_ : nullptr);
 }

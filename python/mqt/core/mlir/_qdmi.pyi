@@ -28,8 +28,9 @@ class Context:
     ) -> dict[mqt.core.qdmi.ProgramFormat, mqt.core.mlir.TargetEnvironment]:
         """Validate all format groups before submitting any program.
 
-        Programs compiled against this context reuse its target snapshot. Other groups
-        obtain a fresh destination snapshot. Returns destinations indexed by format.
+        Programs compiled for this context's environment, or a copy of it, reuse its
+        target snapshot. Other groups obtain a fresh destination snapshot. Returns
+        destinations indexed by format.
         """
 
     def submit(self, program: mqt.core.mlir.CompiledProgram, num_shots: int) -> mqt.core.qdmi.Job:
