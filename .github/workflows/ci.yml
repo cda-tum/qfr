@@ -49,24 +49,13 @@ jobs:
     name: 🇨 Test 🐧
     needs: change-detection
     if: fromJSON(needs.change-detection.outputs.run-cpp-tests)
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - runs-on: ubuntu-26.04
-            compiler: gcc
-            preset: debug
-            run-on-draft: true
-          - runs-on: ubuntu-26.04-arm
-            compiler: gcc
-            preset: release
-            run-on-draft: false
+    # The coverage job covers the GCC debug build on x86-64.
     uses: munich-quantum-toolkit/workflows/.github/workflows/reusable-cpp-tests-ubuntu.yml@5111762228d11d2d44dead3362a7bd3fcc174efe # zizmor: ignore[stale-action-refs]
     with:
-      runs-on: ${{ matrix.runs-on }}
-      compiler: ${{ matrix.compiler }}
-      preset-name: ${{ matrix.preset }}
-      run-on-draft: ${{ matrix.run-on-draft }}
+      runs-on: ubuntu-26.04-arm
+      compiler: gcc
+      preset-name: release
+      run-on-draft: false
     permissions:
       contents: read
 
