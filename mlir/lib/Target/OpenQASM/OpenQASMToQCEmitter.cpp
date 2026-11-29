@@ -10,7 +10,7 @@
 
 #include "OpenQASMToQCEmitter.h"
 
-#include "mqt/Compiler/Target.h"
+#include "mqt/Compiler/NativeGates.h"
 #include "mqt/Dialect/CBit/IR/CBitAttributes.h"
 #include "mqt/Dialect/CBit/IR/CBitOps.h"
 #include "mqt/Dialect/MQT/IR/MQTDialect.h"
@@ -1152,16 +1152,12 @@ private:
           if (alias->globalPhase != 0.) {
             qc::GPhaseOp::create(opBuilder, loc, constant(alias->globalPhase));
           }
-          SmallVector<Value> values;
-          auto open = parameters.begin();
-          for (const auto fixed : alias->parameters) {
-            values.push_back(fixed ? constant(*fixed) : *open++);
-          }
+          SmallVector<Value> native(parameters);
           return qc::emitStandardGate(
               opBuilder, loc,
               qc::lookupStandardGateByOperationSymbol(alias->canonicalName)
                   ->gate,
-              values, bodyQubits);
+              alias->expandParameters<Value>(native, constant), bodyQubits);
         }
         if (catalog->gate == qc::StandardGate::BuiltinU ||
             catalog->gate == qc::StandardGate::U2 ||

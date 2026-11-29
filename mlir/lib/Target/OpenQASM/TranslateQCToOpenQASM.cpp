@@ -3179,11 +3179,11 @@ private:
     call.symbol = gateNames_.at(callee);
     if (nativeTarget_ && callee.isExternal()) {
       SmallVector<CompilerTarget::SiteId> sites;
-      SmallVector<Value> parameters;
+      SmallVector<std::optional<double>> values;
       size_t arity = 0;
       for (auto operand : operands) {
         if (operand.getType().isF64()) {
-          parameters.push_back(operand);
+          values.push_back(constantGateParameter(operand));
         } else if (auto site = operand.getDefiningOp<StaticOp>()) {
           sites.push_back(static_cast<CompilerTarget::SiteId>(site.getIndex()));
           ++arity;
@@ -3191,33 +3191,13 @@ private:
           ++arity;
         }
       }
-      StringRef canonical = call.symbol;
-      // A native alias matches its standard gate with the fixed parameters.
-      const auto alias = nativeGateAlias(call.symbol);
-      const bool nativeAlias =
-          alias && arity == alias->numQubits &&
-          parameters.size() == alias->numNativeParameters();
-      SmallVector<std::optional<double>> values;
-      if (nativeAlias) {
-        auto* open = parameters.begin();
-        for (const auto fixed : alias->parameters) {
-          values.push_back(fixed ? fixed : constantGateParameter(*open++));
-        }
-        canonical = alias->canonicalName;
-      } else {
-        for (auto parameter : parameters) {
-          values.push_back(constantGateParameter(parameter));
-        }
-      }
       const auto selected = nativeTarget_->findOperation(
-          canonical, arity, values.size(), [&](size_t i) { return values[i]; },
+          call.symbol, arity, values,
           sites.size() == arity
               ? std::optional<ArrayRef<CompilerTarget::SiteId>>(sites)
               : std::nullopt,
-          0,
-          [this, &call, nativeAlias](const auto& capability) {
-            return (!nativeAlias || capability.name() == call.symbol) &&
-                   hasCompatibleNativeMeaning(capability);
+          0, [this](const auto& capability) {
+            return hasCompatibleNativeMeaning(capability);
           });
       if (selected.capability == nullptr) {
         return fail(operation, "external gate is not native for the target");
@@ -3307,9 +3287,8 @@ private:
                                      controlCount](const auto& operation) {
       if (controlCount != 0) {
         // A controlled alias turns its phase correction into a relative phase.
-        const auto alias = nativeGateAlias(operation.name());
-        if (alias && operation.canonicalName() == alias->canonicalName &&
-            alias->globalPhase != 0.) {
+        const auto alias = operation.nativeAlias();
+        if (alias && alias->globalPhase != 0.) {
           return false;
         }
       }
@@ -3352,11 +3331,7 @@ private:
       }
       call.parameters.push_back(std::move(*expression));
     }
-    if (const auto alias = nativeGateAlias(call.symbol);
-        alias && capability->canonicalName() == alias->canonicalName) {
-      if (version2_ && alias->canonicalName == "r") {
-        return fail(unitary, "native GPI pulses require OpenQASM 3");
-      }
+    if (const auto alias = capability->nativeAlias()) {
       // The native gate takes only the parameters its alias leaves open.
       for (size_t index = alias->parameters.size(); index-- > 0;) {
         const auto fixed = alias->parameters[index];
@@ -3371,7 +3346,8 @@ private:
         }
         call.parameters.erase(call.parameters.begin() + index);
       }
-      if (alias->globalPhase != 0. && !dropGlobalPhases_) {
+      // OpenQASM 2 has no global phase.
+      if (alias->globalPhase != 0. && !dropGlobalPhases_ && !version2_) {
         auto phase =
             emitConstant(FloatAttr::get(Float64Type::get(unitary.getContext()),
                                         -alias->globalPhase),

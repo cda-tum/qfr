@@ -10,6 +10,7 @@
 
 #pragma once
 
+#include "mqt/Compiler/NativeGates.h"
 #include "mqt/Dialect/MQT/IR/MQTAttributes.h"
 
 #include "llvm/ADT/ArrayRef.h"
@@ -31,32 +32,6 @@ namespace mlir {
 
 class MLIRContext;
 class Operation;
-
-/// A native gate that applies a standard gate with some parameters fixed.
-///
-/// The native gate takes the parameters left open in `parameters`, in order,
-/// and equals the standard gate followed by a global phase of `globalPhase`.
-struct NativeGateAlias {
-  /// Canonical name of the standard gate.
-  llvm::StringLiteral canonicalName;
-  /// Number of qubits.
-  size_t numQubits;
-  /// Standard-gate parameters; empty entries are native parameters.
-  llvm::ArrayRef<std::optional<double>> parameters;
-  /// Global phase of the native gate relative to the standard gate.
-  double globalPhase;
-
-  /// Return the number of parameters the native gate takes.
-  [[nodiscard]] size_t numNativeParameters() const {
-    return static_cast<size_t>(llvm::count(parameters, std::nullopt));
-  }
-};
-
-/// Return the standard-gate definition of a recognized native gate name.
-///
-/// GPI and GPI2 are fixed-angle R gates, and `sqrt_iswap` is XX+YY(-π/2, 0).
-[[nodiscard]] std::optional<NativeGateAlias>
-nativeGateAlias(llvm::StringRef name);
 
 /// Immutable description of the operations and topology available to
 /// compilation.
@@ -253,6 +228,11 @@ public:
 
     /// Return the compiler operation name, independently of its reported name.
     [[nodiscard]] llvm::StringRef canonicalName() const noexcept;
+
+    /// Return the native alias that the reported name spells, if any.
+    ///
+    /// Emitters pass only the alias's open parameters to such an operation.
+    [[nodiscard]] std::optional<NativeGateAlias> nativeAlias() const;
 
     /// Return the accepted operation arity.
     [[nodiscard]] Arity arity() const noexcept;
@@ -563,9 +543,12 @@ public:
 
   /// Select an executable spelling accepted by the optional format filter.
   ///
-  /// Prefer named controlled operations, then variadic base operations. Unknown
-  /// sites require support at every legal ordered placement. The capability is
-  /// null for unsupported operations and unrestricted native-operation sets.
+  /// The name is a compiler operation name or a reported spelling. A native
+  /// alias name with its native parameters matches only capabilities of the
+  /// same spelling. Prefer named controlled operations, then variadic base
+  /// operations. Unknown sites require support at every legal ordered
+  /// placement. The capability is null for unsupported operations and
+  /// unrestricted native-operation sets.
   [[nodiscard]] OperationMatch
   findOperation(llvm::StringRef name, size_t arity,
                 llvm::ArrayRef<std::optional<double>> parameters,

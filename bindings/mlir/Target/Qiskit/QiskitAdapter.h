@@ -11,6 +11,7 @@
 #pragma once
 
 // Each minor compiles this implementation with its own C API headers and table.
+#include "mqt/Compiler/NativeGates.h"
 #include "mqt/Compiler/Target.h"
 #include "mqt/Compiler/TargetEnvironment.h"
 #include "mqt/Dialect/MQT/IR/QubitLayout.h"
@@ -2507,6 +2508,7 @@ public:
                const std::vector<Parameter>& parameters) override {
     const auto* gate = versionGate(mapping);
     std::string nativeName;
+    std::optional<mlir::NativeGateAlias> alias;
     if (target_ != nullptr &&
         target_->nativeOperationsKind() ==
             mlir::CompilerTarget::NativeOperations::Kind::Explicit) {
@@ -2548,6 +2550,7 @@ public:
           gate = named;
         }
         nativeName = operation.name().str();
+        alias = operation.nativeAlias();
       } else if (selected.capability == nullptr &&
                  target_->hasDeviceConstraints()) {
         throw std::runtime_error(
@@ -2571,7 +2574,7 @@ public:
       throw std::runtime_error("Qiskit gate '" + std::string(gate->name) +
                                "' has incompatible arity");
     }
-    if (const auto alias = mlir::nativeGateAlias(nativeName)) {
+    if (alias) {
       if (alias->parameters.size() != parameters.size()) {
         throw std::runtime_error("Qiskit native gate '" + nativeName +
                                  "' has incompatible arity");

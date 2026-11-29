@@ -237,6 +237,12 @@ def test_device_snapshot_retains_opaque_native_gates(monkeypatch: pytest.MonkeyP
     assert "ms(0.25, 0.25, 0.25) $0, $1;" in program.payload
     assert "xy(0.25) $1, $0;" in program.payload
     assert "custom_native $0;" in program.payload
+    qir = serialize_program(
+        circuit,
+        target=TargetEnvironment(target, PayloadSpecification.from_program_format(ProgramFormat.QIR_BASE_STRING)),
+    )
+    assert isinstance(qir.payload, str)
+    assert "declare void @__quantum__qis__gpi__body(double, ptr)" in qir.payload
     circuit.append(Gate("ms", 2, [0.25] * 3), [1, 0])
     with pytest.raises(UnsupportedOperationError, match="ms"):
         backend.validate_circuit(circuit, native=True)

@@ -10,6 +10,7 @@
 
 #include "QiskitVersion.h"
 
+#include "mqt/Compiler/NativeGates.h"
 #include "mqt/Compiler/Target.h"
 
 #include "Qiskit.h"
@@ -34,7 +35,7 @@ namespace nb = nanobind;
 
 nb::object nativeGate(const std::string_view name, nb::handle standardGates,
                       const nb::list& parameters) {
-  const auto alias = mlir::nativeGateAlias(name);
+  const auto alias = mlir::nativeGateAlias(mlir::canonicalOperationName(name));
   if (!alias || alias->numNativeParameters() != nb::len(parameters)) {
     return nb::none();
   }
