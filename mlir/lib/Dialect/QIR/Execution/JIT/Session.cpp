@@ -10,14 +10,18 @@
 
 #include "mqt/Dialect/QIR/Execution/JIT/Session.h"
 
+#include "mqt/Compiler/NativeGates.h"
 #include "mqt/Dialect/QIR/Execution/JIT/IRRewriter.h"
 #include "mqt/Dialect/QIR/Execution/Runtime/QIR.h"
 #include "mqt/Dialect/QIR/Execution/Runtime/Runtime.h"
 #include "mqt/Dialect/QIR/QIRDefinitions.h"
 
+#include "llvm/ADT/ArrayRef.h"
 #include "llvm/ADT/STLExtras.h"
 #include "llvm/ADT/ScopeExit.h"
+#include "llvm/ADT/SmallVector.h"
 #include "llvm/ADT/StringRef.h"
+#include "llvm/ADT/StringSwitch.h"
 #include "llvm/ADT/Twine.h"
 #include "llvm/Analysis/CGSCCPassManager.h"
 #include "llvm/Analysis/LoopAnalysisManager.h"
@@ -37,6 +41,7 @@
 #include "llvm/IR/Constants.h"
 #include "llvm/IR/DataLayout.h"
 #include "llvm/IR/Function.h"
+#include "llvm/IR/IRBuilder.h"
 #include "llvm/IR/InstIterator.h"
 #include "llvm/IR/InstrTypes.h"
 #include "llvm/IR/Instructions.h"
@@ -44,6 +49,7 @@
 #include "llvm/IR/Metadata.h"
 #include "llvm/IR/Module.h"
 #include "llvm/IR/PassManager.h"
+#include "llvm/IR/Type.h"
 #include "llvm/IR/Verifier.h"
 #include "llvm/IRReader/IRReader.h"
 #include "llvm/Passes/OptimizationLevel.h"
@@ -827,6 +833,66 @@ readStaticCapacity(const llvm::Module& llvmModule,
   return static_cast<size_t>(capacity);
 }
 
+/// Replace calls to a native alias by its standard runtime gate.
+static Error expandNativeAlias(llvm::Function& function,
+                               const mlir::NativeGateAlias& alias,
+                               llvm::StringRef replacement) {
+  auto& module = *function.getParent();
+  auto& context = module.getContext();
+  auto* f64 = llvm::Type::getDoubleTy(context);
+  auto* ptr = llvm::PointerType::getUnqual(context);
+  auto* voidType = llvm::Type::getVoidTy(context);
+  const auto numNative = alias.numNativeParameters();
+  llvm::SmallVector<llvm::Type*> nativeTypes(numNative, f64);
+  nativeTypes.append(alias.numQubits, ptr);
+  if (function.getFunctionType() !=
+      llvm::FunctionType::get(voidType, nativeTypes, false)) {
+    return createStringError(std::make_error_code(std::errc::invalid_argument),
+                             "Native QIR gate '" + function.getName() +
+                                 "' must take only its native parameters");
+  }
+  if (auto error = validateNativeABI(
+          function.getCallingConv(), function.getAttributes(),
+          "QIR runtime declaration '" + function.getName() + "'")) {
+    return error;
+  }
+  llvm::SmallVector<llvm::Type*> runtimeTypes(alias.parameters.size(), f64);
+  runtimeTypes.append(alias.numQubits, ptr);
+  const auto runtime = module.getOrInsertFunction(
+      replacement, llvm::FunctionType::get(voidType, runtimeTypes, false));
+  llvm::FunctionCallee phase;
+  if (alias.globalPhase != 0.) {
+    phase = module.getOrInsertFunction(
+        "__quantum__qis__gphase__body",
+        llvm::FunctionType::get(voidType, {f64}, false));
+  }
+  for (auto* user : llvm::make_early_inc_range(function.users())) {
+    auto* call = llvm::dyn_cast<llvm::CallInst>(user);
+    if (call == nullptr || call->getCalledOperand() != &function) {
+      return createStringError(
+          std::make_error_code(std::errc::invalid_argument),
+          "Native QIR gate '" + function.getName() + "' requires direct calls");
+    }
+    llvm::IRBuilder<> builder(call);
+    const llvm::SmallVector<llvm::Value*> operands(call->args());
+    auto arguments = alias.expandParameters<llvm::Value*>(
+        llvm::ArrayRef(operands).take_front(numNative),
+        [&](double value) -> llvm::Value* {
+          return llvm::ConstantFP::get(f64, value);
+        });
+    llvm::append_range(arguments,
+                       llvm::ArrayRef(operands).drop_front(numNative));
+    if (phase) {
+      builder.CreateCall(phase, llvm::ConstantFP::get(f64, alias.globalPhase));
+    }
+    builder.CreateCall(runtime, arguments);
+    call->eraseFromParent();
+  }
+  function.eraseFromParent();
+  return Error::success();
+}
+
+/// Rename target spellings of QIS declarations to MQT Core runtime gates.
 static Error normalizeNativeQISNames(llvm::Module& module) {
   for (auto& function : llvm::make_early_inc_range(module)) {
     auto name = function.getName();
@@ -834,21 +900,22 @@ static Error normalizeNativeQISNames(llvm::Module& module) {
       continue;
     }
     auto [gate, specialization] = name.split("__");
-    llvm::StringRef canonical;
-    // Native aliases keep the arguments of their compiled standard gate.
-    if (gate == "r" || gate == "gpi" || gate == "gpi2") {
-      canonical = "prx";
-    } else if (gate == "sqrt_iswap") {
-      canonical = "xx_plus_yy";
-    } else if (gate == "zz") {
-      canonical = "rzz";
-    } else if (gate == "u") {
-      canonical = "u3";
-    } else if (gate == "measure") {
-      canonical = "mz";
-    } else if (gate == "sdg" || gate == "tdg" || gate == "sxdg" ||
-               gate == "csdg") {
-      canonical = gate.drop_back(2);
+    auto canonical = mlir::canonicalOperationName(gate);
+    const auto alias = specialization == "body"
+                           ? mlir::nativeGateAlias(canonical)
+                           : std::nullopt;
+    if (alias) {
+      canonical = alias->canonicalName.str();
+    }
+    // Runtime names of the QIR gate table that differ from compiler names.
+    canonical = llvm::StringSwitch<std::string>(canonical)
+                    .Case("r", "prx")
+                    .Case("u", "u3")
+                    .Case("id", "i")
+                    .Case("measure", "mz")
+                    .Default(canonical);
+    if (llvm::StringRef(canonical).ends_with("dg")) {
+      canonical.resize(canonical.size() - 2);
       if (specialization == "body") {
         specialization = "adj";
       } else if (specialization == "ctl") {
@@ -856,12 +923,19 @@ static Error normalizeNativeQISNames(llvm::Module& module) {
       } else {
         continue;
       }
-    } else {
+    }
+    if (!alias && canonical == gate) {
       continue;
     }
     const auto replacement =
         (llvm::Twine("__quantum__qis__") + canonical + "__" + specialization)
             .str();
+    if (alias) {
+      if (auto error = expandNativeAlias(function, *alias, replacement)) {
+        return error;
+      }
+      continue;
+    }
     if (auto* existing = module.getFunction(replacement)) {
       if (existing->getFunctionType() != function.getFunctionType()) {
         return createStringError(

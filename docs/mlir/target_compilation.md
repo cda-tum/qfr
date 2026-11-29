@@ -250,19 +250,21 @@ by
 \operatorname{GPi2}(\phi) = R(\pi/2, \phi).
 ```
 
-Native OpenQASM export emits `gphase(-π/2)` when replacing `R(π, φ)` with
-`gpi(φ)` for a target that supports `gphase`. A target without `gphase` drops
-global phase, so its OpenQASM omits the correction; export without a target to
-keep the exact phase. The `gpi2` gate needs no phase correction. MQT Core's
-OpenQASM angles are in radians. IonQ's API expresses the phase in turns, so the
-same axis angle there is `φ / (2π)`. Check the destination interface's units
-when exchanging these gates.
+Native OpenQASM 3 and QIR export emit a global phase of `-π/2` when replacing
+`R(π, φ)` with `gpi(φ)` for a target that supports `gphase`. A target without
+`gphase` drops global phase, so its payload omits the correction; export without
+a target to keep the exact phase. OpenQASM 2 has no global phase. The `gpi2`
+gate needs no phase correction. MQT Core's OpenQASM angles are in radians.
+IonQ's API expresses the phase in turns, so the same axis angle there is
+`φ / (2π)`. Check the destination interface's units when exchanging these gates.
 
 MQT Core's default OpenQASM import mode accepts `gpi(φ)`, `gpi2(φ)`, and the
 two-qubit `zz(θ)` alias of `rzz(θ)` with these radian definitions. Native QIR
-keeps both `R(θ, φ)` arguments in `gpi` and `gpi2` calls. The DDSIM device
-executes both payload kinds, so target-native IonQ programs can be simulated
-before submission.
+calls take the same parameters as the target operation, such as
+`__quantum__qis__gpi__body(double, ptr)` and
+`__quantum__qis__sqrt_iswap__body(ptr, ptr)`. External gate calls with these
+names match the same target operations. The DDSIM device executes both payload
+kinds, so target-native IonQ programs can be simulated before submission.
 
 ### Placement and routing
 

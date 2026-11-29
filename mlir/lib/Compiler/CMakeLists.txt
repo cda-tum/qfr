@@ -31,7 +31,8 @@ target_sources(
   PUBLIC
   FILE_SET HEADERS
     BASE_DIRS ${MQT_MLIR_SOURCE_INCLUDE_DIR}
-    FILES ${MQT_MLIR_SOURCE_INCLUDE_DIR}/mqt/Compiler/Target.h
+    FILES ${MQT_MLIR_SOURCE_INCLUDE_DIR}/mqt/Compiler/NativeGates.h
+          ${MQT_MLIR_SOURCE_INCLUDE_DIR}/mqt/Compiler/Target.h
           ${MQT_MLIR_SOURCE_INCLUDE_DIR}/mqt/Compiler/TargetEnvironment.h)
 
 # Build the optional QDMI-to-compiler-target adapter

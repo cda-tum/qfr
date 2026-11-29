@@ -468,6 +468,39 @@ attributes #0 = { "entry_point" "qir_profiles"="base_profile" "required_num_qubi
   EXPECT_EQ(session.runtime().getMeasurements(), "11");
 }
 
+TEST_F(JitSessionTest, ExecutesTargetGateSpellings) {
+  // Each gate moves the state toward "11"; skipping any one changes it.
+  constexpr std::string_view ir = R"(
+define i64 @target_spellings() #0 {
+  call void @__quantum__rt__initialize(ptr null)
+  call void @__quantum__qis__gpi__body(double 0.0, ptr null)
+  call void @__quantum__qis__xx__body(double 3.141592653589793, ptr null, ptr inttoptr (i64 1 to ptr))
+  call void @__quantum__qis__sqrt_iswap__body(ptr null, ptr inttoptr (i64 1 to ptr))
+  call void @__quantum__qis__sqrt_iswap__body(ptr null, ptr inttoptr (i64 1 to ptr))
+  call void @__quantum__qis__gpi2__body(double 0.0, ptr inttoptr (i64 1 to ptr))
+  call void @__quantum__qis__gpi2__body(double 0.0, ptr inttoptr (i64 1 to ptr))
+  call void @__quantum__qis__mz__body(ptr null, ptr null)
+  call void @__quantum__qis__mz__body(ptr inttoptr (i64 1 to ptr), ptr inttoptr (i64 1 to ptr))
+  call void @__quantum__rt__result_record_output(ptr null, ptr null)
+  call void @__quantum__rt__result_record_output(ptr inttoptr (i64 1 to ptr), ptr null)
+  ret i64 0
+}
+declare void @__quantum__rt__initialize(ptr)
+declare void @__quantum__qis__gpi__body(double, ptr)
+declare void @__quantum__qis__gpi2__body(double, ptr)
+declare void @__quantum__qis__xx__body(double, ptr, ptr)
+declare void @__quantum__qis__sqrt_iswap__body(ptr, ptr)
+declare void @__quantum__qis__mz__body(ptr, ptr)
+declare void @__quantum__rt__result_record_output(ptr, ptr)
+attributes #0 = { "entry_point" "qir_profiles"="base_profile" "required_num_qubits"="2" "required_num_results"="2" }
+)";
+  auto sessionOwner = value(qir::JitSession::create(ir, "TargetSpellings.ll"));
+  auto& session = *sessionOwner;
+  session.runtime().setOstream(sink);
+  EXPECT_EQ(value(session.run()), 0);
+  EXPECT_EQ(session.runtime().getMeasurements(), "11");
+}
+
 TEST_F(JitSessionTest, RejectsObsoleteQubitAllocationSignature) {
   constexpr std::string_view ir = R"(
 define i64 @legacy() #0 {

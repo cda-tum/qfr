@@ -33,7 +33,6 @@
 #include "llvm/ADT/SmallVector.h"
 #include "llvm/ADT/StringMap.h"
 #include "llvm/ADT/StringRef.h"
-#include "llvm/ADT/StringSwitch.h"
 #include "llvm/Support/CheckedArithmetic.h"
 #include "llvm/Support/Error.h"
 
@@ -55,44 +54,6 @@
 #include <vector>
 
 namespace mlir {
-std::optional<NativeGateAlias> nativeGateAlias(StringRef name) {
-  static constexpr std::array<std::optional<double>, 2> GPI{
-      std::numbers::pi,
-      std::nullopt,
-  };
-  static constexpr std::array<std::optional<double>, 2> GPI2{
-      std::numbers::pi / 2.,
-      std::nullopt,
-  };
-  static constexpr std::array<std::optional<double>, 2> SQRT_ISWAP{
-      -std::numbers::pi / 2.,
-      0.,
-  };
-  return llvm::StringSwitch<std::optional<NativeGateAlias>>(name)
-      .Case("gpi",
-            NativeGateAlias{
-                .canonicalName = "r",
-                .numQubits = 1,
-                .parameters = GPI,
-                .globalPhase = std::numbers::pi / 2.,
-            })
-      .Case("gpi2",
-            NativeGateAlias{
-                .canonicalName = "r",
-                .numQubits = 1,
-                .parameters = GPI2,
-                .globalPhase = 0.,
-            })
-      .Case("sqrt_iswap",
-            NativeGateAlias{
-                .canonicalName = "xx_plus_yy",
-                .numQubits = 2,
-                .parameters = SQRT_ISWAP,
-                .globalPhase = 0.,
-            })
-      .Default(std::nullopt);
-}
-
 namespace {
 
 using GateKind = CompilerTarget::GateKind;
@@ -146,30 +107,6 @@ static std::optional<double> synthesisParameter(GateKind gate,
     return nativeGateAlias("sqrt_iswap")->parameters[parameter];
   }
   return std::nullopt;
-}
-
-[[nodiscard]] static std::string canonicalOperationName(StringRef name) {
-  const auto canonical = name.trim().lower();
-  return llvm::StringSwitch<std::string>(canonical)
-      .Case("prx", "r")
-      .Case("i", "id")
-      .Cases({"u1", "phase", "phaseshift"}, "p")
-      .Case("u3", "u")
-      .Case("cnot", "cx")
-      .Cases({"cphase", "cphaseshift"}, "cp")
-      .Case("cv", "csx")
-      .Case("global_phase", "gphase")
-      .Case("mcphase", "mcp")
-      .Cases({"mcx_gray", "mcx_vchain", "mcx_recursive"}, "mcx")
-      .Case("si", "sdg")
-      .Case("ti", "tdg")
-      .Case("v", "sx")
-      .Case("vi", "sxdg")
-      .Case("xx", "rxx")
-      .Case("yy", "ryy")
-      .Case("zz", "rzz")
-      .Case("ccnot", "ccx")
-      .Default(canonical);
 }
 
 [[nodiscard]] static llvm::Error invalidTarget(const Twine& message) {
@@ -482,29 +419,20 @@ CompilerTarget::OperationCapability::create(
   if (const auto alias = nativeGateAlias(canonical);
       alias && arity == Arity::fixed(alias->numQubits) &&
       numParameters == alias->numNativeParameters()) {
-    std::vector<std::optional<double>> parameters;
-    std::vector<std::optional<ParameterBounds>> bounds;
-    size_t next = 0;
-    for (const auto fixed : alias->parameters) {
-      if (fixed) {
-        parameters.push_back(fixed);
-        bounds.emplace_back();
-        continue;
-      }
-      parameters.push_back(fixedParameters.empty() ? std::nullopt
-                                                   : fixedParameters[next]);
-      bounds.push_back(parameterBounds.empty() ? std::nullopt
-                                               : parameterBounds[next]);
-      ++next;
-    }
+    fixedParameters.resize(numParameters);
+    parameterBounds.resize(numParameters);
+    const auto parameters = alias->expandParameters<std::optional<double>>(
+        fixedParameters, [](double value) { return std::optional(value); });
+    const auto bounds = alias->expandParameters<std::optional<ParameterBounds>>(
+        parameterBounds, [](double) { return std::nullopt; });
     canonical = alias->canonicalName;
     numParameters = parameters.size();
-    fixedParameters = std::move(parameters);
-    parameterBounds =
-        llvm::any_of(bounds,
-                     [](const auto& entry) { return entry.has_value(); })
-            ? std::move(bounds)
-            : std::vector<std::optional<ParameterBounds>>{};
+    fixedParameters.assign(parameters.begin(), parameters.end());
+    parameterBounds.clear();
+    if (llvm::any_of(bounds,
+                     [](const auto& entry) { return entry.has_value(); })) {
+      parameterBounds.assign(bounds.begin(), bounds.end());
+    }
   }
 
   return OperationCapability(std::move(name), std::move(canonical), arity,
@@ -554,6 +482,12 @@ StringRef CompilerTarget::OperationCapability::name() const noexcept {
 
 StringRef CompilerTarget::OperationCapability::canonicalName() const noexcept {
   return canonicalName_;
+}
+
+std::optional<NativeGateAlias>
+CompilerTarget::OperationCapability::nativeAlias() const {
+  auto alias = nativeGateAlias(canonicalOperationName(name_));
+  return alias && alias->canonicalName == canonicalName_ ? alias : std::nullopt;
 }
 
 CompilerTarget::OperationCapability::Arity
@@ -1682,6 +1616,23 @@ CompilerTarget::OperationMatch CompilerTarget::findOperation(
     function_ref<std::optional<double>(size_t)> parameterAt,
     std::optional<ArrayRef<SiteId>> sites, size_t numControls,
     function_ref<bool(const OperationCapability&)> filter) const {
+  if (const auto alias = nativeGateAlias(canonicalOperationName(name));
+      alias && numControls == 0 && arity == alias->numQubits &&
+      numParameters == alias->numNativeParameters()) {
+    SmallVector<std::optional<double>> native;
+    for (size_t index = 0; index < numParameters; ++index) {
+      native.push_back(parameterAt(index));
+    }
+    const auto parameters = alias->expandParameters<std::optional<double>>(
+        native, [](double value) { return std::optional(value); });
+    // The caller passes native operands, so only the same spelling fits.
+    return findOperation(alias->canonicalName, arity, parameters, sites, 0,
+                         [&](const OperationCapability& capability) {
+                           return capability.name().trim().equals_insensitive(
+                                      name.trim()) &&
+                                  (!filter || filter(capability));
+                         });
+  }
   const auto select = [&](StringRef spelling, bool variadicOnly) {
     const OperationCapability* selected = nullptr;
     const bool supported = storage_->supportsOperation(

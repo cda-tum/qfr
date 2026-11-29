@@ -1608,8 +1608,8 @@ Constants use absolute tolerance 1e-15 without angle wrapping.)pb")
   m.def(
       "_native_gate",
       [](const mlir::CompilerTarget::OperationCapability& capability) {
-        const auto alias = mlir::nativeGateAlias(capability.name());
-        if (!alias || capability.canonicalName() != alias->canonicalName) {
+        const auto alias = capability.nativeAlias();
+        if (!alias) {
           return nb::object(nb::none());
         }
         const auto circuit = nb::module_::import_("qiskit.circuit");

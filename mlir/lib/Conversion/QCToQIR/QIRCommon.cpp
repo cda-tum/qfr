@@ -378,6 +378,29 @@ LogicalResult LoweringState::nameNativeCall(LLVM::CallOp call, StringRef name,
   return success();
 }
 
+/// Emit a global phase if the target keeps global phases.
+static void emitNativePhase(ConversionPatternRewriter& rewriter,
+                            Operation* anchor, double phase,
+                            const LoweringState& state) {
+  const std::optional<double> parameter = phase;
+  const auto* capability =
+      state.nativeTarget
+          ->findOperation("gphase", 0, parameter,
+                          ArrayRef<CompilerTarget::SiteId>{})
+          .capability;
+  if (capability == nullptr) {
+    return;
+  }
+  Value value = LLVM::ConstantOp::create(rewriter, anchor->getLoc(),
+                                         rewriter.getF64FloatAttr(phase));
+  auto call = qir::emitQISCall(rewriter, anchor, anchor->getLoc(), value, {},
+                               {}, QIR_GPHASE);
+  call->setAttr(
+      qir::QIR_NATIVE_NAME_ATTR,
+      rewriter.getStringAttr(
+          (Twine("__quantum__qis__") + capability->name() + "__body").str()));
+}
+
 /// Helper to convert a QC operation to a LLVM CallOp
 ///
 /// @tparam QCOpType The operation type of the QC operation
@@ -401,6 +424,8 @@ static LogicalResult convertUnitaryToCallOp(
   assert(parameters.size() == numParams && "unexpected gate parameter count");
 
   std::string nativeName;
+  SmallVector<Value> callParameters(parameters);
+  bool aliasCall = false;
   if (state.nativeTarget) {
     auto unitary = cast<UnitaryOpInterface>(op.getOperation());
     SmallVector<Value> qubits(controls);
@@ -417,12 +442,36 @@ static LogicalResult convertUnitaryToCallOp(
     nativeName = (Twine("__quantum__qis__") + capability->name() +
                   (genericControls ? "__ctl" : "__body"))
                      .str();
+    // A native alias call takes only the open parameters, like opaque calls.
+    if (const auto alias = capability->nativeAlias()) {
+      callParameters.clear();
+      for (const auto [fixed, parameter] :
+           llvm::zip_equal(alias->parameters, parameters)) {
+        if (!fixed) {
+          callParameters.push_back(parameter);
+        }
+      }
+      fnName = nativeName;
+      aliasCall = true;
+      if (alias->globalPhase != 0.) {
+        emitNativePhase(rewriter, op, -alias->globalPhase, state);
+      }
+    }
   }
-  auto call = qir::emitQISCall(rewriter, op, op.getLoc(), parameters, controls,
-                               targets, fnName);
+  auto call = qir::emitQISCall(rewriter, op, op.getLoc(), callParameters,
+                               controls, targets, fnName);
   if (!nativeName.empty()) {
     call->setAttr(qir::QIR_NATIVE_NAME_ATTR,
                   rewriter.getStringAttr(nativeName));
+  }
+  if (aliasCall) {
+    auto declaration = SymbolTable::lookupNearestSymbolFrom<LLVM::LLVMFuncOp>(
+        call, call.getCalleeAttr());
+    for (auto index = callParameters.size();
+         index < declaration.getNumArguments(); ++index) {
+      declaration.setArgAttr(index, qir::QIR_QUBIT_ARG_ATTR,
+                             rewriter.getUnitAttr());
+    }
   }
   rewriter.eraseOp(op);
   return success();
