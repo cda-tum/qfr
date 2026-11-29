@@ -29,9 +29,12 @@
 #include <memory>
 #include <mutex>
 #include <optional>
+#include <span>
 #include <stdexcept>
 #include <string>
+#include <type_traits>
 #include <utility>
+#include <variant>
 #include <vector>
 
 namespace mqt::catalyst {
@@ -99,17 +102,16 @@ static uint64_t parseContext(const char* kwargs) {
   return id;
 }
 
-Context::Context(const qdmi::Device& device, runtime::JobParameters parameters,
+Context::Context(const qdmi::Device& device, JobParameters parameters,
                  std::optional<QDMI_Program_Format> programFormat,
                  mlir::CompilationOptions options)
-    : runtime::Context(
-          device,
-          unwrap(mlir::targetEnvironmentFromDevice(device, programFormat)),
-          std::move(parameters)),
+    : runtime::Context(device, unwrap(mlir::targetEnvironmentFromDevice(
+                                   device, programFormat))),
+      parameters_(std::move(parameters)),
       qubits_(unwrap(device.getQubitsNum())), options_(std::move(options)) {}
 
 std::shared_ptr<Context>
-Context::create(const qdmi::Device& device, runtime::JobParameters parameters,
+Context::create(const qdmi::Device& device, JobParameters parameters,
                 std::optional<QDMI_Program_Format> programFormat,
                 mlir::CompilationOptions options) {
   auto context = std::shared_ptr<Context>(new Context(
@@ -132,6 +134,34 @@ uint64_t Context::id() const noexcept { return id_; }
 size_t Context::qubits() const noexcept { return qubits_; }
 const mlir::CompilationOptions& Context::options() const noexcept {
   return options_;
+}
+
+llvm::Expected<qdmi::Job> Context::submit(const mlir::CompiledProgram& program,
+                                          size_t shots) const {
+  qdmi::JobParameters parameters{.shots = shots};
+  for (size_t i = 0; i < parameters_.size(); ++i) {
+    if (parameters_[i]) {
+      parameters.custom[i] = std::visit(
+          [](const auto& value) -> qdmi::CustomJobParameter {
+            if constexpr (std::is_same_v<std::decay_t<decltype(value)>,
+                                         std::vector<std::byte>>) {
+              return std::span<const std::byte>(value);
+            } else {
+              return value;
+            }
+          },
+          *parameters_[i]);
+    }
+  }
+  auto job = trySubmit({&program}, parameters);
+  if (!job) {
+    return job.takeError();
+  }
+  if (!*job) {
+    return llvm::createStringError(
+        "Device declined the compiled program before submission.");
+  }
+  return std::move(**job);
 }
 
 llvm::SmallVector<size_t>

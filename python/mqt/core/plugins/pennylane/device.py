@@ -18,6 +18,7 @@ __lazy_modules__ = {
     "mqt.core.plugins.pennylane.exceptions",
     "mqt.core.plugins.pennylane.job",
     "mqt.core.qdmi.builtin_driver",
+    "mqt.core.typing",
     "numbers",
     "operator",
     "packaging.specifiers",
@@ -49,6 +50,7 @@ from mqt.core.plugins.pennylane.exceptions import PennyLaneTranslationError as T
 from mqt.core.plugins.pennylane.exceptions import PennyLaneValidationError as ValidationError
 from mqt.core.plugins.pennylane.job import PennyLaneJob
 from mqt.core.qdmi.builtin_driver import open_device
+from mqt.core.typing import QDMIJobParameters, QDMISessionParameters
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Hashable, Mapping, Sequence
@@ -61,27 +63,9 @@ if TYPE_CHECKING:
     from mqt.core.mlir import CompilationOptions
     from mqt.core.qdmi import Device as QDMIDeviceHandle
     from mqt.core.qdmi import Job, ProgramFormat
-    from mqt.core.typing import QDMIJobParameters, QDMISessionParameters
 
 __all__ = ["DDSIMDevice", "QDMIDevice"]
 
-_SESSION_PARAMETERS = frozenset({
-    "driver_path",
-    "token",
-    "auth_file",
-    "auth_url",
-    "username",
-    "password",
-    "base_url",
-    "device_config",
-    "device_config_file",
-    "custom1",
-    "custom2",
-    "custom3",
-    "custom4",
-    "custom5",
-})
-_JOB_PARAMETERS = frozenset({"custom1", "custom2", "custom3", "custom4", "custom5"})
 # DDSIM reads its job seed as a positive native int.
 _MAX_DDSIM_SEED = 2**31 - 1
 
@@ -203,8 +187,8 @@ class QDMIDevice(Device):
         self.last_job: PennyLaneJob | None = None
         session_parameters = session_parameters.copy() if session_parameters else {}
         job_parameters = job_parameters.copy() if job_parameters else {}
-        _validate_parameter_names(session_parameters, _SESSION_PARAMETERS, "session")
-        _validate_parameter_names(job_parameters, _JOB_PARAMETERS, "job")
+        _validate_parameter_names(session_parameters, QDMISessionParameters.__optional_keys__, "session")
+        _validate_parameter_names(job_parameters, QDMIJobParameters.__optional_keys__, "job")
 
         if (device_id is None) == (device is None):
             msg = "Specify exactly one of device_id and device."
@@ -247,6 +231,7 @@ class QDMIDevice(Device):
         except (RuntimeError, ValueError) as exc:
             raise ConfigurationError(str(exc)) from exc
         self._compile_options = compile_options
+        self._job_parameters: QDMIJobParameters = job_parameters
         self.device_kwargs = {"context": self._context.id}
         self._submitted_jobs = 0
         self._execution_time = 0.0
@@ -337,7 +322,8 @@ class QDMIDevice(Device):
         """
         del count
         context = self._context
-        return lambda _indices, programs, shots: context.try_submit(programs, shots)
+        parameters = self._job_parameters
+        return lambda _indices, programs, shots: context.try_submit(programs, shots, **parameters)
 
     def submit(
         self,
@@ -448,7 +434,6 @@ class DDSIMDevice(QDMIDevice):
             compile_options=compile_options,
         )
         self._next_seed = None if seed is None else int(seed)
-        self._job_parameters: QDMIJobParameters = job_parameters.copy() if job_parameters else {}
 
     def _batch_submitter(self, count: int) -> Callable[[Sequence[int], Sequence[CompiledProgram], int], Job | None]:
         """Reserve streams and capture DDSIM submission state for a batch.

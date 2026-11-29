@@ -29,8 +29,6 @@
 #include "nanobind/stl/variant.h"
 #include "nanobind/stl/vector.h"
 
-#include "mlir/QDMIRuntime.h"
-
 #include "llvm/ADT/SmallVector.h"
 
 #include <complex>
@@ -39,7 +37,9 @@
 #include <map>
 #include <memory>
 #include <optional>
+#include <span>
 #include <string>
+#include <type_traits>
 #include <utility>
 #include <variant>
 #include <vector>
@@ -144,6 +144,26 @@ mlir::QCProgram importCircuit(const nb::object& tape, const nb::object& wires) {
   return recorder.takeProgram();
 }
 
+// Contexts outlive Python calls, so byte parameters need owned storage.
+static std::optional<catalyst::JobParameter>
+ownJobParameter(const std::optional<PythonCustomJobParameter>& parameter) {
+  if (!parameter) {
+    return std::nullopt;
+  }
+  return std::visit(
+      [](const auto& value) -> catalyst::JobParameter {
+        if constexpr (std::is_same_v<std::decay_t<decltype(value)>,
+                                     nb::bytes>) {
+          const auto bytes =
+              std::as_bytes(std::span(value.c_str(), value.size()));
+          return std::vector<std::byte>(bytes.begin(), bytes.end());
+        } else {
+          return value;
+        }
+      },
+      *parameter);
+}
+
 void registerBindings(nb::module_& m) {
   auto pennylane = m.def_submodule(
       "_pennylane", "Runtime support for the PennyLane QDMI device.");
@@ -157,8 +177,8 @@ void registerBindings(nb::module_& m) {
                        const std::optional<PythonCustomJobParameter>& custom4,
                        const std::optional<PythonCustomJobParameter>& custom5,
                        std::optional<QDMI_Program_Format> programFormat,
-                       std::optional<mlir::CompilationOptions> options) {
-             runtime::JobParameters parameters{
+                       const std::optional<mlir::CompilationOptions>& options) {
+             catalyst::JobParameters parameters{
                  ownJobParameter(custom1), ownJobParameter(custom2),
                  ownJobParameter(custom3), ownJobParameter(custom4),
                  ownJobParameter(custom5),

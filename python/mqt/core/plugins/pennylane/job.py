@@ -117,8 +117,13 @@ class PennyLaneJob:
 
     def _supports_programs(self, indices: Sequence[int]) -> bool:
         _, shots, _, _ = self._prepared[indices[0]]
-        context = self._device._context  # ruff:ignore[private-member-access] Check the device that submits the batch.
-        return context.supports(self._program(indices[0]).program_format, len(indices), shots)
+        device = self._device
+        return device._context.supports(  # ruff:ignore[private-member-access] Check the device that submits the batch.
+            self._program(indices[0]).program_format,
+            len(indices),
+            shots,
+            **device._job_parameters,  # ruff:ignore[private-member-access] Use the device's default job parameters.
+        )
 
     def _local_result(self, tape_index: int, shots: int) -> object:
         wires = self._wires[tape_index]
