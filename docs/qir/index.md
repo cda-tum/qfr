@@ -446,16 +446,20 @@ optimization. Resets, dynamic resources, global destructors, Boolean output
 records, and generic controlled argument arrays also exclude it.
 
 With capture disabled, `JitSession::sampleCounts` can group shots by measurement
-outcomes and replay deterministic prefixes for sibling paths. After
-simplification, eligible programs use only local stack memory, defined constant
-globals, direct supported QIR calls, and deterministic scalar LLVM intrinsics.
-Remaining helper calls, heap-allocated classical arrays, lifecycle hooks, native
-effects, and pointer-address observations exclude grouping. If such a program
-also has no result reads or explicit resets, a trial defers measurements and
-collects the output projection, including dynamically allocated result arrays.
-Gates on measured wires or reuse of released qubits reject the trial. Successful
-trials sample a histogram directly from the retained DD; rejected trials use
-ordinary grouped sampling. Other supported programs execute once per shot.
+outcome and replay their common execution path. Eligible programs can use stack
+memory, defined constant globals, deterministic scalar LLVM intrinsics, and
+direct QIR calls. A controlled gate can consume temporary arrays or tuples
+created and released in its basic block. General heap use, remaining helper
+calls, lifecycle hooks, native effects and pointer-address observations require
+per-shot execution.
+
+Programs without result reads or explicit resets can defer measurements,
+including those recorded in dynamic result arrays, and sample the histogram from
+one retained state. With temporary controlled-gate arguments, the JIT first
+checks that every path finishes its gates and qubit allocations before the first
+measurement or qubit release. If this check fails, DDSIM can run shots in
+parallel. Programs with result reads or resets can instead share measurement
+paths within each worker. Runtime checks guard measured wires and qubit reuse.
 
 A fixed seed reproduces outcomes for the same execution path; sequences need not
 match across different sampling algorithms or software versions.
