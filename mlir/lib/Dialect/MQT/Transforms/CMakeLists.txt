@@ -14,6 +14,7 @@ add_mlir_library(
   NormalizeGlobalPhases.cpp
   LegalizePayloadControlFlow.cpp
   PromoteClassicalMemory.cpp
+  RemoveDeadValues.cpp
   SimplifyClassicalControl.cpp
   UnrollModifiers.cpp
   ADDITIONAL_HEADER_DIRS

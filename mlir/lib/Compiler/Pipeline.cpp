@@ -535,7 +535,7 @@ static void populateQCOOptimizationPipeline(OpPassManager& pm,
     populateDefaultQCOOptimizationPipeline(pm);
     pm.addPass(qtensor::createShrinkQTensorToFitPass());
     pm.addPass(createSymbolDCEPass());
-    pm.addPass(createRemoveDeadValuesPass());
+    pm.addPass(mqt::createRemoveDeadValues());
     return;
   }
   // The pipeline was validated before compilation started.
