@@ -629,6 +629,15 @@ public:
   [[nodiscard]] mqt::CompilationTargetAttr
   materialize(MLIRContext& context) const;
 
+  /// Return whether both handles share one immutable snapshot.
+  ///
+  /// Copies share their snapshot. Separately built targets never do, even if
+  /// their facts are equal.
+  [[nodiscard]] bool
+  sharesSnapshot(const CompilerTarget& other) const noexcept {
+    return storage_ == other.storage_;
+  }
+
 private:
   struct Storage;
 

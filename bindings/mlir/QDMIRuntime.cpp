@@ -70,28 +70,20 @@ void registerQDMIRuntime(nb::module_& module) {
       .def(
           "prepare",
           [](const runtime::Context& context, const nb::tuple& programs) {
-            struct Group {
-              llvm::SmallVector<const mlir::CompiledProgram*> programs;
-              bool retained = true;
-            };
-            llvm::SmallMapVector<QDMI_Program_Format, Group, 4> groups;
+            llvm::SmallMapVector<
+                QDMI_Program_Format,
+                llvm::SmallVector<const mlir::CompiledProgram*>, 4>
+                groups;
             for (const auto program : programs) {
               const auto& compiled =
                   nb::cast<const mlir::CompiledProgram&>(program);
-              auto& group = groups[compiled.programFormat()];
-              group.programs.push_back(&compiled);
-              const auto environment =
-                  nb::getattr(program, "_environment", nb::none());
-              group.retained &=
-                  nb::isinstance<mlir::TargetEnvironment>(environment) &&
-                  nb::cast<const mlir::TargetEnvironment*>(environment) ==
-                      &context.environment();
+              groups[compiled.programFormat()].push_back(&compiled);
             }
             nb::dict destinations;
             for (const auto& [format, group] : groups) {
               auto destination = [&] {
                 const nb::gil_scoped_release release;
-                return unwrap(context.prepare(group.programs, group.retained));
+                return unwrap(context.prepare(group));
               }();
               destinations[nb::cast(format)] = nb::cast(std::move(destination));
             }
@@ -104,8 +96,9 @@ void registerQDMIRuntime(nb::module_& module) {
                   "mqt.core.mlir.TargetEnvironment]"),
           R"doc(Validate all format groups before submitting any program.
 
-Programs compiled against this context reuse its target snapshot. Other groups
-obtain a fresh destination snapshot. Returns destinations indexed by format.
+Programs compiled for this context's environment, or a copy of it, reuse its
+target snapshot. Other groups obtain a fresh destination snapshot. Returns
+destinations indexed by format.
 )doc")
       .def(
           "submit",

@@ -666,8 +666,7 @@ payloadForOutput(OutputFormat output) {
 }
 
 [[nodiscard]] static nb::object compiledResult(mlir::CompiledProgram compiled,
-                                               nb::handle program,
-                                               nb::handle target) {
+                                               nb::handle program) {
   auto result = nb::cast(std::move(compiled));
   if (nb::hasattr(program, "cregs")) {
     nb::list bits;
@@ -693,11 +692,6 @@ payloadForOutput(OutputFormat output) {
     header["creg_sizes"] = registers;
     result.attr("_qiskit_header") =
         partitioned ? nb::object(header) : nb::none();
-  }
-  if (nb::isinstance<mlir::TargetEnvironment>(target)) {
-    result.attr("_environment") = target;
-  } else if (nb::hasattr(target, "_environment")) {
-    result.attr("_environment") = target.attr("_environment");
   }
   return result;
 }
@@ -736,7 +730,7 @@ payloadForOutput(OutputFormat output) {
       return unwrap(mlir::CompiledProgram::compile(
           std::move(input.program), *targetEnvironment, options));
     }();
-    return compiledResult(std::move(compiled), program, target);
+    return compiledResult(std::move(compiled), program);
   }
 
   const auto selected = output.value_or(input.format);
@@ -933,7 +927,7 @@ payloadForOutput(OutputFormat output) {
     const nb::gil_scoped_release release;
     return unwrap(mlir::CompiledProgram::serialize(std::move(native), device));
   }();
-  return compiledResult(std::move(compiled), program, target);
+  return compiledResult(std::move(compiled), program);
 }
 
 [[nodiscard]] static qdmi::Job

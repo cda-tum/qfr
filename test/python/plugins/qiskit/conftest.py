@@ -93,20 +93,6 @@ def mock_device_snapshot(monkeypatch: pytest.MonkeyPatch) -> None:
 
     monkeypatch.setattr(TargetEnvironment, "from_device", environment)
 
-    def prepare(
-        device: Device, programs: tuple[CompiledProgram, ...], retained: TargetEnvironment
-    ) -> dict[ProgramFormat, TargetEnvironment]:
-        destinations = {}
-        for program in programs:
-            if getattr(program, "_environment", None) is not retained and program.program_format not in destinations:
-                destinations[program.program_format] = TargetEnvironment.from_device(
-                    device, program_format=program.program_format
-                )
-        for program in programs:
-            destination = destinations.setdefault(program.program_format, retained)
-            program._validate_environment(destination)  # ruff:ignore[private-member-access] Exercise the native compatibility check for device doubles.
-        return destinations
-
     def submit_programs(
         device: Device,
         programs: Sequence[CompiledProgram],
@@ -133,7 +119,25 @@ def mock_device_snapshot(monkeypatch: pytest.MonkeyPatch) -> None:
             self.environment = TargetEnvironment.from_device(device)
 
         def prepare(self, programs: tuple[CompiledProgram, ...]) -> dict[ProgramFormat, TargetEnvironment]:
-            return prepare(self.device, programs, self.environment)
+            destinations: dict[ProgramFormat, TargetEnvironment] = {}
+            for program in programs:
+                program_format = program.program_format
+                if program_format not in destinations:
+                    # Doubles compile for their own snapshot, so only other formats need a fresh one.
+                    own, requested = (
+                        (payload.format_id, payload.version, payload.profile, payload.encoding)
+                        for payload in (
+                            self.environment.payload_specification.format,
+                            PayloadSpecification.from_program_format(program_format).format,
+                        )
+                    )
+                    destinations[program_format] = (
+                        self.environment
+                        if own == requested
+                        else TargetEnvironment.from_device(self.device, program_format=program_format)
+                    )
+                program._validate_environment(destinations[program_format])  # ruff:ignore[private-member-access] Exercise the native compatibility check for device doubles.
+            return destinations
 
         def try_submit(
             self,

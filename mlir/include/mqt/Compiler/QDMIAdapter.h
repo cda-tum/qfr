@@ -117,6 +117,8 @@ parsePayloadCapabilities(llvm::StringRef text,
 /// Ordered site IDs and ordered operation operands retain their meaning.
 /// IQM JSON also requires unchanged site names. The destination must support
 /// every feature allowed by the compiled program's format specification.
+/// Targets that share one snapshot are compatible hardware by construction, so
+/// only their payload specifications are compared.
 [[nodiscard]] llvm::Error
 validateTargetCompatibility(const TargetEnvironment& compiled,
                             const TargetEnvironment& destination);
@@ -203,7 +205,6 @@ compileProgram(CompilerInput program, const qdmi::Device& device,
 /// present.
 ///
 /// Without a retained destination, snapshot the device without calibration.
-/// A program compiled for the retained destination is not checked again.
 [[nodiscard]] llvm::Expected<qdmi::Job>
 submitProgram(const qdmi::Device& device, const CompiledProgram& program,
               const qdmi::JobParameters& parameters = {.shots = 1024},
