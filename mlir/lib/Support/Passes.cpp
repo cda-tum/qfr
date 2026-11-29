@@ -149,7 +149,7 @@ void populateOpenQASM2PreparationPipeline(OpPassManager& pm,
 void populateQIRPreparationPipeline(OpPassManager& pm,
                                     mqt::PayloadSpecAttr payload) {
   pm.addPass(createInlinerPass({}, [](OpPassManager&) {}));
-  pm.addPass(mqt::createNormalizeGlobalPhases());
+  // Compiled input has normalized phases; QCToQIR normalizes exposed ones.
   pm.addPass(mqt::createUnrollModifiers());
   if (payload.getFormat().getProfile() == mqt::QIR_BASE_PROFILE) {
     qco::UnrollLoopsForPayloadOptions options;
