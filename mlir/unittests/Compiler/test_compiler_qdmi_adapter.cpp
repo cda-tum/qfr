@@ -1390,6 +1390,56 @@ TEST(CompilerQDMIAdapterTest, ExecutesNativeAliasPayloadsOnDDSIM) {
   }
 }
 
+TEST(CompilerQDMIAdapterTest, NativeOpenQASM2RoundTripsOnDDSIM) {
+  const auto device = openTwoQubitDdsimDevice();
+  constexpr auto format = QDMI_PROGRAM_FORMAT_QASM2;
+  constexpr size_t shots = 5;
+  const auto submit = [&](const std::string& payload) {
+    auto job =
+        llvm::cantFail(device.submitJob(payload, format, {.shots = shots}));
+    EXPECT_TRUE(llvm::cantFail(job.wait()));
+    return job;
+  };
+  for (const auto& [gates, expected] : {
+           std::pair{"h q[0]; x q[1]; cp(pi/2) q[1], q[0]; "
+                     "cp(pi/2) q[1], q[0]; x q[1]; h q[0];",
+                     "01"},
+           // Undo the relative phase of controlled Rx(pi).
+           std::pair{"h q[0]; crx(pi) q[0], q[1]; "
+                     "barrier q; cx q[0], q[1]; s q[0]; h q[0];",
+                     "00"},
+           std::pair{"x q[0]; iswap q[0], q[1];", "10"},
+       }) {
+    SCOPED_TRACE(gates);
+    auto source = mlir::OpenQASMProgram(
+        std::string{"OPENQASM 3; include \"stdgates.inc\"; qubit[2] q; "
+                    "bit[2] c; "} +
+        gates + " c = measure q;");
+    auto compiled = mlir::compileProgram(source, device, format);
+    MQT_ASSERT_SUCCESS(compiled);
+    const auto job = submit(compiled->payload());
+    ASSERT_EQ(llvm::cantFail(job.check()), QDMI_JOB_STATUS_DONE);
+    EXPECT_EQ(
+        llvm::cantFail(mlir::decodeCounts(llvm::cantFail(job.getCounts()), 2,
+                                          shots, compiled->resultLayout())),
+        (std::map<std::string, size_t>{{expected, shots}}));
+  }
+
+  // The declared CS must resolve independently of the shadowed base name.
+  const auto controlledS =
+      submit("OPENQASM 2.0; opaque s(theta) a; opaque cs a,b; "
+             "qreg q[2]; creg c[2]; x q[0]; h q[1]; cs q[0],q[1]; "
+             "sdg q[1]; h q[1]; measure q -> c;");
+  ASSERT_EQ(llvm::cantFail(controlledS.check()), QDMI_JOB_STATUS_DONE);
+  EXPECT_EQ(llvm::cantFail(controlledS.getCounts()),
+            (std::map<std::string, size_t>{{"01", shots}}));
+
+  const auto invalid =
+      submit("OPENQASM 2.0; qreg q[1]; creg c[1]; opaque cp(theta) a; "
+             "cp(pi) q[0]; measure q -> c;");
+  EXPECT_EQ(llvm::cantFail(invalid.check()), QDMI_JOB_STATUS_FAILED);
+}
+
 TEST(CompilerQDMIAdapterTest, NativeAliasDevicesUseTheirOwnSignatures) {
   const auto target = llvm::cantFail(
       mlir::compilerTargetFromDevice(openScDevice("native-alias-sc.json")));

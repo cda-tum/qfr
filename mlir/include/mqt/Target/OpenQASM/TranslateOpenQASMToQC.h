@@ -63,6 +63,12 @@ translateOpenQASMToQC(llvm::SourceMgr& sourceMgr, MLIRContext* context,
 translateOpenQASMToQC(StringRef source, MLIRContext* context,
                       const OpenQASMImportOptions& options = {});
 
+namespace detail {
+/// Define the known, exact-signature opaque gates in an imported OpenQASM 2
+/// program before execution on DDSIM.
+[[nodiscard]] LogicalResult defineNativeOpenQASM2OpaqueGates(ModuleOp moduleOp);
+} // namespace detail
+
 } // namespace qc
 
 } // namespace mlir

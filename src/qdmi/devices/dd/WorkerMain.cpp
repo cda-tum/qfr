@@ -18,6 +18,7 @@
 #include "mqt/Dialect/QIR/Execution/JIT/Session.h"
 #include "mqt/Dialect/QIR/Execution/Runtime/Runtime.h"
 #include "mqt/Dialect/QIR/QIRDefinitions.h"
+#include "mqt/Target/OpenQASM/TranslateOpenQASMToQC.h"
 #include "qdmi/common/Diagnostics.hpp"
 
 #include "NativeCommands.h"
@@ -87,10 +88,15 @@ struct Execution {
     }
     return slots.count;
   }
-  bool qasmProgram() {
+  bool qasmProgram(bool nativeOpenQASM2) {
     auto qcProgram = mlir::QCProgram::fromOpenQASMString(program_);
     if (!qcProgram) {
       qdmi::diagnostics::error("{0}", llvm::toString(qcProgram.takeError()));
+      return false;
+    }
+    if (nativeOpenQASM2 &&
+        llvm::failed(mlir::qc::detail::defineNativeOpenQASM2OpaqueGates(
+            qcProgram->module()))) {
       return false;
     }
     auto qcoProgram = std::move(*qcProgram).intoQCO();
@@ -377,7 +383,7 @@ qdmi::dd::WorkerResponse execute(const qdmi::dd::WorkerRequest& request,
   const bool qasm = request.format == QDMI_PROGRAM_FORMAT_QASM2 ||
                     request.format == QDMI_PROGRAM_FORMAT_QASM3;
   response.succeeded =
-      qasm ? execution.qasmProgram()
+      qasm ? execution.qasmProgram(request.format == QDMI_PROGRAM_FORMAT_QASM2)
            : execution.qirProgram(
                  static_cast<QDMI_Program_Format>(request.format));
   if (response.succeeded) {
