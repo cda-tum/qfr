@@ -21,7 +21,6 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
-#include <map>
 #include <numbers>
 #include <string_view>
 #include <system_error>
@@ -29,14 +28,6 @@
 
 namespace mqt::bench {
 namespace {
-
-uint64_t binIndex(std::string_view bits) {
-  uint64_t index = 0;
-  for (const char bit : bits) {
-    index = (index << 1U) + static_cast<unsigned>(bit - '0');
-  }
-  return index;
-}
 
 double squared(double x) { return x * x; }
 
@@ -119,7 +110,8 @@ double QAE::probability(std::string_view outcome) const {
       std::asin(std::sqrt(reflected ? 1. - amplitude : amplitude));
   if (options_.precision) {
     const auto bins = uint64_t{1} << *options_.precision;
-    const auto index = binIndex(outcome) ^ (reflected ? bins / 2 : 0);
+    const auto index =
+        *detail::binaryValue(outcome) ^ (reflected ? bins / 2 : 0);
     const auto scale = static_cast<double>(bins);
     const auto peak =
         amplitude == 0.5 ? scale / 4. : scale * (theta / std::numbers::pi);
@@ -140,35 +132,6 @@ double QAE::probability(std::string_view outcome) const {
 
 llvm::Expected<Evaluation> QAE::evaluate(const Counts& counts) const {
   return detail::evaluate(*this, counts);
-}
-
-llvm::Expected<double> phaseEstimation(const QAEProblem& problem,
-                                       size_t precision, QAERun run) {
-  auto benchmark = QAE::create({.problem = problem, .precision = precision});
-  if (!benchmark) {
-    return benchmark.takeError();
-  }
-  if (!run) {
-    return llvm::createStringError(std::errc::invalid_argument,
-                                   "QAE requires an execution callback");
-  }
-  auto counts = run(*benchmark);
-  if (!counts) {
-    return counts.takeError();
-  }
-  if (auto shots = detail::validateCounts(*counts, precision); !shots) {
-    return shots.takeError();
-  }
-  const auto bins = uint64_t{1} << precision;
-  std::map<uint64_t, size_t> folded;
-  for (const auto& [outcome, count] : *counts) {
-    const auto index = binIndex(outcome);
-    folded[std::min(index, bins - index)] += count;
-  }
-  const auto peak = std::ranges::max_element(
-      folded, {}, [](const auto& bin) { return bin.second; });
-  return squared(std::sin(std::numbers::pi * static_cast<double>(peak->first) /
-                          static_cast<double>(bins)));
 }
 
 } // namespace mqt::bench

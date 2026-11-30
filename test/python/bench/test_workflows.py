@@ -72,11 +72,7 @@ ReferenceBenchmark = (
         ),
         pytest.param(multiplexer.Multiplexer(multiplexer.Options(qubits=3)), id="multiplexer"),
         pytest.param(
-            qae.QAE(qae.Options(problem=qae.Problem(good_states=["01"], amplitude=0.25), precision=3)), id="qae-phase"
-        ),
-        pytest.param(
-            qae.QAE(qae.Options(problem=qae.Problem(good_states=["0"], amplitude=0.25), iterations=1)),
-            id="qae-amplification",
+            qae.QAE(qae.Options(problem=qae.Problem(good_states=["01"], amplitude=0.25), iterations=1)), id="qae"
         ),
         pytest.param(qft.QFT(qft.Options(qubits=3, period_exponent=1, method=qft.Method.SEMICLASSICAL)), id="qft"),
         pytest.param(

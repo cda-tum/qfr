@@ -21,6 +21,7 @@
 #include "mlir/Support/LLVM.h"
 
 #include "llvm/ADT/ArrayRef.h"
+#include "llvm/ADT/STLExtras.h"
 #include "llvm/ADT/SmallVector.h"
 
 #include <algorithm>
@@ -34,26 +35,31 @@
 namespace mqt::bench {
 using namespace mlir;
 
-// A conditional Y rotation splits a prefix's probability between its children.
-// Prefixes with only bad states split evenly, so one π/2 rotation per level
-// covers them all without enumerating the complement of the good set.
-static void prepareQAEState(qc::QCProgramBuilder& builder, ArrayRef<Value> data,
-                            const QAEProblem& problem, bool inverse = false) {
+namespace {
+struct PreparationRotation {
+  size_t target;
+  std::string_view prefix;
+  double angle;
+};
+} // namespace
+
+// Each Y rotation splits a prefix's probability between its children.
+// Prefixes containing only bad states share the uniform rotation at that depth.
+static SmallVector<PreparationRotation>
+preparationRotations(const QAEProblem& problem) {
   const auto& states = problem.goodStates;
-  const auto space = uint64_t{1} << data.size();
+  const auto width = states.front().size();
+  const auto space = uint64_t{1} << width;
   const auto goodWeight = std::sqrt(problem.amplitude) /
                           std::sqrt(static_cast<double>(states.size()));
   const auto badWeight = std::sqrt(1. - problem.amplitude) /
                          std::sqrt(static_cast<double>(space - states.size()));
-  const auto sign = inverse ? -1. : 1.;
-  for (size_t level = 0; level < data.size(); ++level) {
-    const auto depth = inverse ? data.size() - 1 - level : level;
-    const auto index = data.size() - 1 - depth;
-    auto target = data[index];
-    auto controls = data.drop_front(index + 1);
-    const auto childSize = uint64_t{1} << index;
-    if (!controls.empty()) {
-      builder.ry(sign * std::numbers::pi / 2., target);
+  SmallVector<PreparationRotation> rotations;
+  for (size_t depth = 0; depth < width; ++depth) {
+    const auto target = width - 1 - depth;
+    const auto childSize = uint64_t{1} << target;
+    if (depth != 0) {
+      rotations.push_back({target, {}, std::numbers::pi / 2.});
     }
     for (auto first = states.begin(); first != states.end();) {
       const auto prefix = std::string_view(*first).substr(0, depth);
@@ -70,19 +76,16 @@ static void prepareQAEState(qc::QCProgramBuilder& builder, ArrayRef<Value> data,
       };
       const auto left = weight(static_cast<uint64_t>(middle - first));
       const auto right = weight(static_cast<uint64_t>(last - middle));
-      if (controls.empty()) {
-        builder.ry(sign * 2. * std::atan2(right, left), target);
+      if (depth == 0) {
+        rotations.push_back({target, {}, 2. * std::atan2(right, left)});
       } else if (left != right) {
-        // Subtract the uniform π/2 rotation. All rotations at this level
-        // share the Y axis and commute, including when applying the adjoint.
         const auto correction = 2. * std::atan2(right - left, right + left);
-        detail::maskMarkedState(builder, controls, prefix);
-        builder.mcry(sign * correction, controls, target);
-        detail::maskMarkedState(builder, controls, prefix);
+        rotations.push_back({target, prefix, correction});
       }
       first = last;
     }
   }
+  return rotations;
 }
 
 SmallVector<Value> qae(qc::QCProgramBuilder& builder, const QAE& benchmark) {
@@ -92,15 +95,28 @@ SmallVector<Value> qae(qc::QCProgramBuilder& builder, const QAE& benchmark) {
   auto data = builder.allocQubitRegister(width, "data");
   auto result = builder.allocClassicalBitRegister(
       static_cast<int64_t>(benchmark.output().width), benchmark.output().name);
-  prepareQAEState(builder, data.qubits, options.problem);
+  const auto rotations = preparationRotations(options.problem);
+  const auto prepare = [&](const auto& sequence, double sign) {
+    for (const auto& [target, prefix, angle] : sequence) {
+      if (prefix.empty()) {
+        builder.ry(sign * angle, data.qubits[target]);
+      } else {
+        auto controls = ArrayRef(data.qubits).drop_front(target + 1);
+        detail::maskMarkedState(builder, controls, prefix);
+        builder.mcry(sign * angle, controls, data.qubits[target]);
+        detail::maskMarkedState(builder, controls, prefix);
+      }
+    }
+  };
+  prepare(rotations, 1.);
   const std::string zeroState(states.front().size(), '0');
   const auto iterate = [&](Value control) {
     for (const auto& state : states) {
       detail::markPhase(builder, data.qubits, state, control);
     }
-    prepareQAEState(builder, data.qubits, options.problem, true);
+    prepare(llvm::reverse(rotations), -1.);
     detail::markPhase(builder, data.qubits, zeroState, control);
-    prepareQAEState(builder, data.qubits, options.problem);
+    prepare(rotations, 1.);
     // The reflection about the prepared state is -A S₀ A†. Under control
     // the minus sign becomes a relative phase on the query qubit.
     if (control) {

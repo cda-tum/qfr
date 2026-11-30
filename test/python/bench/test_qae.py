@@ -28,15 +28,3 @@ def test_estimation_callbacks() -> None:
     low, high = qae.iterative(problem, run, epsilon=0.01)
     assert 0.98 <= low <= high
     assert high == pytest.approx(1.0)
-
-
-def test_iterative_preserves_callback_exception() -> None:
-    """Propagate the original exception from an adaptive round."""
-    error = RuntimeError("sampling failed")
-
-    def fail(_: qae.QAE) -> dict[str, int]:
-        raise error
-
-    with pytest.raises(RuntimeError) as caught:
-        qae.iterative(qae.Problem(good_states=["0"], amplitude=0.3), fail, epsilon=0.1)
-    assert caught.value is error

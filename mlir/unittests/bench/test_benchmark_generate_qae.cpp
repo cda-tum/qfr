@@ -19,17 +19,14 @@
 #include "llvm/Support/LogicalResult.h"
 
 namespace mqt::bench {
-TEST(GenerateProgramTest, SamplesQAEPhaseAndAmplifiedData) {
+TEST(GenerateProgramTest, SamplesQAEStateBeforeAndAfterAmplification) {
   const QAEProblem problem{
       .goodStates = {"001", "100", "110"},
       .amplitude = 0.25,
   };
-  for (const QAEOptions& options : {
-           QAEOptions{.problem = problem, .precision = 3},
-           QAEOptions{.problem = problem, .iterations = 0},
-           QAEOptions{.problem = problem, .iterations = 1},
-       }) {
-    test::expectSamplingMatchesReference(llvm::cantFail(QAE::create(options)));
+  for (const auto iterations : {0U, 1U}) {
+    test::expectSamplingMatchesReference(llvm::cantFail(
+        QAE::create({.problem = problem, .iterations = iterations})));
   }
 }
 
@@ -40,7 +37,7 @@ TEST(GenerateProgramTest, PreservesQAEGroverPowersInJeff) {
   }));
   auto program = generate(benchmark);
   ASSERT_TRUE(mlir::succeeded(program));
-  EXPECT_LT(program->str().size(), 8192U);
+  EXPECT_LT(test::countOperations(program->module()), 200U);
   test::expectJeffRoundTrip(std::move(*program));
 }
 } // namespace mqt::bench

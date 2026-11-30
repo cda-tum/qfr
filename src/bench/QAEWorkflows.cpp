@@ -8,6 +8,7 @@
  * Licensed under the MIT License
  */
 
+#include "bench/Evaluation.hpp"
 #include "bench/QAE.hpp"
 
 #include "EvaluationUtils.hpp"
@@ -19,6 +20,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <limits>
+#include <map>
 #include <numbers>
 #include <numeric>
 #include <optional>
@@ -31,14 +33,14 @@ namespace {
 
 constexpr double HALF_PI = std::numbers::pi / 2.;
 
-struct AmplificationCounts {
-  size_t good;
-  size_t total;
+struct Sample {
+  QAE experiment;
+  Counts counts;
+  size_t shots;
 };
 
-llvm::Expected<AmplificationCounts> samplePower(const QAEProblem& problem,
-                                                size_t iterations, QAERun run) {
-  auto experiment = QAE::create({.problem = problem, .iterations = iterations});
+llvm::Expected<Sample> sampleExperiment(QAEOptions options, QAERun run) {
+  auto experiment = QAE::create(std::move(options));
   if (!experiment) {
     return experiment.takeError();
   }
@@ -54,14 +56,29 @@ llvm::Expected<AmplificationCounts> samplePower(const QAEProblem& problem,
   if (!total) {
     return total.takeError();
   }
+  return Sample{std::move(*experiment), std::move(*counts), *total};
+}
+
+struct AmplificationCounts {
+  size_t good;
+  size_t total;
+};
+
+llvm::Expected<AmplificationCounts> samplePower(const QAEProblem& problem,
+                                                size_t iterations, QAERun run) {
+  auto sample =
+      sampleExperiment({.problem = problem, .iterations = iterations}, run);
+  if (!sample) {
+    return sample.takeError();
+  }
+  const auto& states = sample->experiment.options().problem.goodStates;
   size_t good = 0;
-  for (const auto& [bits, count] : *counts) {
-    if (std::ranges::binary_search(experiment->options().problem.goodStates,
-                                   bits)) {
+  for (const auto& [bits, count] : sample->counts) {
+    if (std::ranges::binary_search(states, bits)) {
       good += count;
     }
   }
-  return AmplificationCounts{.good = good, .total = *total};
+  return AmplificationCounts{.good = good, .total = sample->shots};
 }
 
 struct LikelihoodTerm {
@@ -70,6 +87,11 @@ struct LikelihoodTerm {
   // Next multiple of π/2 in this term's amplified angle.
   size_t boundary = 1;
 };
+
+double amplitudeAt(double angle) {
+  const auto sine = std::sin(angle);
+  return sine * sine;
+}
 
 double fitLikelihood(std::vector<LikelihoodTerm>& terms) {
   if (std::ranges::all_of(terms,
@@ -140,16 +162,29 @@ double fitLikelihood(std::vector<LikelihoodTerm>& terms) {
     }
     left = right;
   }
-  const auto sine = std::sin(HALF_PI * bestAngle);
-  return sine * sine;
-}
-
-double amplitudeAt(double angle) {
-  const auto sine = std::sin(angle);
-  return sine * sine;
+  return amplitudeAt(HALF_PI * bestAngle);
 }
 
 } // namespace
+
+llvm::Expected<double> phaseEstimation(const QAEProblem& problem,
+                                       size_t precision, QAERun run) {
+  auto sample =
+      sampleExperiment({.problem = problem, .precision = precision}, run);
+  if (!sample) {
+    return sample.takeError();
+  }
+  const auto bins = uint64_t{1} << precision;
+  std::map<uint64_t, size_t> folded;
+  for (const auto& [outcome, count] : sample->counts) {
+    const auto index = *detail::binaryValue(outcome);
+    folded[std::min(index, bins - index)] += count;
+  }
+  const auto peak = std::ranges::max_element(
+      folded, {}, [](const auto& bin) { return bin.second; });
+  return amplitudeAt(std::numbers::pi * static_cast<double>(peak->first) /
+                     static_cast<double>(bins));
+}
 
 llvm::Expected<double> maximumLikelihood(const QAEProblem& problem,
                                          size_t rounds, QAERun run) {
@@ -234,17 +269,18 @@ iterativeAmplitudeEstimation(const QAEProblem& problem, double epsilon,
     const auto shots = static_cast<double>(pooled.total);
     const auto fraction = static_cast<double>(pooled.good) / shots;
     const auto radius = std::sqrt(logBound / (2. * shots));
-    auto lowerAngle = std::asin(std::sqrt(std::max(0., fraction - radius)));
-    auto upperAngle = std::asin(std::sqrt(std::min(1., fraction + radius)));
-    if (lobe % 2 != 0) {
-      std::swap(lowerAngle, upperAngle);
-      lowerAngle = HALF_PI - lowerAngle;
-      upperAngle = HALF_PI - upperAngle;
-    }
-    const auto offset = static_cast<double>(lobe) * HALF_PI;
-    low = std::max(low, (offset + lowerAngle) / static_cast<double>(frequency));
-    high =
-        std::min(high, (offset + upperAngle) / static_cast<double>(frequency));
+    const auto unamplify = [&](double probability) {
+      const auto angle = std::asin(std::sqrt(probability));
+      const auto offset = lobe % 2 == 0 ? angle : HALF_PI - angle;
+      return ((static_cast<double>(lobe) * HALF_PI) + offset) /
+             static_cast<double>(frequency);
+    };
+    const auto [lower, upper] = std::minmax({
+        unamplify(std::max(0., fraction - radius)),
+        unamplify(std::min(1., fraction + radius)),
+    });
+    low = std::max(low, lower);
+    high = std::min(high, upper);
     if (low > high) {
       return llvm::createStringError(
           std::errc::invalid_argument,

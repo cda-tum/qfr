@@ -181,6 +181,14 @@ bool sizeValue(const Json& parameters, llvm::StringRef key, size_t& out,
   return true;
 }
 
+bool optionalSizeValue(const Json& parameters, llvm::StringRef key,
+                       std::optional<size_t>& out, llvm::json::Path path) {
+  if (parameters.getAsObject()->get(key) == nullptr) {
+    return true;
+  }
+  return sizeValue(parameters, key, out.emplace(), path);
+}
+
 [[nodiscard]] llvm::Expected<Json> envelope(const std::string_view text,
                                             const std::string_view source,
                                             const bool manifest) {
@@ -302,14 +310,10 @@ parseGroverParameters(const Json& parameters, std::string_view source) {
   llvm::json::Path::Root diagnostic(diagnosticSource);
   const llvm::json::Path path(diagnostic);
   llvm::json::ObjectMapper object(parameters, path);
-  size_t iterations = 0;
   if (!object || !keys(parameters, {"marked_bitstring", "iterations"}, path) ||
       !object.map("marked_bitstring", options.markedBitstring) ||
-      !sizeValue(parameters, "iterations", iterations, path, true)) {
+      !optionalSizeValue(parameters, "iterations", options.iterations, path)) {
     return diagnostic.getError();
-  }
-  if (parameters.getAsObject()->get("iterations") != nullptr) {
-    options.iterations = iterations;
   }
   return withParameterSource(source, Grover::create(std::move(options)));
 }
@@ -400,20 +404,10 @@ parseMultiplexerParameters(const Json& parameters, std::string_view source) {
       !keys(parameters, {"good_states", "amplitude", "precision", "iterations"},
             path) ||
       !object.map("good_states", options.problem.goodStates) ||
-      !object.map("amplitude", options.problem.amplitude)) {
+      !object.map("amplitude", options.problem.amplitude) ||
+      !optionalSizeValue(parameters, "precision", options.precision, path) ||
+      !optionalSizeValue(parameters, "iterations", options.iterations, path)) {
     return diagnostic.getError();
-  }
-  for (auto [name, option] : {
-           std::pair{"precision", &options.precision},
-           std::pair{"iterations", &options.iterations},
-       }) {
-    if (parameters.getAsObject()->get(name) != nullptr) {
-      size_t value = 0;
-      if (!sizeValue(parameters, name, value, path)) {
-        return diagnostic.getError();
-      }
-      *option = value;
-    }
   }
   return withParameterSource(source, QAE::create(std::move(options)));
 }
@@ -940,20 +934,21 @@ baseInstanceSpecificationSchema(llvm::json::Object parameters) {
   };
 }
 
+[[nodiscard]] Json bitstringSchema(size_t minLength, size_t maxLength) {
+  return llvm::json::Object{
+      {"type", "string"},
+      {"pattern", "^[01]+$"},
+      {"minLength", minLength},
+      {"maxLength", maxLength},
+  };
+}
+
 [[nodiscard]] Json bvInstanceSpecificationSchema() {
   return baseInstanceSpecificationSchema<BV>(llvm::json::Object{
       {
           "properties",
           llvm::json::Object{
-              {
-                  "hidden_bitstring",
-                  llvm::json::Object{
-                      {"maxLength", BVOptions::MAX_BITS},
-                      {"minLength", 1},
-                      {"pattern", "^[01]+$"},
-                      {"type", "string"},
-                  },
-              },
+              {"hidden_bitstring", bitstringSchema(1, BVOptions::MAX_BITS)},
               {
                   "method",
                   llvm::json::Object{
@@ -1068,15 +1063,7 @@ baseInstanceSpecificationSchema(llvm::json::Object parameters) {
                       {"type", "integer"},
                   },
               },
-              {
-                  "marked_bitstring",
-                  llvm::json::Object{
-                      {"maxLength", 62},
-                      {"minLength", 2},
-                      {"pattern", "^[01]+$"},
-                      {"type", "string"},
-                  },
-              },
+              {"marked_bitstring", bitstringSchema(2, 62)},
           },
       },
       {"required", llvm::json::Array{"marked_bitstring"}},
@@ -1091,15 +1078,8 @@ baseInstanceSpecificationSchema(llvm::json::Object parameters) {
               llvm::json::Object{
                   {
                       "marked_bitstring",
-                      llvm::json::Object{
-                          {
-                              "maxLength",
-                              GroverWeakMeasurementOptions::MAX_QUBITS,
-                          },
-                          {"minLength", 2},
-                          {"pattern", "^[01]+$"},
-                          {"type", "string"},
-                      },
+                      bitstringSchema(2,
+                                      GroverWeakMeasurementOptions::MAX_QUBITS),
                   },
                   {
                       "measurement_strength",
@@ -1170,12 +1150,7 @@ baseInstanceSpecificationSchema(llvm::json::Object parameters) {
               },
               {
                   "multiplier",
-                  llvm::json::Object{
-                      {"maxLength", ModularMultiplierOptions::MAX_BITS},
-                      {"minLength", 2},
-                      {"pattern", "^[01]+$"},
-                      {"type", "string"},
-                  },
+                  bitstringSchema(2, ModularMultiplierOptions::MAX_BITS),
               },
           },
       },
@@ -1213,15 +1188,7 @@ baseInstanceSpecificationSchema(llvm::json::Object parameters) {
               {"type", "array"},
               {"minItems", 1},
               {"uniqueItems", true},
-              {
-                  "items",
-                  llvm::json::Object{
-                      {"type", "string"},
-                      {"pattern", "^[01]+$"},
-                      {"minLength", 1},
-                      {"maxLength", QAEOptions::MAX_QUBITS},
-                  },
-              },
+              {"items", bitstringSchema(1, QAEOptions::MAX_QUBITS)},
               {
                   "description",
                   "Distinct, equal-width bitstrings leaving at least "
@@ -1341,15 +1308,7 @@ baseInstanceSpecificationSchema(llvm::json::Object parameters) {
               {"pattern", "^[01+]+$"},
           },
       },
-      {
-          "accumulator",
-          llvm::json::Object{
-              {"type", "string"},
-              {"minLength", 1},
-              {"maxLength", QFTAdderOptions::MAX_QUBITS},
-              {"pattern", "^[01]+$"},
-          },
-      },
+      {"accumulator", bitstringSchema(1, QFTAdderOptions::MAX_QUBITS)},
       {
           "method",
           llvm::json::Object{

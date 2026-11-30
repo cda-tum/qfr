@@ -33,17 +33,28 @@ namespace mqt {
 namespace nb = nanobind;
 using namespace nb::literals;
 
+namespace {
+template <auto estimate, class... Args>
+auto runEstimator(const bench::QAEProblem& problem,
+                  const std::function<bench::Counts(const bench::QAE&)>& run,
+                  Args... args) {
+  return runBenchmarkWorkflow(run, [&](bench::QAERun callback) {
+    return estimate(problem, args..., callback);
+  });
+}
+
+} // namespace
+
 // NOLINTNEXTLINE(misc-use-internal-linkage)
 void registerQAE(nb::module_& m) {
   nb::class_<bench::QAEProblem>(
-      m, "Problem",
-      "State preparation and oracle for quantum amplitude estimation.")
+      m, "Problem", "A good-state set and its total preparation probability.")
       .def(nb::init<std::vector<std::string>, double>(), nb::kw_only(),
            "good_states"_a, "amplitude"_a)
-      .def_ro(
-          "good_states", &bench::QAEProblem::goodStates,
-          "The nonempty set of distinct big-endian good states. All have the "
-          "same width (1-63 bits), and at least one basis state must be bad.")
+      .def_ro("good_states", &bench::QAEProblem::goodStates,
+              "Distinct big-endian good states, all of the "
+              "same width (1-63 bits). At least one state of each kind is "
+              "required.")
       .def_ro(
           "amplitude", &bench::QAEProblem::amplitude,
           "The total good-state probability in [0, 1] before amplification.");
@@ -65,9 +76,8 @@ Supply exactly one of precision and iterations.)pb")
   auto qae = nb::class_<bench::QAE>(
       m, "QAE", R"pb(A validated quantum amplitude estimation benchmark.
 
-State preparation distributes each class's probability uniformly over its basis
-states. A phase-estimation circuit returns the phase bits. An amplification
-circuit returns the data bits for classification against the good-state set.)pb");
+Preparation is uniform within the good and bad states. The circuit measures
+phase bits for precision or data bits for iterations.)pb");
   qae.def("__init__", benchmarkInit(&bench::QAE::create), "options"_a)
       .def_prop_ro("options", &bench::QAE::options,
                    nb::rv_policy::reference_internal,
@@ -82,52 +92,30 @@ circuit returns the data bits for classification against the good-state set.)pb"
   registerBenchmarkIO(qae, &bench::qaeFromInstanceSpecificationJSON,
                       &bench::qaeFromManifestJSON);
 
-  using Runner = std::function<bench::Counts(const bench::QAE&)>;
-  m.def(
-      "phase_estimation",
-      [](const bench::QAEProblem& problem, const Runner& run,
-         size_t precision) {
-        return runBenchmarkWorkflow(run, [&](bench::QAERun callback) {
-          return bench::phaseEstimation(problem, precision, callback);
-        });
-      },
-      "problem"_a, "run"_a, nb::kw_only(), "precision"_a,
-      R"pb(Estimate the good-state probability using quantum phase estimation.
+  m.def("phase_estimation", &runEstimator<bench::phaseEstimation, size_t>,
+        "problem"_a, "run"_a, nb::kw_only(), "precision"_a,
+        R"pb(Estimate the good-state probability using quantum phase estimation.
 
-The callback takes a QAE instance with the requested precision (1-31 bits) and
-returns its counts. The estimate uses the most frequent phase bin after
-combining opposite phases. Ties select the lower probability.)pb");
+Pass a callback that returns counts for a QAE circuit with 1-31 phase bits.
+Counts for opposite phases are combined. Ties select the lower probability.)pb");
   m.def(
-      "maximum_likelihood",
-      [](const bench::QAEProblem& problem, const Runner& run, size_t rounds) {
-        return runBenchmarkWorkflow(run, [&](bench::QAERun callback) {
-          return bench::maximumLikelihood(problem, rounds, callback);
-        });
-      },
+      "maximum_likelihood", &runEstimator<bench::maximumLikelihood, size_t>,
       "problem"_a, "run"_a, nb::kw_only(), "rounds"_a,
       R"pb(Estimate the good-state probability by maximizing the joint binomial likelihood.
 
-The callback takes a QAE instance and returns its counts. Choose 1-31 rounds.
-The Grover powers are 1 through ``2**(rounds - 1)`` in powers of two. Each
-experiment may use a different number of shots. A single round can give
-multiple equally likely estimates.)pb");
+The callback returns counts for each of 1-31 rounds. Grover powers start at one
+and double each round. A single round can give several equally likely estimates.)pb");
   m.def(
       "iterative",
-      [](const bench::QAEProblem& problem, const Runner& run, double epsilon,
-         double confidence, size_t maxBatches) {
-        return runBenchmarkWorkflow(run, [&](bench::QAERun callback) {
-          return bench::iterativeAmplitudeEstimation(
-              problem, epsilon, confidence, maxBatches, callback);
-        });
-      },
+      &runEstimator<bench::iterativeAmplitudeEstimation, double, double,
+                    size_t>,
       "problem"_a, "run"_a, nb::kw_only(), "epsilon"_a, "confidence"_a = 0.95,
       "max_batches"_a = 100,
       R"pb(Estimate a probability interval by adapting the Grover power to measured counts.
 
-The callback takes a QAE instance and returns an independent, fixed-size batch
-of shots. The midpoint of the returned bounds estimates the probability within
-epsilon at the requested confidence under ideal sampling. Choose epsilon in
-(0, 0.5), confidence in (0, 1), and a positive batch budget.
+Return lower and upper bounds at most twice epsilon apart. The stated confidence
+requires fresh, independent batches of equal size from the callback. Choose
+epsilon in (0, 0.5), confidence in (0, 1), and a positive batch budget.
 
 Raises:
     ValueError: The inputs are invalid, the confidence intervals are disjoint,

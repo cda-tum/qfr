@@ -14,12 +14,12 @@ import mqt.core.bench
 import mqt.core.mlir
 
 class Problem:
-    """State preparation and oracle for quantum amplitude estimation."""
+    """A good-state set and its total preparation probability."""
 
     def __init__(self, *, good_states: Sequence[str], amplitude: float) -> None: ...
     @property
     def good_states(self) -> list[str]:
-        """The nonempty set of distinct big-endian good states. All have the same width (1-63 bits), and at least one basis state must be bad."""
+        """Distinct big-endian good states, all of the same width (1-63 bits). At least one state of each kind is required."""
 
     @property
     def amplitude(self) -> float:
@@ -47,9 +47,8 @@ class Options:
 class QAE:
     """A validated quantum amplitude estimation benchmark.
 
-    State preparation distributes each class's probability uniformly over its basis
-    states. A phase-estimation circuit returns the phase bits. An amplification
-    circuit returns the data bits for classification against the good-state set.
+    Preparation is uniform within the good and bad states. The circuit measures
+    phase bits for precision or data bits for iterations.
     """
 
     def __init__(self, options: Options) -> None: ...
@@ -93,18 +92,15 @@ class QAE:
 def phase_estimation(problem: Problem, run: Callable[[QAE], Mapping[str, int]], *, precision: int) -> float:
     """Estimate the good-state probability using quantum phase estimation.
 
-    The callback takes a QAE instance with the requested precision (1-31 bits) and
-    returns its counts. The estimate uses the most frequent phase bin after
-    combining opposite phases. Ties select the lower probability.
+    Pass a callback that returns counts for a QAE circuit with 1-31 phase bits.
+    Counts for opposite phases are combined. Ties select the lower probability.
     """
 
 def maximum_likelihood(problem: Problem, run: Callable[[QAE], Mapping[str, int]], *, rounds: int) -> float:
     """Estimate the good-state probability by maximizing the joint binomial likelihood.
 
-    The callback takes a QAE instance and returns its counts. Choose 1-31 rounds.
-    The Grover powers are 1 through ``2**(rounds - 1)`` in powers of two. Each
-    experiment may use a different number of shots. A single round can give
-    multiple equally likely estimates.
+    The callback returns counts for each of 1-31 rounds. Grover powers start at one
+    and double each round. A single round can give several equally likely estimates.
     """
 
 def iterative(
@@ -117,10 +113,9 @@ def iterative(
 ) -> tuple[float, float]:
     """Estimate a probability interval by adapting the Grover power to measured counts.
 
-    The callback takes a QAE instance and returns an independent, fixed-size batch
-    of shots. The midpoint of the returned bounds estimates the probability within
-    epsilon at the requested confidence under ideal sampling. Choose epsilon in
-    (0, 0.5), confidence in (0, 1), and a positive batch budget.
+    Return lower and upper bounds at most twice epsilon apart. The stated confidence
+    requires fresh, independent batches of equal size from the callback. Choose
+    epsilon in (0, 0.5), confidence in (0, 1), and a positive batch budget.
 
     Raises:
         ValueError: The inputs are invalid, the confidence intervals are disjoint,
