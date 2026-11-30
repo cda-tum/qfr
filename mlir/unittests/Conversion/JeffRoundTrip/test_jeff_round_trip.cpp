@@ -54,7 +54,6 @@
 #include "mlir/Pass/PassManager.h"
 #include "mlir/Support/LLVM.h"
 #include "mlir/Support/LogicalResult.h"
-#include "mlir/Transforms/Passes.h"
 
 #include "llvm/ADT/STLExtras.h"
 #include "llvm/ADT/SmallVector.h"
@@ -1476,11 +1475,7 @@ TEST_P(JeffRoundTripTest, ProgramEquivalence) {
   printer.record(program.get(), "Converted jeff IR" + name);
   EXPECT_TRUE(verify(*program).succeeded());
 
-  PassManager pm(context.get());
-  pm.addPass(createCanonicalizerPass());
-  pm.addPass(createCSEPass());
-  pm.addPass(createRemoveDeadValuesPass());
-  EXPECT_TRUE(pm.run(program.get()).succeeded());
+  ASSERT_TRUE(succeeded(runJeffCleanupPipeline(*program)));
 
   printer.record(program.get(), "Canonicalized Converted jeff IR" + name);
   EXPECT_TRUE(verify(*program).succeeded());

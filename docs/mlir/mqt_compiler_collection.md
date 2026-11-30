@@ -37,6 +37,11 @@ keep it available for another use. The same rule applies to conversions between
 typed MLIR programs. Strings, paths, Qiskit circuits, and OpenQASM text programs
 remain reusable.
 
+When writing QC or QCO MLIR, mark one public, top-level function definition with
+`mqt.entry_point`. This identifies where execution starts. The same requirement
+applies to text and bytecode. Circuit and OpenQASM importers set the attribute
+for you.
+
 Install {doc}`MQT Core <../installation>` and import the compiler interface:
 
 ```{code-cell} ipython3
@@ -193,11 +198,6 @@ input's program family:
 | `JeffProgram` or `.jeff` file                     | `JeffProgram`          |
 | `OpenQASMProgram`, OpenQASM text, or `.qasm` file | `OpenQASMProgram`      |
 
-Mark one public, defined function with `mqt.entry_point` when importing QC or
-QCO MLIR text or bytecode as a program. Circuit and OpenQASM importers set that
-attribute when constructing the module. The compiler reads the native entry
-index from a `.jeff` file.
-
 A QDMI backend, device, registered device ID or `TargetEnvironment` defaults to
 a `CompiledProgram` containing the serialized program and its execution format.
 Other Qiskit backends and targets default to a `QuantumCircuit`.
@@ -257,9 +257,9 @@ with TemporaryDirectory() as directory:
 assert reparsed.is_valid
 ```
 
-Use {py:meth}`~mqt.core.mlir.QCProgram.to_openqasm3` to export the current QC
-program without QCO optimization. It consumes the program even on failure; set
-`copy=True` to preserve it. The resulting
+For direct export, {py:meth}`~mqt.core.mlir.QCProgram.to_openqasm3` preserves
+the qubit layout and output registers of the QC program. It consumes the program
+even on failure. Set `copy=True` to keep the original. The resulting
 {py:class}`~mqt.core.mlir.OpenQASMProgram` can be passed directly to
 {py:func}`~mqt.core.mlir.compile_program`:
 

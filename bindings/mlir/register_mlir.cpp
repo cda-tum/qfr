@@ -2147,9 +2147,12 @@ QC programs use reference semantics and represent frontend quantum programs
 before conversion to QCO.)pb");
   qcProgram
       .def_static("from_mlir_str", bindResult(&mlir::QCProgram::fromMLIRString),
-                  "source"_a, "Parse a QC MLIR source string.")
-      .def_static("from_mlir_file", bindResult(&mlir::QCProgram::fromMLIRFile),
-                  "path"_a, "Parse QC MLIR from a file.")
+                  "source"_a,
+                  "Parse QC MLIR with a function marked ``mqt.entry_point``.")
+      .def_static(
+          "from_mlir_file", bindResult(&mlir::QCProgram::fromMLIRFile),
+          "path"_a,
+          "Read a QC MLIR file with a function marked ``mqt.entry_point``.")
       .def_static("from_openqasm_str",
                   bindResult(&mlir::QCProgram::fromOpenQASMString), "source"_a,
                   R"pb(Translate supported OpenQASM to QC MLIR.
@@ -2217,10 +2220,10 @@ cancel, fuse, or specialize gates.)pb")
           nb::kw_only(), "copy"_a = false,
           R"pb(Emit OpenQASM 2, discarding program-wide global phase.
 
-Export unrolls bounded loops, lowers quantum modifiers, and inlines functions
-without optimizing or removing qubits. Parameters must be bound, indices
-static, and classical storage limited to output registers written by
-measurements. Register-equality conditions can guard gates, resets, and
+Direct export preserves the program qubits. It inlines functions and unrolls
+bounded loops, including loops with a bound supplied by the caller. Parameters
+must be bound, indices static, and classical storage limited to output
+registers written by measurements. Register-equality conditions can guard gates, resets, and
 measurements. Other runtime control flow and modifiers without an OpenQASM 2
 form raise an error.
 
@@ -2240,9 +2243,8 @@ Args:
           nb::kw_only(), "copy"_a = false,
           R"pb(Emit this QC program as OpenQASM 3.
 
-Export promotes eligible classical storage to SSA values, inlines helper
-functions, and folds array views without optimizing or removing qubits. Use
-``compile_program`` for optimization before export.
+Direct export preserves the program qubits and emits reusable gate definitions.
+It inlines other helpers. Use ``compile_program`` to optimize before export.
 
 The source is consumed, including when export fails. Set ``copy=True`` to preserve it.
 
@@ -2331,9 +2333,11 @@ operations.)pb");
   qcoProgram
       .def_static("from_mlir_str",
                   bindResult(&mlir::QCOProgram::fromMLIRString), "source"_a,
-                  "Parse a QCO MLIR source string.")
-      .def_static("from_mlir_file", bindResult(&mlir::QCOProgram::fromMLIRFile),
-                  "path"_a, "Parse QCO MLIR from a file.")
+                  "Parse QCO MLIR with a function marked ``mqt.entry_point``.")
+      .def_static(
+          "from_mlir_file", bindResult(&mlir::QCOProgram::fromMLIRFile),
+          "path"_a,
+          "Read a QCO MLIR file with a function marked ``mqt.entry_point``.")
       .def("copy", &copyProgram<mlir::QCOProgram>,
            "Return an independent copy of this program.")
       .def(

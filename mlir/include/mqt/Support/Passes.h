@@ -130,9 +130,7 @@ void populateQCOCleanupPipeline(mlir::OpPassManager& pm,
 void populateQIRCleanupPipeline(mlir::OpPassManager& pm,
                                 mlir::QIRProfile profile);
 
-/// Populate a `jeff`-oriented cleanup pipeline on the given pass manager.
-///
-/// Adds generic cleanup and dead-value removal after lowering to jeff.
+/// Canonicalize jeff IR and eliminate common subexpressions.
 void populateJeffCleanupPipeline(mlir::OpPassManager& pm);
 
 /// Run the QC-oriented cleanup pipeline on a module.

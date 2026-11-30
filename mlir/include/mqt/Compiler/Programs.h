@@ -221,7 +221,7 @@ public:
   [[nodiscard]] static llvm::Expected<QCProgram>
   fromMLIRString(std::string_view source);
 
-  /// Parse QC MLIR assembly with an explicit `mqt.entry_point` from a file.
+  /// Read a QC MLIR file with a function marked `mqt.entry_point`.
   [[nodiscard]] static llvm::Expected<QCProgram>
   fromMLIRFile(const std::filesystem::path& path);
 
@@ -300,24 +300,18 @@ public:
   /// Normalize scoped global phases in place.
   [[nodiscard]] LogicalResult normalizeGlobalPhases();
 
-  /// Consume this program and translate it to portable OpenQASM 3.
+  /// Emit OpenQASM 3, preserving program qubits and reusable gate definitions.
   ///
-  /// Apply the OpenQASM preparation of runDefaultPipeline without its
-  /// optimization and cleanup: promote eligible classical storage to SSA
-  /// values, inline helper functions, and fold array views. Qubits and
-  /// registers are preserved. An attached `mqt.target_env` selects native names
-  /// and payload limits; if it drops global phases, the entry-point phase is
-  /// discarded. Export consumes the program even on failure. Call copy() first
-  /// to preserve it.
+  /// An attached `mqt.target_env` selects native gate names, payload limits,
+  /// and whether to discard the entry-point phase. Export consumes this program
+  /// even on failure. Call copy() first to keep the original.
   [[nodiscard]] FailureOr<OpenQASMProgram> intoOpenQASM3() &&;
 
-  /// Consume this program and emit OpenQASM 2.
+  /// Emit OpenQASM 2, preserving program qubits and physical site indices.
   ///
-  /// Apply the OpenQASM 2 preparation of runDefaultPipeline without its
-  /// optimization and cleanup: unroll bounded loops, lower quantum modifiers,
-  /// and inline functions. Normalize and discard program-wide phase. Keep
-  /// qubits, device indices, and gate calls; reject remaining control flow,
-  /// assignments, and modifiers.
+  /// Preparation inlines defined functions, unrolls bounded loops, lowers
+  /// modifiers, and discards program-wide phase. Export consumes this program
+  /// even on failure. Call copy() first to keep the original.
   [[nodiscard]] FailureOr<OpenQASMProgram> intoOpenQASM2() &&;
 
   /// Consume this program and convert it to QCO.
@@ -387,7 +381,7 @@ public:
   [[nodiscard]] static llvm::Expected<QCOProgram>
   fromMLIRString(std::string_view source);
 
-  /// Parse QCO MLIR assembly with an explicit `mqt.entry_point` from a file.
+  /// Read a QCO MLIR file with a function marked `mqt.entry_point`.
   [[nodiscard]] static llvm::Expected<QCOProgram>
   fromMLIRFile(const std::filesystem::path& path);
 

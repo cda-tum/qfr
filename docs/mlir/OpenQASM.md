@@ -334,94 +334,84 @@ remains a one-element qubit register.
 
 ## Export OpenQASM
 
-Use `QCProgram::intoOpenQASM3` or `intoOpenQASM2` to prepare and translate a QC
-program. When building a compiler pipeline, add preparation to your pass manager
-and call `emitOpenQASM` with the prepared module. The emitter borrows the module
-and writes to the stream after the complete program succeeds.
-
-```cpp
-#include "mqt/Target/OpenQASM/TranslateQCToOpenQASM.h"
-#include "mlir/Pass/PassManager.h"
-
-auto format = mlir::ProgramFormat::OpenQASM3;
-mlir::PassManager pm(moduleOp->getContext());
-mlir::populateOpenQASMExportPipeline(pm, format, *moduleOp->getContext());
-if (mlir::failed(pm.run(*moduleOp))) {
-  return mlir::failure();
-}
-return mlir::qc::emitOpenQASM(*moduleOp, format, output);
-```
-
-The compiler API consumes its input and returns an owned textual program. Copy
-the input explicitly when it is needed by another compilation:
-
-```cpp
-auto qc = mlir::QCProgram::fromOpenQASMFile("input.qasm");
-auto direct = qc->copy().intoOpenQASM3(); // Keep qc for the optimized path.
-direct->write("direct.qasm");
-auto reimported = mlir::runDefaultPipeline(
-    mlir::CompilerInput{*direct}, mlir::ProgramFormat::QCImport);
-
-auto optimized = mlir::runDefaultPipeline(
-    mlir::CompilerInput{std::move(*qc)}, mlir::ProgramFormat::OpenQASM3);
-```
-
-Python exposes both forms:
+Export a QC program directly to preserve its qubit layout and output registers.
+To optimize the circuit or compile it for a target before export, select an
+OpenQASM output format in the compiler. Compilation can remove idle qubits and
+shrink registers.
 
 ```python
 from mqt.core.mlir import OutputFormat, QCProgram, compile_program
 
 qc = QCProgram.from_openqasm_file("input.qasm")
-direct = qc.to_openqasm3()
-print(direct.source)
+direct = qc.to_openqasm3(copy=True)
 direct.write("direct.qasm")
 
-optimized = compile_program("input.qasm", output=OutputFormat.OPENQASM3)
+optimized = compile_program(qc, output=OutputFormat.OPENQASM3)
 optimized.write("optimized.qasm")
 ```
 
-The command-line driver writes to standard output unless `-o` is given:
+Both calls return an `OpenQASMProgram`. Its `source` property holds the text,
+and the program can be passed directly to the compiler as input. Direct export
+consumes the QC program even if export fails. The example exports a copy so that
+the original remains available for compilation.
+
+On the command line, select `--emit=openqasm3` or `--emit=openqasm2`. The
+compiler writes to standard output unless you supply an output path.
 
 ```console
-mqt-core compile input.qasm --emit=openqasm3
 mqt-core compile input.qasm --emit=openqasm3 -o optimized.qasm
 ```
 
-The compiler pipeline optimizes QCO or compiles it for the requested target,
-converts it back to QC, and removes idle resources before emission. Direct
-export preserves qubits and registers. Both paths promote eligible classical
-storage, inline functions that cannot be represented as gates, and fold array
-views into their accesses. In Python, pass `copy=True` to direct export when the
-input program is needed again.
+In C++, `QCProgram::intoOpenQASM3` and `intoOpenQASM2` consume the program. Call
+`qc.copy().intoOpenQASM3()` if you need `qc` again. To integrate export into an
+MLIR pipeline, add preparation to your pass manager and emit the prepared
+module. The emitter borrows the module, so you can emit it again. It writes to
+the stream only after the complete program has been translated.
 
-Use `to_openqasm2()`, `OutputFormat.OPENQASM2`, or `--emit=openqasm2` for
-OpenQASM 2 output. Defined gates are inlined; receiver-defined gates use
-`opaque` declarations. Parameters must be bound and indices static. Every
-classical register must be an output, in allocation order, and can only be
-written by measurement. Mid-circuit and repeated measurements, resets, and
-barriers are supported. Conditions compare a complete classical register to an
-integer: `if (c == 1) x q[0];`. Whole-register measurements remain one statement
-when they overwrite the condition register, preserving one condition evaluation.
-Register and opaque gate names must match `[a-z][A-Za-z0-9_]*`. The output
-includes `qelib1.inc`; opaque names from that library must match its gate
-signatures. Device qubit indices become one `qreg` whose width includes unused
-lower indices. A conditional measurement that overwrites its selector must fit a
-single output statement, including a complete emitted `qreg` for a
-whole-register measurement.
+```cpp
+#include "mqt/Target/OpenQASM/TranslateQCToOpenQASM.h"
+#include "mlir/IR/BuiltinOps.h"
+#include "mlir/Pass/PassManager.h"
 
-OpenQASM 2 preparation inlines helpers before unrolling bounded loops, so a
-constant argument at the call site can supply a loop bound. It also lowers
-quantum modifiers. Export diagnoses unsupported remaining gates and modifiers.
-Other runtime control flow and classical assignments cannot be represented. A
-conditional block can contain multiple statements only while the condition
-register remains unchanged; its final statement may overwrite that register.
-OpenQASM 2 export discards program-wide global phase after normalization while
-preserving relative phase under controls. The exported U decomposition uses
-`u1`, `ry`, and `u1` to avoid differing `U` phase conventions across consumers.
+mlir::LogicalResult writeOpenQASM3(mlir::ModuleOp moduleOp,
+                                   llvm::raw_ostream& output) {
+  auto format = mlir::ProgramFormat::OpenQASM3;
+  mlir::PassManager pm(moduleOp.getContext());
+  mlir::populateOpenQASMExportPipeline(pm, format, *moduleOp.getContext());
+  if (mlir::failed(pm.run(moduleOp))) {
+    return mlir::failure();
+  }
+  return mlir::qc::emitOpenQASM(moduleOp, format, output);
+}
+```
 
-The remaining output details below describe OpenQASM 3.
+### OpenQASM 2 output
 
-### Export and round-trip support
+Use `to_openqasm2()`, `OutputFormat.OPENQASM2`, or `--emit=openqasm2`. Export
+inlines defined gates and helpers before unrolling bounded loops, so a constant
+call argument can supply a loop bound. Receiver-defined gates use `opaque`
+declarations. The exporter lowers supported quantum modifiers and discards
+program-wide global phase while preserving relative phase under controls. The U
+decomposition uses `u1`, `ry`, and `u1` to account for phase conventions across
+consumers.
+
+Parameters must be bound and indices static. Physical qubits share one `qreg`
+whose width includes unused lower indices. Register and opaque gate names must
+match `[a-z][A-Za-z0-9_]*`. Output includes `qelib1.inc`, so opaque gates from
+that library must match its signatures.
+
+Classical registers must be outputs in allocation order. Measurements can write
+them more than once, including mid-circuit. A condition compares an entire
+register with an integer, as in `if (c == 1) x q[0];`. It can guard several
+statements while the register is unchanged. A measurement that overwrites the
+condition register must be the final statement and fit in one instruction. For a
+whole-register measurement, this requires a complete emitted `qreg`. Resets and
+barriers are supported. Export rejects other runtime control flow and classical
+assignments.
+
+(export-and-round-trip-support)=
+
+### OpenQASM 3 output
 
 | QC or MLIR concept        | Export support                                                                                                                                                                                                                                                      |
 | ------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -435,7 +425,7 @@ The remaining output details below describe OpenQASM 3.
 | Structured control        | `scf.if`, `scf.index_switch`, signed `scf.for` with positive constant steps, and general two-region `scf.while`, including scalar arguments and results. Index switches use native `switch`, `case`, and `default`.                                                 |
 | Results                   | Multiple scalar and bit-register outputs using the canonical type and naming rules below.                                                                                                                                                                           |
 
-### Arrays and classical storage
+#### Arrays and classical storage
 
 DD simulation and Adaptive QIR support array storage. Adaptive QIR uses native
 stack storage, bounded by the frontend element limit to 800,000 bytes of array
@@ -480,18 +470,17 @@ choose zero for those values. Whole-register reads preserve snapshots, and
 returned registers preserve their names and bit order. The promotion bound does
 not limit output register widths.
 
-### Helper functions and control flow
+#### Helper functions and control flow
 
-Export retains private gate-shaped helper functions. Other defined helpers,
-including functions with integer or register arguments or classical results, are
-inlined using MLIR's inliner. Their control flow remains structured. Recursive
-calls, non-gate helpers marked `no_inline`, and constructs outside the export
-subset still produce diagnostics. Retained gates forward their `f64` parameters
-directly to gates or other retained helpers. Helpers that compute with these
-parameters, including `pow` exponents, are inlined because OpenQASM gate
-parameters are angles. Constant expressions and calculations using loop indices
-remain supported in retained gates. The exporter does not emit OpenQASM `def`
-subroutines.
+OpenQASM 3 export emits each reachable private gate function before the gates
+that call it. Helpers with integer or register arguments or classical results
+are inlined at their call sites, where their control flow remains structured.
+Export rejects recursive calls and helpers that require inlining but carry
+`no_inline`. Retained gates forward their `f64` parameters directly to gates or
+other retained helpers. Helpers that compute with these parameters, including
+`pow` exponents, are inlined because OpenQASM gate parameters are angles.
+Constant expressions and calculations using loop indices remain supported in
+retained gates. The exporter does not emit OpenQASM `def` subroutines.
 
 Signed and unsigned index casts preserve sign extension, zero extension, and
 truncation, including truncation to one bit. Indices use 64 bits. Addition,
@@ -550,7 +539,7 @@ registers may be allocated inside loops and conditionals. Unsupported scalar
 types, operations, captures, or runtime gate parameters produce a
 target-specific diagnostic without writing partial output.
 
-### Gate names and source names
+#### Gate names and source names
 
 The exporter emits `OPENQASM 3;` for its OpenQASM 3.0 subset and `OPENQASM 3.1;`
 when it emits a `switch`, including switches generated from indexed tables. It
@@ -577,7 +566,7 @@ locations. Explicit parameter and register names take precedence over these
 hints. If locations are discarded, exporters generate names for those resources;
 parameter binding and output labels remain unchanged.
 
-### Classical outputs
+#### Classical outputs
 
 QC result types are exported as follows:
 
@@ -612,7 +601,7 @@ integer selection are supported. Selection uses a fixed-width bit mask and does
 not allocate a temporary register. The frontend accepts the casts and
 expressions emitted by the exporter, including Boolean/integer conversions.
 
-### Export limitations
+#### Export limitations
 
 Export requires one defined entry function whose arguments are named `f64`
 inputs. Functions that remain after helper inlining must be private gate
