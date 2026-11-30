@@ -633,6 +633,9 @@ infrastructure. Adapt the useful principles from the [MLIR Testing Guide]
 - Verify input and successful output around pass-pipeline tests.
 - Expose behavioral fixes through an existing workflow when possible; add a
   focused regression only for a contract it cannot cover.
+- Add MLIR unit tests to the executable of their area (`Dialect`, `Conversion`,
+  `Target`, or `Compiler`). Each executable links its own copy of the static
+  MLIR libraries, so a new one costs a full link.
 
 ### Debugging
 

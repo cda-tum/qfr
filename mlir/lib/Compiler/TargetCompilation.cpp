@@ -453,9 +453,7 @@ protected:
     }
     if (failed(verifyInputLayout(getOperation()))) {
       signalPassFailure();
-      return;
     }
-    markAnalysesPreserved<TargetEnvironmentAnalysis>();
   }
 
 private:
