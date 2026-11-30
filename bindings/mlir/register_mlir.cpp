@@ -36,9 +36,9 @@
 #include "mqt/Compiler/TargetEnvironment.h"
 #include "mqt/Dialect/MQT/IR/MQTAttributes.h"
 #include "mqt/Dialect/MQT/IR/MQTDialect.h"
+#include "mqt/Dialect/MQT/IR/PayloadVersion.h"
 #include "mqt/Dialect/MQT/IR/QubitLayout.h"
 #include "mqt/Dialect/QCO/Utils/DDFunctionality.h"
-#include "mqt/Dialect/QIR/QIRDefinitions.h"
 #include "mqt/bench/Generate.h"
 #include "qdmi/Parameters.hpp"
 #include "qdmi/QDMI.hpp"
@@ -74,15 +74,9 @@
 #include "llvm/ADT/ArrayRef.h"
 #include "llvm/ADT/STLExtras.h"
 #include "llvm/ADT/SmallVector.h"
-#include "llvm/IR/Function.h"
-#include "llvm/IR/LLVMContext.h"
-#include "llvm/IR/Module.h"
-#include "llvm/IRReader/IRReader.h"
 #include "llvm/Support/Error.h"
 #include "llvm/Support/FormatVariadic.h"
 #include "llvm/Support/LogicalResult.h"
-#include "llvm/Support/MemoryBuffer.h"
-#include "llvm/Support/SourceMgr.h"
 #include "llvm/Support/raw_ostream.h"
 
 #include <array>
@@ -116,7 +110,7 @@ using namespace nb::literals;
 
 using bindings::bindResult;
 using bindings::PythonCustomJobParameter;
-using bindings::toCustomJobParameter;
+using bindings::toJobParameters;
 using bindings::unwrap;
 
 using DenseVector = nb::ndarray<nb::numpy, std::complex<dd::fp>, nb::ndim<1>,
@@ -667,31 +661,12 @@ payloadForOutput(OutputFormat output) {
 [[nodiscard]] static nb::object writeQPY(nb::handle circuit) {
   auto buffer = nb::module_::import_("io").attr("BytesIO")();
   nb::module_::import_("qiskit.qpy")
-      .attr("dump")(circuit, buffer, "version"_a = 17);
+      .attr("dump")(circuit, buffer, "version"_a = mlir::mqt::QPY_VERSION);
   return buffer.attr("getvalue")();
 }
 
-/// Export using the target environment retained by native compilation.
-[[nodiscard]] static nb::object
-qpyCircuit(mlir::QCProgram program,
-           const mlir::TargetEnvironment* environment = nullptr) {
-  if (environment != nullptr) {
-    return bindings::qiskit::exportCircuit(std::move(program), *environment);
-  }
-  if (program.module()->hasAttr(mlir::mqt::TargetEnvAttr::name)) {
-    const mlir::TargetEnvironmentAnalysis attached(program.module());
-    if (!attached) {
-      throw nb::value_error(attached.error().str().c_str());
-    }
-    return bindings::qiskit::exportCircuit(std::move(program),
-                                           attached.environment());
-  }
-  return bindings::qiskit::exportCircuit(std::move(program), nullptr);
-}
-
 [[nodiscard]] static nb::object compiledResult(mlir::CompiledProgram compiled,
-                                               nb::handle program,
-                                               nb::handle target) {
+                                               nb::handle program) {
   auto result = nb::cast(std::move(compiled));
   if (nb::hasattr(program, "cregs")) {
     nb::list bits;
@@ -717,11 +692,6 @@ qpyCircuit(mlir::QCProgram program,
     header["creg_sizes"] = registers;
     result.attr("_qiskit_header") =
         partitioned ? nb::object(header) : nb::none();
-  }
-  if (nb::isinstance<mlir::TargetEnvironment>(target)) {
-    result.attr("_environment") = target;
-  } else if (nb::hasattr(target, "_environment")) {
-    result.attr("_environment") = target.attr("_environment");
   }
   return result;
 }
@@ -760,7 +730,7 @@ qpyCircuit(mlir::QCProgram program,
       return unwrap(mlir::CompiledProgram::compile(
           std::move(input.program), *targetEnvironment, options));
     }();
-    return compiledResult(std::move(compiled), program, target);
+    return compiledResult(std::move(compiled), program);
   }
 
   const auto selected = output.value_or(input.format);
@@ -768,18 +738,14 @@ qpyCircuit(mlir::QCProgram program,
     auto payload = payloadForOutput(selected);
     if (targetEnvironment) {
       const auto& requested = targetEnvironment->payloadSpecification();
-      auto targetOutput = requested.compilerOutput();
+      const auto targetOutput = requested.compilerOutput();
       if (selected == OutputFormat::QC ||
           selected == OutputFormat::QCOOptimized ||
           selected == OutputFormat::Jeff ||
-          (targetOutput && selected != OutputFormat::Qiskit &&
-           *targetOutput == static_cast<mlir::ProgramFormat>(selected))) {
-        if (!targetOutput) {
-          llvm::consumeError(targetOutput.takeError());
-        }
+          (selected != OutputFormat::Qiskit &&
+           targetOutput == static_cast<mlir::ProgramFormat>(selected))) {
         payload = requested;
       } else {
-        llvm::consumeError(targetOutput.takeError());
         payload = payload.restrictCapabilities(requested);
       }
       outputEnvironment.emplace(targetEnvironment->target(),
@@ -831,16 +797,9 @@ qpyCircuit(mlir::QCProgram program,
     if (!includeOutputLayout) {
       qc.module()->removeAttr(mlir::mqt::kLayoutAttr);
     }
-    auto result = [&] {
-      if (selected == OutputFormat::QPY) {
-        return qpyCircuit(std::move(qc),
-                          outputEnvironment ? &*outputEnvironment : nullptr);
-      }
-      return outputEnvironment
-                 ? bindings::qiskit::exportCircuit(std::move(qc),
-                                                   *outputEnvironment)
-                 : bindings::qiskit::exportCircuit(std::move(qc), nullptr);
-    }();
+    auto result = selected == OutputFormat::QPY
+                      ? bindings::qiskit::exportCircuitForQPY(std::move(qc))
+                      : bindings::qiskit::exportCircuit(std::move(qc));
     if (input.format == OutputFormat::Qiskit) {
       result.attr("name") = program.attr("name");
       result.attr("metadata") = nb::module_::import_("copy").attr("deepcopy")(
@@ -968,7 +927,7 @@ qpyCircuit(mlir::QCProgram program,
     const nb::gil_scoped_release release;
     return unwrap(mlir::CompiledProgram::serialize(std::move(native), device));
   }();
-  return compiledResult(std::move(compiled), program, target);
+  return compiledResult(std::move(compiled), program);
 }
 
 [[nodiscard]] static qdmi::Job
@@ -985,11 +944,9 @@ submitProgram(PythonInputTypes& types, const nb::handle program,
     throw nb::value_error("num_shots must be nonnegative");
   }
   const auto device = resolveDevice(target);
-  const auto params = std::array{
-      toCustomJobParameter(custom1), toCustomJobParameter(custom2),
-      toCustomJobParameter(custom3), toCustomJobParameter(custom4),
-      toCustomJobParameter(custom5),
-  };
+  const auto parameters =
+      toJobParameters(static_cast<size_t>(numShots), custom1, custom2, custom3,
+                      custom4, custom5);
   if (nb::isinstance<mlir::CompiledProgram>(program)) {
     if (options) {
       throw nb::value_error(
@@ -1001,15 +958,12 @@ submitProgram(PythonInputTypes& types, const nb::handle program,
           "program_format conflicts with the compiled payload");
     }
     const nb::gil_scoped_release release;
-    return unwrap(mlir::submitProgram(device, compiled, numShots, params[0],
-                                      params[1], params[2], params[3],
-                                      params[4]));
+    return unwrap(mlir::submitProgram(device, compiled, parameters));
   }
   auto input = programFromInput(types, program, true).program;
   const nb::gil_scoped_release release;
   return unwrap(
-      mlir::submitProgram(device, std::move(input), numShots, programFormat,
-                          params[0], params[1], params[2], params[3], params[4],
+      mlir::submitProgram(device, std::move(input), parameters, programFormat,
                           options.value_or(mlir::CompilationOptions{})));
 }
 
@@ -1137,63 +1091,18 @@ template <class Payload>
         "QIR seed must fit a nonnegative signed 32-bit integer");
   }
   const nb::gil_scoped_release release;
-  auto device = unwrap(qdmi::builtin_driver::openDevice("mqt.ddsim.default"));
-  std::optional<qdmi::CustomJobParameter> randomSeed;
+  auto device = unwrap(qdmi::openDDSIMDevice());
+  qdmi::JobParameters parameters{.shots = shots};
   if (seed != 0) {
-    randomSeed = static_cast<int>(seed);
+    parameters.custom[0] = static_cast<int>(seed);
   }
-  auto job = unwrap(device.submitJob(payload, format, shots, randomSeed));
+  auto job = unwrap(device.submitJob(payload, format, parameters));
   unwrap(job.wait());
   if (unwrap(job.check()) != QDMI_JOB_STATUS_DONE) {
     throw std::runtime_error(
         "QIR execution failed; check the profile and supported operations");
   }
   return job;
-}
-
-/// Read routing metadata without JIT compilation or bitcode body
-/// materialization.
-[[nodiscard]] static std::optional<QDMI_Program_Format>
-qirFormat(llvm::StringRef payload, bool binary) {
-  const nb::gil_scoped_release release;
-  llvm::LLVMContext context;
-  llvm::SMDiagnostic diagnostic;
-  auto module = llvm::getLazyIRModule(
-      llvm::MemoryBuffer::getMemBuffer(payload, "<qir>", false), diagnostic,
-      context);
-  if (!module) {
-    if (!binary) {
-      return std::nullopt;
-    }
-    throw nb::value_error("Invalid QIR bitcode");
-  }
-  std::optional<QDMI_Program_Format> format;
-  for (const auto& function : *module) {
-    if (!function.hasFnAttribute(qir::ENTRY_POINT_ATTR)) {
-      continue;
-    }
-    if (format) {
-      throw nb::value_error("QIR requires exactly one entry point");
-    }
-    const auto attribute = function.getFnAttribute(qir::QIR_PROFILES_ATTR);
-    const auto profile = attribute.isStringAttribute()
-                             ? attribute.getValueAsString()
-                             : llvm::StringRef{};
-    if (profile.compare(qir::BASE_PROFILE) == 0) {
-      format = binary ? QDMI_PROGRAM_FORMAT_QIRBASEMODULE
-                      : QDMI_PROGRAM_FORMAT_QIRBASESTRING;
-    } else if (profile.compare(qir::ADAPTIVE_PROFILE) == 0) {
-      format = binary ? QDMI_PROGRAM_FORMAT_QIRADAPTIVEMODULE
-                      : QDMI_PROGRAM_FORMAT_QIRADAPTIVESTRING;
-    } else {
-      throw nb::value_error(
-          "QIR entry point requires a Base or Adaptive profile");
-    }
-  }
-  if (!format) {
-    throw nb::value_error("QIR requires exactly one entry point");
-  }
-  return format;
 }
 
 [[nodiscard]] static qdmi::Job
@@ -1220,12 +1129,20 @@ executeQIRInput(nb::handle program, size_t shots, uint64_t seed) {
     const auto bytes = nb::borrow<nb::bytes>(program);
     const llvm::StringRef payload(static_cast<const char*>(bytes.data()),
                                   bytes.size());
+    const auto format = [&] {
+      const nb::gil_scoped_release release;
+      return unwrap(mlir::detectQIRFormat(payload));
+    }();
     return executeQIR(std::as_bytes(std::span(payload.data(), payload.size())),
-                      *qirFormat(payload, true), shots, seed);
+                      *format, shots, seed);
   }
   if (nb::isinstance<nb::str>(program)) {
     const auto payload = nb::cast<std::string_view>(program);
-    if (auto format = qirFormat(payload, false)) {
+    const auto format = [&] {
+      const nb::gil_scoped_release release;
+      return unwrap(mlir::detectQIRFormat(payload, true));
+    }();
+    if (format) {
       // Python's UTF-8 storage includes the QDMI text terminator.
       return executeQIR(
           std::as_bytes(std::span(payload.data(), payload.size() + 1)), *format,
@@ -1258,6 +1175,8 @@ executeQIRInput(nb::handle program, size_t shots, uint64_t seed) {
 [[nodiscard]] static std::map<std::string, size_t>
 sample(PythonInputTypes& types, const nb::handle program, size_t shots,
        uint64_t seed) {
+  // DDSIM runs zero-shot jobs as statevector simulations; zero samples need
+  // no run.
   if (shots == 0) {
     return {};
   }
@@ -1290,22 +1209,16 @@ generateBenchmark(const Benchmark& benchmark) {
 }
 
 [[nodiscard]] static llvm::Expected<std::string>
-exportQPYFile(mlir::QCProgram program,
-              const mlir::TargetEnvironment* environment) {
+exportQPY(mlir::QCProgram program) {
   const nb::gil_scoped_acquire acquire;
   try {
-    auto circuit = qpyCircuit(std::move(program), environment);
+    auto circuit = bindings::qiskit::exportCircuitForQPY(std::move(program));
     auto data = nb::cast<nb::bytes>(writeQPY(circuit));
     return std::string(data.c_str(), data.size());
   } catch (const std::exception& error) {
     return llvm::createStringError(
         std::make_error_code(std::errc::invalid_argument), error.what());
   }
-}
-
-[[nodiscard]] static llvm::Expected<std::string>
-exportQPY(mlir::QCProgram program, const mlir::TargetEnvironment& environment) {
-  return exportQPYFile(std::move(program), &environment);
 }
 
 // NOLINTNEXTLINE(misc-use-internal-linkage): module entry point.
@@ -1689,8 +1602,8 @@ Constants use absolute tolerance 1e-15 without angle wrapping.)pb")
   m.def(
       "_native_gate",
       [](const mlir::CompilerTarget::OperationCapability& capability) {
-        const auto alias = mlir::nativeGateAlias(capability.name());
-        if (!alias || capability.canonicalName() != alias->canonicalName) {
+        const auto alias = capability.nativeAlias();
+        if (!alias) {
           return nb::object(nb::none());
         }
         const auto circuit = nb::module_::import_("qiskit.circuit");
@@ -1991,6 +1904,12 @@ Raises:
           "Sites supporting a compiler-targetable single-qubit gate.\n\n"
           "If the target supports measurement, these sites must also "
           "support readout.")
+      .def_prop_ro(
+          "max_site_id", &mlir::CompilerTarget::maxSiteId,
+          "The largest physical site ID, or None for a gate-set target.")
+      .def_prop_ro("sites_with_coherence_times",
+                   &mlir::CompilerTarget::sitesWithCoherenceTimes,
+                   "Sites that report T1 or T2, in compiler-vertex order.")
       .def_prop_ro("num_sites", &mlir::CompilerTarget::numSites,
                    "The number of target sites.")
       .def_prop_ro(
@@ -2344,10 +2263,10 @@ The exporter restores attached layout metadata when it is compatible with the
 selected target.
 
 Args:
-    target: Map static site IDs to qubit indices in target site order. All
-        qubits must be static sites of the target. Select applicable standard
-        gate names without checking device execution support. None applies no
-        target site mapping.
+    target: Select gate names and use static site IDs as physical qubit
+        indices. An explicit device target requires statically mapped qubits.
+        None uses the attached environment's payload limits and applies its
+        device mapping to statically mapped qubits.
     copy: Preserve the source program by exporting a copy.)pb")
       .def(
           "to_qco",
@@ -2542,10 +2461,10 @@ The exporter restores attached layout metadata when it is compatible with the
 selected target.
 
 Args:
-    target: Map static site IDs to qubit indices in target site order. All
-        qubits must be static sites of the target. Select applicable standard
-        gate names without checking device execution support. None applies no
-        target site mapping.
+    target: Select gate names and use static site IDs as physical qubit
+        indices. An explicit device target requires statically mapped qubits.
+        None uses the attached environment's payload limits and applies its
+        device mapping to statically mapped qubits.
     copy: Preserve the source program by exporting a copy.)pb")
       .def(
           "to_qc",
@@ -2756,6 +2675,7 @@ LLVM bitcode.)pb");
           "sample",
           [](const mlir::QIRProgram& self, size_t shots,
              uint64_t seed) -> std::map<std::string, size_t> {
+            // Zero shots would run a statevector simulation instead.
             if (shots == 0) {
               return {};
             }
@@ -3197,7 +3117,7 @@ compile it explicitly and keep the resulting :class:`CompiledProgram`.)pb");
         argv.push_back(nullptr);
         return mqtCoreRunCompiler(static_cast<int>(arguments.size()),
                                   argv.data(),
-                                  qpyAvailable ? &exportQPYFile : nullptr);
+                                  qpyAvailable ? &exportQPY : nullptr);
       },
       "arguments"_a, nb::call_guard<nb::gil_scoped_release>(),
       "Run the compiler command once. LLVM options can terminate the process.");

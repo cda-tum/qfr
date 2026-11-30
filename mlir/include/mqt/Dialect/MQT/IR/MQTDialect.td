@@ -374,7 +374,8 @@ def TargetEnvAttr : MQTAttr<"TargetEnv", "target_env"> {
   let summary = "Selected hardware target and execution format";
   let description = [{
     Combines typed compiler-target facts with the selected execution format and
-    supported program features.
+    supported program features. During staged compilation, an optional routing
+    target limits placement to the usable sites.
 
     The following environment pairs a one-site target with a producer-defined
     execution format:
@@ -391,7 +392,17 @@ def TargetEnvAttr : MQTAttr<"TargetEnv", "target_env"> {
     ```
   }];
   let parameters = (ins "CompilationTargetAttr":$compilation_target,
-      "PayloadSpecAttr":$payload_specification);
+      "PayloadSpecAttr":$payload_specification,
+      OptionalParameter<"CompilationTargetAttr">:$routing_target);
+  let builders = [AttrBuilder<
+      (ins "CompilationTargetAttr":$target, "PayloadSpecAttr":$payload), [{
+    return $_get($_ctxt, target, payload, CompilationTargetAttr{});
+  }]>];
+  let extraClassDeclaration = [{
+    TargetEnvAttr withRoutingTarget(CompilationTargetAttr target) const {
+      return get(getContext(), getCompilationTarget(), getPayloadSpecification(), target);
+    }
+  }];
   let assemblyFormat = "`<` struct(params) `>`";
 }
 

@@ -17,8 +17,10 @@
 #include "mqt/Dialect/CBit/IR/CBitOps.h"
 #include "mqt/Dialect/MQT/IR/MQTAttributes.h"
 #include "mqt/Dialect/MQT/IR/MQTDialect.h"
+#include "mqt/Dialect/MQT/IR/PayloadVersion.h"
 #include "mqt/Dialect/MQT/Transforms/GlobalPhaseNormalization.h"
 #include "mqt/Dialect/MQT/Transforms/LegalizePayloadControlFlow.h"
+#include "mqt/Dialect/MQT/Transforms/Passes.h"
 #include "mqt/Dialect/MQT/Utils/ConstantFolding.h"
 #include "mqt/Dialect/MQT/Utils/DelayUnit.h"
 #include "mqt/Dialect/MQT/Utils/Modifiers.h"
@@ -77,6 +79,7 @@
 #include "mlir/Support/WalkResult.h"
 #include "mlir/Transforms/GreedyPatternRewriteDriver.h"
 #include "mlir/Transforms/Passes.h"
+#include "mlir/Transforms/RegionUtils.h"
 
 #include "llvm/ADT/APInt.h"
 #include "llvm/ADT/DenseMap.h"
@@ -167,10 +170,8 @@ namespace {
 
 class OpenQASMEmitter {
 public:
-  explicit OpenQASMEmitter(ModuleOp moduleOp, bool version2 = false,
-                           const TargetEnvironment* environment = nullptr)
-      : version2_(version2), moduleOp(moduleOp),
-        preparedEnvironment(environment) {}
+  explicit OpenQASMEmitter(ModuleOp moduleOp, bool version2 = false)
+      : version2_(version2), moduleOp(moduleOp) {}
 
   [[nodiscard]] static bool hasGateSignature(func::FuncOp function) {
     if (function.getNumResults() != 0) {
@@ -209,6 +210,7 @@ public:
   }
 
   [[nodiscard]] LogicalResult emit(llvm::raw_ostream& sourceStream) {
+    assert(succeeded(verify(moduleOp)) && "OpenQASM export requires valid IR");
     if (failed(preflight())) {
       return failure();
     }
@@ -217,6 +219,11 @@ public:
       if (failed(mqt::normalizeAndDropEntryPhase(moduleOp, rewriter))) {
         return failure();
       }
+    } else if (dropGlobalPhases_) {
+      IRRewriter rewriter(moduleOp.getContext());
+      mqt::dropGlobalPhases(moduleOp, rewriter);
+      // A discarded phase can leave an otherwise unexportable calculation.
+      eliminateTriviallyDeadOps(rewriter, function.getBody());
     }
     if (failed(collectProgramShape())) {
       return failure();
@@ -322,13 +329,14 @@ private:
   std::optional<mqt::PayloadControlSupport> controlSupport_;
   uint64_t controlDepth_ = 0;
   bool version2_ = false;
+  /// Drop the entry-point global phase and omit native alias corrections there.
+  bool dropGlobalPhases_ = false;
 
   bool hasNonOutputGlobals_ = false;
   std::string deviceRegister_;
   uint64_t deviceWidth_ = 0;
   DenseMap<Operation*, cbit::StoreOp> measurementStores;
   ModuleOp moduleOp;
-  const TargetEnvironment* preparedEnvironment;
   func::FuncOp function;
   raw_indented_ostream* output = nullptr;
   DenseMap<Value, Resource> resources;
@@ -841,34 +849,26 @@ private:
   }
 
   [[nodiscard]] LogicalResult preflight() {
-    if (preparedEnvironment != nullptr ||
-        moduleOp->hasAttr(mqt::TargetEnvAttr::name)) {
-      const TargetEnvironmentAnalysis environment(moduleOp,
-                                                  preparedEnvironment);
+    if (moduleOp->hasAttr(mqt::TargetEnvAttr::name)) {
+      const TargetEnvironmentAnalysis environment(moduleOp);
       if (!environment) {
         return fail(moduleOp, environment.error());
       }
-      if (environment.environment().target().nativeOperationsKind() ==
+      const auto& target = environment.environment().target();
+      const auto& payload = environment.environment().payloadSpecification();
+      dropGlobalPhases_ = environment.environment().dropsGlobalPhases();
+      if (target.nativeOperationsKind() ==
           CompilerTarget::NativeOperations::Kind::Explicit) {
-        nativeTarget_ = environment.environment().target();
-        for (const auto& operation : nativeTarget_->operations()) {
+        nativeTarget_ = target;
+        for (const auto& operation : target.operations()) {
           usedNames.insert(operation.name());
         }
       }
-      const auto& format =
-          environment.environment().payloadSpecification().format();
-      if (format.id == "openqasm") {
-        acceptedVersions_ =
-            environment.environment().payloadSpecification().versionRange();
-        controlSupport_ =
-            mqt::PayloadControlSupport::read(moduleOp, environment);
-        if (!controlSupport_) {
-          return failure();
-        }
+      if (payload.format().id == mqt::OPENQASM_FORMAT_ID) {
+        acceptedVersions_ = payload.versionRange();
+        controlSupport_ = mqt::PayloadControlSupport::forPayload(payload);
       } else {
-        supportsDispatch = environment.environment()
-                               .payloadSpecification()
-                               .supportsUnrestrictedMultiwayBranching();
+        supportsDispatch = payload.supportsUnrestrictedMultiwayBranching();
       }
     }
     SmallVector<func::FuncOp> functions(moduleOp.getOps<func::FuncOp>());
@@ -1429,6 +1429,7 @@ private:
 
     llvm::SaveAndRestore outputGuard(output, &definitionOutput);
     llvm::SaveAndRestore functionGuard(function, gate);
+    llvm::SaveAndRestore phaseGuard(dropGlobalPhases_, false);
     if (failed(emitBlock(gate.getBody().front()))) {
       return failure();
     }
@@ -3178,11 +3179,11 @@ private:
     call.symbol = gateNames_.at(callee);
     if (nativeTarget_ && callee.isExternal()) {
       SmallVector<CompilerTarget::SiteId> sites;
-      SmallVector<Value> parameters;
+      SmallVector<std::optional<double>> values;
       size_t arity = 0;
       for (auto operand : operands) {
         if (operand.getType().isF64()) {
-          parameters.push_back(operand);
+          values.push_back(constantGateParameter(operand));
         } else if (auto site = operand.getDefiningOp<StaticOp>()) {
           sites.push_back(static_cast<CompilerTarget::SiteId>(site.getIndex()));
           ++arity;
@@ -3190,33 +3191,13 @@ private:
           ++arity;
         }
       }
-      StringRef canonical = call.symbol;
-      // A native alias matches its standard gate with the fixed parameters.
-      const auto alias = nativeGateAlias(call.symbol);
-      const bool nativeAlias =
-          alias && arity == alias->numQubits &&
-          parameters.size() == alias->numNativeParameters();
-      SmallVector<std::optional<double>> values;
-      if (nativeAlias) {
-        auto* open = parameters.begin();
-        for (const auto fixed : alias->parameters) {
-          values.push_back(fixed ? fixed : constantGateParameter(*open++));
-        }
-        canonical = alias->canonicalName;
-      } else {
-        for (auto parameter : parameters) {
-          values.push_back(constantGateParameter(parameter));
-        }
-      }
       const auto selected = nativeTarget_->findOperation(
-          canonical, arity, values.size(), [&](size_t i) { return values[i]; },
+          call.symbol, arity, values,
           sites.size() == arity
               ? std::optional<ArrayRef<CompilerTarget::SiteId>>(sites)
               : std::nullopt,
-          0,
-          [this, &call, nativeAlias](const auto& capability) {
-            return (!nativeAlias || capability.name() == call.symbol) &&
-                   hasCompatibleNativeMeaning(capability);
+          0, [this](const auto& capability) {
+            return hasCompatibleNativeMeaning(capability);
           });
       if (selected.capability == nullptr) {
         return fail(operation, "external gate is not native for the target");
@@ -3302,7 +3283,15 @@ private:
       return constantGateParameter(parameters[i]);
     };
     const auto symbol = body.getBaseSymbol();
-    const auto compatibleSpelling = [this, symbol](const auto& operation) {
+    const auto compatibleSpelling = [this, symbol,
+                                     controlCount](const auto& operation) {
+      if (controlCount != 0) {
+        // A controlled alias turns its phase correction into a relative phase.
+        const auto alias = operation.nativeAlias();
+        if (alias && alias->globalPhase != 0.) {
+          return false;
+        }
+      }
       // Standard U-family spellings differ from QC by a phase.
       return operation.name() != "U" && operation.name() != "u2" &&
              operation.name() != "u3" && operation.name() != "cu3" &&
@@ -3342,11 +3331,7 @@ private:
       }
       call.parameters.push_back(std::move(*expression));
     }
-    if (const auto alias = nativeGateAlias(call.symbol);
-        alias && capability->canonicalName() == alias->canonicalName) {
-      if (version2_ && alias->canonicalName == "r") {
-        return fail(unitary, "native GPI pulses require OpenQASM 3");
-      }
+    if (const auto alias = capability->nativeAlias()) {
       // The native gate takes only the parameters its alias leaves open.
       for (size_t index = alias->parameters.size(); index-- > 0;) {
         const auto fixed = alias->parameters[index];
@@ -3361,7 +3346,8 @@ private:
         }
         call.parameters.erase(call.parameters.begin() + index);
       }
-      if (alias->globalPhase != 0.) {
+      // OpenQASM 2 has no global phase.
+      if (alias->globalPhase != 0. && !dropGlobalPhases_ && !version2_) {
         auto phase =
             emitConstant(FloatAttr::get(Float64Type::get(unitary.getContext()),
                                         -alias->globalPhase),
@@ -3885,31 +3871,23 @@ private:
 } // namespace
 
 LogicalResult translateQCToOpenQASM3(OwningOpRef<ModuleOp> moduleOp,
-                                     llvm::raw_ostream& output,
-                                     const TargetEnvironment* environment) {
-  assert(succeeded(verify(*moduleOp)) && "OpenQASM export requires valid IR");
-  return OpenQASMEmitter(*moduleOp, false, environment).emit(output);
+                                     llvm::raw_ostream& output) {
+  return OpenQASMEmitter(*moduleOp).emit(output);
 }
 
-FailureOr<std::string>
-translateQCToOpenQASM3(OwningOpRef<ModuleOp> moduleOp,
-                       const TargetEnvironment* environment) {
+FailureOr<std::string> translateQCToOpenQASM3(OwningOpRef<ModuleOp> moduleOp) {
   std::string source;
   llvm::raw_string_ostream stream(source);
-  if (failed(
-          translateQCToOpenQASM3(std::move(moduleOp), stream, environment))) {
+  if (failed(translateQCToOpenQASM3(std::move(moduleOp), stream))) {
     return failure();
   }
   return source;
 }
 
-FailureOr<std::string>
-translateQCToOpenQASM2(OwningOpRef<ModuleOp> moduleOp,
-                       const TargetEnvironment* environment) {
-  assert(succeeded(verify(*moduleOp)) && "OpenQASM export requires valid IR");
+FailureOr<std::string> translateQCToOpenQASM2(OwningOpRef<ModuleOp> moduleOp) {
   std::string source;
   llvm::raw_string_ostream stream(source);
-  if (failed(OpenQASMEmitter(*moduleOp, true, environment).emit(stream))) {
+  if (failed(OpenQASMEmitter(*moduleOp, true).emit(stream))) {
     return failure();
   }
   return source;

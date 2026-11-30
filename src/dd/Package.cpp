@@ -993,8 +993,9 @@ vCachedEdge Package::project(const vEdge& state, mNode* projector,
     return vCachedEdge::zero();
   }
   assert(!state.isTerminal());
+  const auto key = matrixVectorMultiplication.hash(projector, state.p);
   if (const auto* cached =
-          matrixVectorMultiplication.lookup(projector, state.p);
+          matrixVectorMultiplication.lookupAt(key, projector, state.p);
       cached != nullptr) {
     return {cached->p, cached->w * static_cast<ComplexValue>(state.w)};
   }
@@ -1010,7 +1011,7 @@ vCachedEdge Package::project(const vEdge& state, mNode* projector,
     };
   }
   auto result = makeDDNode(state.p->v, edges);
-  matrixVectorMultiplication.insert(projector, state.p, result);
+  matrixVectorMultiplication.insertAt(key, projector, state.p, result);
   result.w = result.w * static_cast<ComplexValue>(state.w);
   return result;
 }
@@ -1139,7 +1140,9 @@ ComplexValue Package::innerProduct(const vEdge& x, const vEdge& y,
     return rWeight;
   }
 
-  if (const auto* r = vectorInnerProduct.lookup(x.p, y.p); r != nullptr) {
+  const auto key = vectorInnerProduct.hash(x.p, y.p);
+  if (const auto* r = vectorInnerProduct.lookupAt(key, x.p, y.p);
+      r != nullptr) {
     return r->w * rWeight;
   }
 
@@ -1162,7 +1165,7 @@ ComplexValue Package::innerProduct(const vEdge& x, const vEdge& y,
     }
     sum += innerProduct(e1, e2, w);
   }
-  vectorInnerProduct.insert(x.p, y.p, vCachedEdge::terminal(sum));
+  vectorInnerProduct.insertAt(key, x.p, y.p, vCachedEdge::terminal(sum));
   return sum * rWeight;
 }
 fp Package::fidelityOfMeasurementOutcomesRecursive(

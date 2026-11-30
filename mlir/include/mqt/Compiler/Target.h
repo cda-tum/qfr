@@ -10,6 +10,7 @@
 
 #pragma once
 
+#include "mqt/Compiler/NativeGates.h"
 #include "mqt/Dialect/MQT/IR/MQTAttributes.h"
 
 #include "llvm/ADT/ArrayRef.h"
@@ -31,32 +32,6 @@ namespace mlir {
 
 class MLIRContext;
 class Operation;
-
-/// A native gate that applies a standard gate with some parameters fixed.
-///
-/// The native gate takes the parameters left open in `parameters`, in order,
-/// and equals the standard gate followed by a global phase of `globalPhase`.
-struct NativeGateAlias {
-  /// Canonical name of the standard gate.
-  llvm::StringLiteral canonicalName;
-  /// Number of qubits.
-  size_t numQubits;
-  /// Standard-gate parameters; empty entries are native parameters.
-  llvm::ArrayRef<std::optional<double>> parameters;
-  /// Global phase of the native gate relative to the standard gate.
-  double globalPhase;
-
-  /// Return the number of parameters the native gate takes.
-  [[nodiscard]] size_t numNativeParameters() const {
-    return static_cast<size_t>(llvm::count(parameters, std::nullopt));
-  }
-};
-
-/// Return the standard-gate definition of a recognized native gate name.
-///
-/// GPI and GPI2 are fixed-angle R gates, and `sqrt_iswap` is XX+YY(-π/2, 0).
-[[nodiscard]] std::optional<NativeGateAlias>
-nativeGateAlias(llvm::StringRef name);
 
 /// Immutable description of the operations and topology available to
 /// compilation.
@@ -145,6 +120,9 @@ public:
 
     /// Return the raw T2 coherence time, if available.
     [[nodiscard]] std::optional<uint64_t> t2() const noexcept;
+
+    /// Return whether the site reports a T1 or T2 coherence time.
+    [[nodiscard]] bool hasCoherenceTimes() const noexcept { return t1_ || t2_; }
 
   private:
     Site(SiteId id, std::optional<std::string> name, std::optional<uint64_t> t1,
@@ -250,6 +228,11 @@ public:
 
     /// Return the compiler operation name, independently of its reported name.
     [[nodiscard]] llvm::StringRef canonicalName() const noexcept;
+
+    /// Return the native alias that the reported name spells, if any.
+    ///
+    /// Emitters pass only the alias's open parameters to such an operation.
+    [[nodiscard]] std::optional<NativeGateAlias> nativeAlias() const;
 
     /// Return the accepted operation arity.
     [[nodiscard]] Arity arity() const noexcept;
@@ -455,13 +438,23 @@ public:
   /// Return the number of compiler vertices and hardware sites.
   [[nodiscard]] size_t numSites() const noexcept;
 
+  /// Return the largest physical site ID, or nullopt for a gate-set target.
+  [[nodiscard]] std::optional<SiteId> maxSiteId() const noexcept;
+
   /// Return detailed sites in dense compiler-vertex order.
   [[nodiscard]] llvm::ArrayRef<Site> sites() const noexcept;
+
+  /// Return the sites that report T1 or T2, in compiler-vertex order.
+  [[nodiscard]] std::vector<Site> sitesWithCoherenceTimes() const;
 
   /// Return sites supporting a single-qubit gate.
   ///
   /// If the target supports measurement, require readout on these sites too.
   [[nodiscard]] std::vector<SiteId> placeableSites() const;
+
+  /// Return the placeable sites if placement does not admit every site.
+  [[nodiscard]] std::optional<llvm::SmallVector<SiteId>>
+  placeableSiteSubset() const;
 
   /// Return candidate sites that support a complete single-qubit basis.
   [[nodiscard]] std::vector<SiteId>
@@ -550,9 +543,12 @@ public:
 
   /// Select an executable spelling accepted by the optional format filter.
   ///
-  /// Prefer named controlled operations, then variadic base operations. Unknown
-  /// sites require support at every legal ordered placement. The capability is
-  /// null for unsupported operations and unrestricted native-operation sets.
+  /// The name is a compiler operation name or a reported spelling. A native
+  /// alias name with its native parameters matches only capabilities of the
+  /// same spelling. Prefer named controlled operations, then variadic base
+  /// operations. Unknown sites require support at every legal ordered
+  /// placement. The capability is null for unsupported operations and
+  /// unrestricted native-operation sets.
   [[nodiscard]] OperationMatch
   findOperation(llvm::StringRef name, size_t arity,
                 llvm::ArrayRef<std::optional<double>> parameters,
@@ -615,6 +611,15 @@ public:
   /// Materialize the source target facts as a typed MLIR attribute.
   [[nodiscard]] mqt::CompilationTargetAttr
   materialize(MLIRContext& context) const;
+
+  /// Return whether both handles share one immutable snapshot.
+  ///
+  /// Copies share their snapshot. Separately built targets never do, even if
+  /// their facts are equal.
+  [[nodiscard]] bool
+  sharesSnapshot(const CompilerTarget& other) const noexcept {
+    return storage_ == other.storage_;
+  }
 
 private:
   struct Storage;

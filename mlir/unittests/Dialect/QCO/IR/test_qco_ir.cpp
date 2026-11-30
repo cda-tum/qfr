@@ -2196,21 +2196,23 @@ TEST_F(QCOTest, CanonicalizesRedundantClassicalIfResults) {
     module {
       func.func @main(%condition: i1, %shared: i64) -> (i64, i64, i64) {
         %q0 = qco.alloc : !qco.qubit
-        %same, %first, %duplicate, %unused, %q1 =
+        %same, %first, %duplicate, %extent, %q1 =
             qco.if %condition args(%arg0 = %q0)
-                -> (i64, i64, i64, i64, !qco.qubit) {
+                -> (i64, i64, i64, index, !qco.qubit) {
           %value = arith.constant 1 : i64
-          %dead = arith.constant 3 : i64
+          %size = arith.constant 3 : index
           %q2 = qco.h %arg0 : !qco.qubit
-          qco.yield %shared, %value, %value, %dead, %q2
-              : i64, i64, i64, i64, !qco.qubit
+          qco.yield %shared, %value, %value, %size, %q2
+              : i64, i64, i64, index, !qco.qubit
         } else args(%arg0 = %q0) {
           %value = arith.constant 2 : i64
-          %dead = arith.constant 4 : i64
+          %size = arith.constant 4 : index
           %q2 = qco.x %arg0 : !qco.qubit
-          qco.yield %shared, %value, %value, %dead, %q2
-              : i64, i64, i64, i64, !qco.qubit
+          qco.yield %shared, %value, %value, %size, %q2
+              : i64, i64, i64, index, !qco.qubit
         }
+        %idle = qtensor.alloc(%extent) : tensor<?x!qco.qubit>
+        qtensor.dealloc %idle : tensor<?x!qco.qubit>
         qco.sink %q1 : !qco.qubit
         return %same, %first, %duplicate : i64, i64, i64
       }
@@ -2348,20 +2350,18 @@ TEST_F(QCOTest, DefaultOnlyIndexSwitchParser) {
 TEST_F(QCOTest, IndexSwitchWithClassicalResultRoundTripsAndPreservesTies) {
   constexpr StringLiteral mlirCode = R"mlir(
     module {
-      func.func @main(%index: index) -> i64 {
-        %q0 = qco.alloc : !qco.qubit
-        %state, %q1 = qco.index_switch %index -> (i64, !qco.qubit)
+      func.func @main(%index: index, %q0: !qco.qubit) -> (i64, !qco.qubit) {
+        %unused, %state, %q1 = qco.index_switch %index -> (index, i64, !qco.qubit)
         case 0 args(%arg0 = %q0) {
           %q2 = qco.h %arg0 : !qco.qubit
           %case = arith.constant 1 : i64
-          qco.yield %case, %q2 : i64, !qco.qubit
+          qco.yield %index, %case, %q2 : index, i64, !qco.qubit
         }
         default args(%arg0 = %q0) {
           %default = arith.constant 2 : i64
-          qco.yield %default, %arg0 : i64, !qco.qubit
+          qco.yield %index, %default, %arg0 : index, i64, !qco.qubit
         }
-        qco.sink %q1 : !qco.qubit
-        return %state : i64
+        return %state, %q1 : i64, !qco.qubit
       }
     }
   )mlir";
@@ -2370,6 +2370,10 @@ TEST_F(QCOTest, IndexSwitchWithClassicalResultRoundTripsAndPreservesTies) {
   ASSERT_TRUE(moduleOp);
   ASSERT_TRUE(succeeded(verify(*moduleOp)));
 
+  PassManager manager(context.get());
+  manager.addPass(createCanonicalizerPass());
+  ASSERT_TRUE(succeeded(manager.run(*moduleOp)));
+  ASSERT_TRUE(succeeded(qco::verifyLinearity(*moduleOp)));
   IndexSwitchOp switchOp;
   moduleOp->walk([&](IndexSwitchOp candidate) { switchOp = candidate; });
   ASSERT_TRUE(switchOp);

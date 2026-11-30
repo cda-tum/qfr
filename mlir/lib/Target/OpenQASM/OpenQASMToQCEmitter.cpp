@@ -10,7 +10,7 @@
 
 #include "OpenQASMToQCEmitter.h"
 
-#include "mqt/Compiler/Target.h"
+#include "mqt/Compiler/NativeGates.h"
 #include "mqt/Dialect/CBit/IR/CBitAttributes.h"
 #include "mqt/Dialect/CBit/IR/CBitOps.h"
 #include "mqt/Dialect/MQT/IR/MQTDialect.h"
@@ -142,11 +142,10 @@ public:
         classicalRegisters(program.registers.size()),
         scalarValues(program.scalars.size()),
         arrayValues_(program.arrays.size()) {
-    context
-        .loadDialect<qc::QCDialect, arith::ArithDialect, cf::ControlFlowDialect,
-                     func::FuncDialect, LLVM::LLVMDialect, math::MathDialect,
-                     memref::MemRefDialect, scf::SCFDialect, ub::UBDialect,
-                     bufferization::BufferizationDialect>();
+    context.loadDialect<
+        qc::QCDialect, arith::ArithDialect, cf::ControlFlowDialect,
+        func::FuncDialect, math::MathDialect, memref::MemRefDialect,
+        scf::SCFDialect, ub::UBDialect, bufferization::BufferizationDialect>();
     builder.setListener(&emissionBudget);
     builder.initialize();
     mainEntry = builder.getInsertionBlock();
@@ -581,6 +580,14 @@ private:
     if (!operand) {
       return {};
     }
+    const auto emitRotation = [&](Value shift) -> Value {
+      context.getOrLoadDialect<LLVM::LLVMDialect>();
+      if (expression.kind == frontend::BitVectorExpressionKind::RotateLeft) {
+        return LLVM::FshlOp::create(opBuilder, loc, operand, operand, shift);
+      }
+      return LLVM::FshrOp::create(opBuilder, loc, operand, operand, shift);
+    };
+
     const auto& distanceExpression =
         program.expressions.at(expression.distance);
     if (distanceExpression.kind == frontend::ExpressionKind::Constant) {
@@ -595,11 +602,7 @@ private:
       }
       auto shift = arith::ConstantIntOp::create(
           opBuilder, loc, normalized, static_cast<unsigned>(expression.width));
-      return expression.kind == frontend::BitVectorExpressionKind::RotateLeft
-                 ? LLVM::FshlOp::create(opBuilder, loc, operand, operand, shift)
-                       .getResult()
-                 : LLVM::FshrOp::create(opBuilder, loc, operand, operand, shift)
-                       .getResult();
+      return emitRotation(shift);
     }
 
     auto distance = emitExpression(opBuilder, expression.distance, {});
@@ -613,24 +616,14 @@ private:
         opBuilder, loc, static_cast<int64_t>(expression.width), 64);
     auto remainder =
         arith::RemSIOp::create(opBuilder, loc, distance, widthConstant);
-    auto positive =
+    // Funnel shifts reduce their unsigned count modulo the bit width.
+    // Adding the width keeps the signed remainder nonnegative and still fits
+    // in the packed integer, including at width one.
+    auto biased =
         arith::AddIOp::create(opBuilder, loc, remainder, widthConstant);
-    auto normalized =
-        arith::RemSIOp::create(opBuilder, loc, positive, widthConstant);
-    auto packedType = type;
-    Value shift = normalized;
-    if (expression.width < 64) {
-      shift = arith::TruncIOp::create(opBuilder, loc, packedType, normalized);
-    } else if (expression.width > 64) {
-      shift = arith::ExtUIOp::create(opBuilder, loc, packedType, normalized);
-    }
-    Value rotated =
-        expression.kind == frontend::BitVectorExpressionKind::RotateLeft
-            ? LLVM::FshlOp::create(opBuilder, loc, operand, operand, shift)
-                  .getResult()
-            : LLVM::FshrOp::create(opBuilder, loc, operand, operand, shift)
-                  .getResult();
-    return rotated;
+    return emitRotation(
+        emitScalarCast(opBuilder, loc, biased, frontend::ScalarType::Uint,
+                       frontend::ScalarType::Uint, type.getWidth()));
   }
 
   [[nodiscard]] TypedAttr constantAttribute(frontend::ExpressionId id) {
@@ -1141,7 +1134,7 @@ private:
       LogicalResult result = success();
       qc::CtrlOp::create(
           opBuilder, loc, controlValues, targets, [&](ValueRange aliases) {
-            result = qc::emitStandardGate(opBuilder, loc, qc::StandardGate::U3,
+            result = qc::emitStandardGate(opBuilder, loc, qc::StandardGate::U,
                                           parameters.take_front(3), aliases);
           });
       return result;
@@ -1150,8 +1143,7 @@ private:
     const auto emitCatalogLowering = [&](ValueRange primitiveQubits) {
       const auto emitBody = [&](ValueRange bodyQubits) {
         // Native aliases share the compiler's standard-gate definition.
-        if (const auto alias = nativeGateAlias(
-                qc::getStandardGateDescriptor(catalog->gate).operationSymbol)) {
+        if (const auto alias = nativeGateAlias(catalog->name)) {
           const auto constant = [&](double value) -> Value {
             return arith::ConstantFloatOp::create(
                 opBuilder, loc, opBuilder.getF64Type(), APFloat(value));
@@ -1159,20 +1151,14 @@ private:
           if (alias->globalPhase != 0.) {
             qc::GPhaseOp::create(opBuilder, loc, constant(alias->globalPhase));
           }
-          SmallVector<Value> values;
-          auto open = parameters.begin();
-          for (const auto fixed : alias->parameters) {
-            values.push_back(fixed ? constant(*fixed) : *open++);
-          }
+          SmallVector<Value> native(parameters);
           return qc::emitStandardGate(
-              opBuilder, loc,
-              qc::lookupStandardGateByOperationSymbol(alias->canonicalName)
-                  ->gate,
-              values, bodyQubits);
+              opBuilder, loc, catalog->gate,
+              alias->expandParameters<Value>(native, constant), bodyQubits);
         }
         if (catalog->gate == qc::StandardGate::BuiltinU ||
             catalog->gate == qc::StandardGate::U2 ||
-            (catalog->gate == qc::StandardGate::U3 && catalog->name != "u")) {
+            (catalog->gate == qc::StandardGate::U && catalog->name != "u")) {
           Value phase;
           if (catalog->gate == qc::StandardGate::BuiltinU &&
               !program.openQASM2) {
@@ -1183,7 +1169,7 @@ private:
           qc::GPhaseOp::create(opBuilder, loc, phase);
           const auto primitive = catalog->gate == qc::StandardGate::U2
                                      ? qc::StandardGate::U2
-                                     : qc::StandardGate::U3;
+                                     : qc::StandardGate::U;
           return qc::emitStandardGate(opBuilder, loc, primitive, parameters,
                                       bodyQubits);
         }

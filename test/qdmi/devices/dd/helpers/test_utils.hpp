@@ -26,7 +26,7 @@ namespace qdmi_test {
 
 struct SessionGuard {
   MQT_DDSIM_QDMI_Device_Session session{nullptr};
-  explicit SessionGuard(const char* qubits = nullptr);
+  explicit SessionGuard(size_t numQubits = 3);
   ~SessionGuard();
   SessionGuard(const SessionGuard&) = delete;
   SessionGuard& operator=(const SessionGuard&) = delete;

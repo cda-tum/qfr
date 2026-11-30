@@ -42,6 +42,7 @@
 #include "llvm/Support/raw_ostream.h"
 
 #include <cassert>
+#include <complex>
 #include <cstring>
 #include <initializer_list>
 #include <map>
@@ -58,8 +59,7 @@
 using mlir::CompilerTarget;
 
 static qdmi::Device openTwoQubitDdsimDevice() {
-  return llvm::cantFail(qdmi::builtin_driver::openDevice("mqt.ddsim.default",
-                                                         R"({"custom1":"2"})"));
+  return llvm::cantFail(qdmi::openDDSIMDevice(2));
 }
 
 static qdmi::Device openScDevice(const char* filename) {
@@ -184,11 +184,10 @@ TEST(CompilerQDMIAdapterTest, QueriesNamesAndSiteIndicesOncePerSnapshot) {
 }
 
 TEST(CompilerQDMIAdapterTest, InfersDDSIMTargetFacts) {
-  const auto device =
-      llvm::cantFail(qdmi::Session::openDevice("mqt.ddsim.default"));
+  const auto device = llvm::cantFail(qdmi::openDDSIMDevice(7));
   const auto target = llvm::cantFail(mlir::compilerTargetFromDevice(device));
 
-  EXPECT_EQ(target.numSites(), 65535);
+  EXPECT_EQ(target.numSites(), 7);
   EXPECT_EQ(target.connectivityKind(),
             CompilerTarget::Connectivity::Kind::AllToAll);
   EXPECT_EQ(target.nativeOperationsKind(),
@@ -548,8 +547,7 @@ TEST(CompilerQDMIAdapterTest,
     const auto resetExporter =
         llvm::scope_exit([] { mlir::setQPYExporter(nullptr); });
     mlir::setQPYExporter(
-        +[](mlir::QCProgram program,
-            const mlir::TargetEnvironment&) -> llvm::Expected<std::string> {
+        +[](mlir::QCProgram program) -> llvm::Expected<std::string> {
           const auto expectedLayout =
               mlir::mqt::QubitLayout{
                   .initial = {0},
@@ -875,9 +873,6 @@ TEST(CompilerQDMIAdapterTest,
   const auto compiled = llvm::cantFail(
       mlir::compileProgram(mlir::OpenQASMProgram(source), device));
   EXPECT_EQ(creations, 0);
-  EXPECT_TRUE(
-      llvm::errorToBool(mlir::submitProgram(device, compiled, -1).takeError()));
-  EXPECT_EQ(creations, 0);
   EXPECT_EQ(compiled.programFormat(), QDMI_PROGRAM_FORMAT_QASM3);
   ASSERT_GE(compiled.payload().size(), 4);
   EXPECT_TRUE(compiled.payload().starts_with("OPENQASM 3;"));
@@ -886,13 +881,14 @@ TEST(CompilerQDMIAdapterTest,
   EXPECT_EQ(creations, 0);
   EXPECT_FALSE(llvm::errorToBool(
       mlir::validateTargetCompatibility(compiled.environment(), destination)));
-  auto job = llvm::cantFail(mlir::submitProgram(device, compiled, 32));
+  auto job =
+      llvm::cantFail(mlir::submitProgram(device, compiled, {.shots = 32}));
   EXPECT_EQ(creations, 1);
   EXPECT_TRUE(llvm::cantFail(job.wait()));
   EXPECT_EQ(llvm::cantFail(job.getShots()).size(), 32);
   const auto otherSession = openTwoQubitDdsimDevice();
-  auto otherJob =
-      llvm::cantFail(mlir::submitProgram(otherSession, compiled, 16));
+  auto otherJob = llvm::cantFail(
+      mlir::submitProgram(otherSession, compiled, {.shots = 16}));
   EXPECT_TRUE(llvm::cantFail(otherJob.wait()));
   EXPECT_EQ(llvm::cantFail(otherJob.getShots()).size(), 16);
 
@@ -1019,7 +1015,8 @@ TEST(CompilerQDMIAdapterTest, CompilesAdaptiveMeasurementControlledLoop) {
       "c = measure q; while (c) { x q; c = measure q; }";
   auto compiled = llvm::cantFail(
       mlir::compileProgram(mlir::OpenQASMProgram(source), device));
-  auto job = llvm::cantFail(mlir::submitProgram(device, compiled, 8));
+  auto job =
+      llvm::cantFail(mlir::submitProgram(device, compiled, {.shots = 8}));
   ASSERT_TRUE(llvm::cantFail(job.wait()));
   EXPECT_EQ(llvm::cantFail(job.getCounts()).at("0"), 8);
 }
@@ -1065,8 +1062,8 @@ TEST(CompilerQDMIAdapterTest, ExecutesStableRegisterHelpers) {
   auto ir = std::get<mlir::QIRProgram>(std::move(*compiled)).intoLLVMIR();
   ASSERT_TRUE(mlir::succeeded(ir));
   const auto device = openTwoQubitDdsimDevice();
-  auto job = llvm::cantFail(
-      device.submitJob(*ir, QDMI_PROGRAM_FORMAT_QIRADAPTIVESTRING, 8));
+  auto job = llvm::cantFail(device.submitJob(
+      *ir, QDMI_PROGRAM_FORMAT_QIRADAPTIVESTRING, {.shots = 8}));
   ASSERT_TRUE(llvm::cantFail(job.wait()));
   EXPECT_EQ(llvm::cantFail(job.getCounts()).at("10"), 8);
 }
@@ -1143,8 +1140,8 @@ TEST(CompilerQDMIAdapterTest, SubmissionQueriesOnlyTheRequiredMetadata) {
   EXPECT_EQ(siteLists, 1);
   EXPECT_EQ(calibrationQueries, 0);
   siteLists = calibrationQueries = 0;
-  auto prepared = llvm::cantFail(mlir::trySubmitPrograms(
-      device, {&compiled}, 4, {}, {}, {}, {}, {}, &destination));
+  auto prepared = llvm::cantFail(
+      mlir::trySubmitPrograms(device, {&compiled}, {.shots = 4}, &destination));
   EXPECT_EQ(siteLists, 0);
   EXPECT_EQ(calibrationQueries, 0);
   ASSERT_TRUE(prepared);
@@ -1152,7 +1149,8 @@ TEST(CompilerQDMIAdapterTest, SubmissionQueriesOnlyTheRequiredMetadata) {
   EXPECT_EQ(llvm::cantFail(prepared->getCounts()).at("0"), 4);
 
   siteLists = calibrationQueries = 0;
-  auto job = llvm::cantFail(mlir::submitProgram(device, compiled, 4));
+  auto job =
+      llvm::cantFail(mlir::submitProgram(device, compiled, {.shots = 4}));
   EXPECT_EQ(siteLists, 1);
   EXPECT_EQ(calibrationQueries, 0);
   ASSERT_TRUE(llvm::cantFail(job.wait()));
@@ -1160,7 +1158,7 @@ TEST(CompilerQDMIAdapterTest, SubmissionQueriesOnlyTheRequiredMetadata) {
 
   siteLists = calibrationQueries = 0;
   auto sourceJob = llvm::cantFail(
-      mlir::submitProgram(device, mlir::OpenQASMProgram(source), 4));
+      mlir::submitProgram(device, mlir::OpenQASMProgram(source), {.shots = 4}));
   EXPECT_EQ(siteLists, 1);
   EXPECT_GT(calibrationQueries, 0);
   ASSERT_TRUE(llvm::cantFail(sourceJob.wait()));
@@ -1360,39 +1358,149 @@ TEST(CompilerQDMIAdapterTest, EmitsOnlyAdvertisedNativeNames) {
 TEST(CompilerQDMIAdapterTest, ExecutesNativeAliasPayloadsOnDDSIM) {
   using Capability = CompilerTarget::OperationCapability;
   const auto device = openTwoQubitDdsimDevice();
-  for (const auto [entangler, numParameters] :
-       {std::pair{"zz", 1U}, std::pair{"sqrt_iswap", 0U}}) {
-    const auto target = llvm::cantFail(CompilerTarget::create(
-        2, CompilerTarget::Connectivity::allToAll(),
-        CompilerTarget::NativeOperations::fromOperations({
-            llvm::cantFail(Capability::create("gpi", 1, 1)),
-            llvm::cantFail(Capability::create("gpi2", 1, 1)),
-            llvm::cantFail(Capability::create(entangler, 2, numParameters)),
-            llvm::cantFail(Capability::create("measure", 1, 0)),
-        })));
-    for (const auto format : {
-             QDMI_PROGRAM_FORMAT_QASM3,
-             QDMI_PROGRAM_FORMAT_QIRBASESTRING,
-             QDMI_PROGRAM_FORMAT_QIRADAPTIVESTRING,
-         }) {
-      SCOPED_TRACE(std::string(entangler) + " " + std::to_string(format));
-      auto compiled = mlir::CompiledProgram::compile(
-          mlir::OpenQASMProgram("OPENQASM 3; include \"stdgates.inc\"; "
-                                "qubit[2] q; x q[0]; cx q[0], q[1]; "
-                                "bit[2] c = measure q;"),
-          mlir::TargetEnvironment(
-              target, llvm::cantFail(
-                          mlir::payloadSpecificationForProgramFormat(format))));
-      MQT_ASSERT_SUCCESS(compiled);
+  const auto target = llvm::cantFail(CompilerTarget::create(
+      2, CompilerTarget::Connectivity::allToAll(),
+      CompilerTarget::NativeOperations::fromOperations({
+          llvm::cantFail(Capability::create("gpi", 1, 1)),
+          llvm::cantFail(Capability::create("gpi2", 1, 1)),
+          llvm::cantFail(Capability::create("zz", 2, 1)),
+          llvm::cantFail(Capability::create("measure", 1, 0)),
+      })));
+  for (const auto format : {
+           QDMI_PROGRAM_FORMAT_QASM3,
+           QDMI_PROGRAM_FORMAT_QIRBASESTRING,
+           QDMI_PROGRAM_FORMAT_QIRADAPTIVESTRING,
+       }) {
+    SCOPED_TRACE(format);
+    auto compiled = mlir::CompiledProgram::compile(
+        mlir::OpenQASMProgram("OPENQASM 3; include \"stdgates.inc\"; "
+                              "qubit[2] q; x q[0]; cx q[0], q[1]; "
+                              "bit[2] c = measure q;"),
+        mlir::TargetEnvironment(
+            target, llvm::cantFail(
+                        mlir::payloadSpecificationForProgramFormat(format))));
+    MQT_ASSERT_SUCCESS(compiled);
+    const auto& payload = compiled->payload();
+    EXPECT_NE(payload.find("gpi"), std::string::npos);
+    EXPECT_NE(payload.find("zz"), std::string::npos);
+    auto job = llvm::cantFail(device.submitJob(payload, format, {.shots = 8}));
+    ASSERT_TRUE(llvm::cantFail(job.wait()));
+    EXPECT_EQ(llvm::cantFail(job.getShots()),
+              std::vector<std::string>(8, "11"));
+  }
+}
+
+TEST(CompilerQDMIAdapterTest, NativeAliasDevicesUseTheirOwnSignatures) {
+  const auto target = llvm::cantFail(
+      mlir::compilerTargetFromDevice(openScDevice("native-alias-sc.json")));
+  ASSERT_TRUE(target.synthesisBasis());
+  EXPECT_EQ(target.synthesisBasis()->singleQubit,
+            CompilerTarget::SingleQubitBasis::GPI);
+  ASSERT_TRUE(target.synthesisBasis()->entangler);
+  EXPECT_EQ(target.synthesisBasis()->entangler->gate,
+            CompilerTarget::GateKind::SQRTISWAP);
+  // Moving the excitation with sqrt_iswap twice lets gpi complete "11".
+  constexpr std::string_view opaque = R"mlir(module {
+    func.func private @gpi(f64, !qc.qubit)
+    func.func private @sqrt_iswap(!qc.qubit, !qc.qubit)
+    func.func @main() -> !cbit.reg<2> attributes {mqt.entry_point} {
+      %zero = arith.constant 0 : index
+      %one = arith.constant 1 : index
+      %phi = arith.constant 0.0 : f64
+      %q0 = qc.static 0 : !qc.qubit
+      %q1 = qc.static 1 : !qc.qubit
+      func.call @gpi(%phi, %q0) : (f64, !qc.qubit) -> ()
+      func.call @sqrt_iswap(%q0, %q1) : (!qc.qubit, !qc.qubit) -> ()
+      func.call @sqrt_iswap(%q0, %q1) : (!qc.qubit, !qc.qubit) -> ()
+      func.call @gpi(%phi, %q0) : (f64, !qc.qubit) -> ()
+      %bits = cbit.alloc(#cbit.init<undefined>) : !cbit.reg<2>
+      %m0 = qc.measure %q0 : !qc.qubit -> i1
+      %m1 = qc.measure %q1 : !qc.qubit -> i1
+      cbit.store %m0, %bits[%zero] : !cbit.reg<2>
+      cbit.store %m1, %bits[%one] : !cbit.reg<2>
+      return %bits : !cbit.reg<2>
+    }
+  })mlir";
+  const auto device = openTwoQubitDdsimDevice();
+  for (const auto format : {
+           QDMI_PROGRAM_FORMAT_QASM3,
+           QDMI_PROGRAM_FORMAT_QIRBASESTRING,
+           QDMI_PROGRAM_FORMAT_QIRADAPTIVESTRING,
+       }) {
+    SCOPED_TRACE(format);
+    const mlir::TargetEnvironment environment(
+        target,
+        llvm::cantFail(mlir::payloadSpecificationForProgramFormat(format)));
+    auto synthesized = mlir::CompiledProgram::compile(
+        mlir::OpenQASMProgram("OPENQASM 3; include \"stdgates.inc\"; "
+                              "qubit[2] q; x q[0]; cx q[0], q[1]; "
+                              "bit[2] c = measure q;"),
+        environment);
+    MQT_ASSERT_SUCCESS(synthesized);
+    auto program = mlir::QCProgram::fromMLIRString(opaque);
+    MQT_ASSERT_SUCCESS(program);
+    auto external =
+        mlir::CompiledProgram::serialize(std::move(*program), environment);
+    MQT_ASSERT_SUCCESS(external);
+    for (const auto* compiled : {&*synthesized, &*external}) {
       const auto& payload = compiled->payload();
-      EXPECT_NE(payload.find("gpi"), std::string::npos);
-      EXPECT_NE(payload.find(entangler), std::string::npos);
-      auto job = llvm::cantFail(device.submitJob(payload, format, 8));
+      if (format == QDMI_PROGRAM_FORMAT_QASM3) {
+        EXPECT_NE(payload.find("gpi("), std::string::npos);
+        EXPECT_NE(payload.find("sqrt_iswap $"), std::string::npos);
+      } else {
+        // QIR declares each native gate with the device's signature.
+        EXPECT_NE(payload.find("declare void @__quantum__qis__gpi__body("
+                               "double, ptr)"),
+                  std::string::npos);
+        EXPECT_NE(payload.find("declare void @__quantum__qis__sqrt_iswap__"
+                               "body(ptr, ptr)"),
+                  std::string::npos);
+      }
+      auto job =
+          llvm::cantFail(device.submitJob(payload, format, {.shots = 8}));
       ASSERT_TRUE(llvm::cantFail(job.wait()));
       EXPECT_EQ(llvm::cantFail(job.getShots()),
                 std::vector<std::string>(8, "11"));
     }
   }
+  // OpenQASM 2 declares native gates as opaque gates.
+  auto qasm2 = mlir::CompiledProgram::compile(
+      mlir::OpenQASMProgram("OPENQASM 3; include \"stdgates.inc\"; "
+                            "qubit[2] q; x q[0]; cx q[0], q[1];"),
+      mlir::TargetEnvironment(
+          target, llvm::cantFail(mlir::payloadSpecificationForProgramFormat(
+                      QDMI_PROGRAM_FORMAT_QASM2))));
+  MQT_ASSERT_SUCCESS(qasm2);
+  EXPECT_NE(qasm2->payload().find("opaque gpi(p0) q0;"), std::string::npos);
+  EXPECT_NE(qasm2->payload().find("opaque sqrt_iswap q0, q1;"),
+            std::string::npos);
+}
+
+TEST(CompilerQDMIAdapterTest, NativeAliasQIRPreservesGlobalPhase) {
+  using Capability = CompilerTarget::OperationCapability;
+  const auto target = llvm::cantFail(CompilerTarget::create(
+      1, CompilerTarget::Connectivity::allToAll(),
+      CompilerTarget::NativeOperations::fromOperations({
+          llvm::cantFail(Capability::create("gpi", 1, 1)),
+          llvm::cantFail(Capability::create("gpi2", 1, 1)),
+          llvm::cantFail(Capability::create("gphase", 0, 1)),
+      })));
+  auto compiled = mlir::CompiledProgram::compile(
+      mlir::OpenQASMProgram(
+          "OPENQASM 3; include \"stdgates.inc\"; qubit q; x q;"),
+      mlir::TargetEnvironment(
+          target, llvm::cantFail(mlir::payloadSpecificationForProgramFormat(
+                      QDMI_PROGRAM_FORMAT_QIRBASESTRING))));
+  MQT_ASSERT_SUCCESS(compiled);
+  ASSERT_NE(compiled->payload().find("__quantum__qis__gpi__body"),
+            std::string::npos);
+  auto job = llvm::cantFail(openTwoQubitDdsimDevice().submitJob(
+      compiled->payload(), QDMI_PROGRAM_FORMAT_QIRBASESTRING, {.shots = 0}));
+  ASSERT_TRUE(llvm::cantFail(job.wait()));
+  const auto state = llvm::cantFail(job.getDenseStateVector());
+  ASSERT_EQ(state.size(), 2U);
+  EXPECT_NEAR(std::abs(state[0]), 0., 1e-12);
+  EXPECT_NEAR(std::abs(state[1] - 1.), 0., 1e-12);
 }
 
 TEST(CompilerQDMIAdapterTest, RejectsScalarQIROutputs) {
@@ -1434,6 +1542,8 @@ TEST(CompilerQDMIAdapterTest, RejectsScalarQIROutputs) {
 TEST(CompilerQDMIAdapterTest, PreservesNativeGateNamesThroughExport) {
   auto program = mlir::QCProgram::fromMLIRString(R"mlir(module {
     func.func @main() attributes {mqt.entry_point} {
+      %phase = arith.constant 0.25 : f64
+      qc.gphase(%phase)
       %q0 = qc.static 0 : !qc.qubit
       %q1 = qc.static 1 : !qc.qubit
       %q2 = qc.static 2 : !qc.qubit
@@ -1458,11 +1568,13 @@ TEST(CompilerQDMIAdapterTest, PreservesNativeGateNamesThroughExport) {
   const mlir::TargetEnvironment environment(
       target, llvm::cantFail(mlir::payloadSpecificationForProgramFormat(
                   QDMI_PROGRAM_FORMAT_QIRBASESTRING)));
-  auto qasm = program->copy().intoOpenQASM3(&environment);
+  mlir::attachTargetEnvironment(program->module(), environment);
+  auto qasm = program->copy().intoOpenQASM3();
   ASSERT_TRUE(mlir::succeeded(qasm));
   EXPECT_NE(qasm->source().find("cnot $0, $1;"), std::string::npos);
   EXPECT_NE(qasm->source().find("cnot $1, $2;"), std::string::npos);
-  auto qir = std::move(*program).intoQIR(mlir::QIRProfile::Base, &environment);
+  EXPECT_EQ(qasm->source().find("gphase("), std::string::npos);
+  auto qir = std::move(*program).intoQIR(mlir::QIRProfile::Base);
   ASSERT_TRUE(mlir::succeeded(qir));
   auto references =
       mlir::parseSourceString<mlir::ModuleOp>(R"mlir(module {
@@ -1480,6 +1592,7 @@ TEST(CompilerQDMIAdapterTest, PreservesNativeGateNamesThroughExport) {
     ASSERT_TRUE(mlir::succeeded(qir->cleanup()));
     auto text = qir->copy().intoLLVMIR();
     ASSERT_TRUE(mlir::succeeded(text));
+    EXPECT_EQ(text->find("__quantum__qis__gphase__body"), std::string::npos);
     EXPECT_EQ(text->find("call void @__quantum__qis__cx__body"),
               std::string::npos);
     EXPECT_NE(text->find("call void @__quantum__qis__cnot__body"),
@@ -1666,10 +1779,9 @@ TEST(CompilerQDMIAdapterTest, ReconstructsTerminalReceiverReadout) {
   EXPECT_EQ(compiled->payload().find("output "), std::string::npos);
   EXPECT_EQ(compiled->payload().find("= \""), std::string::npos);
   EXPECT_NE(compiled->payload().find("x $2;"), std::string::npos);
-  const auto device =
-      llvm::cantFail(qdmi::Session::openDevice("mqt.ddsim.default"));
-  auto job = llvm::cantFail(
-      device.submitJob(compiled->payload(), QDMI_PROGRAM_FORMAT_QASM3, 8));
+  const auto device = llvm::cantFail(qdmi::openDDSIMDevice(3));
+  auto job = llvm::cantFail(device.submitJob(
+      compiled->payload(), QDMI_PROGRAM_FORMAT_QASM3, {.shots = 8}));
   ASSERT_TRUE(llvm::cantFail(job.wait()));
   for (const auto& shot : llvm::cantFail(job.getShots())) {
     EXPECT_EQ(llvm::cantFail(layout.decodeBits(shot)), "10101");
@@ -1695,7 +1807,8 @@ TEST(CompilerQDMIAdapterTest, PreservesKnownZeroOutputsWithoutMeasurements) {
     MQT_ASSERT_SUCCESS(compiled);
     EXPECT_EQ(compiled->resultWidth(), 2);
     EXPECT_FALSE(compiled->resultLayout());
-    auto job = llvm::cantFail(device.submitJob(compiled->payload(), format, 3));
+    auto job = llvm::cantFail(
+        device.submitJob(compiled->payload(), format, {.shots = 3}));
     ASSERT_TRUE(llvm::cantFail(job.wait()));
     const auto shots = llvm::cantFail(job.getShots());
     EXPECT_EQ(shots, std::vector<std::string>(3, "00"));
@@ -1713,8 +1826,8 @@ TEST(CompilerQDMIAdapterTest, DefaultSerializationPreservesDynamicReadout) {
   MQT_ASSERT_SUCCESS(compiled);
   EXPECT_FALSE(compiled->resultLayout());
   EXPECT_EQ(compiled->payload().find("if (true)"), std::string::npos);
-  auto job = llvm::cantFail(
-      device.submitJob(compiled->payload(), QDMI_PROGRAM_FORMAT_QASM3, 8));
+  auto job = llvm::cantFail(device.submitJob(
+      compiled->payload(), QDMI_PROGRAM_FORMAT_QASM3, {.shots = 8}));
   ASSERT_TRUE(llvm::cantFail(job.wait()));
   EXPECT_EQ(llvm::cantFail(job.getShots()), std::vector<std::string>(8, "1"));
 }
@@ -1871,8 +1984,8 @@ TEST(CompilerQDMIAdapterTest, TerminalReadoutAllowsIndependentGates) {
         EXPECT_EQ(measurement < barrier, site == 0);
         continue;
       }
-      auto job = llvm::cantFail(
-          device.submitJob(compiled->payload(), QDMI_PROGRAM_FORMAT_QASM3, 8));
+      auto job = llvm::cantFail(device.submitJob(
+          compiled->payload(), QDMI_PROGRAM_FORMAT_QASM3, {.shots = 8}));
       ASSERT_TRUE(llvm::cantFail(job.wait()));
       EXPECT_EQ(llvm::cantFail(job.getShots()),
                 std::vector<std::string>(8, site == 0 ? "11" : "01"));
@@ -1937,8 +2050,8 @@ TEST(CompilerQDMIAdapterTest, PreservesGeneralCallsAfterMeasurement) {
   auto compiled = mlir::CompiledProgram::serialize(std::move(*program), device,
                                                    QDMI_PROGRAM_FORMAT_QASM3);
   MQT_ASSERT_SUCCESS(compiled);
-  auto job = llvm::cantFail(
-      device.submitJob(compiled->payload(), QDMI_PROGRAM_FORMAT_QASM3, 8));
+  auto job = llvm::cantFail(device.submitJob(
+      compiled->payload(), QDMI_PROGRAM_FORMAT_QASM3, {.shots = 8}));
   ASSERT_TRUE(llvm::cantFail(job.wait()));
   EXPECT_EQ(llvm::cantFail(job.getShots()), std::vector<std::string>(8, "0"));
 }
@@ -2291,8 +2404,8 @@ TEST(CompilerQDMIAdapterTest, SubmitsCompatibleProgramsTogether) {
         mlir::OpenQASMProgram("OPENQASM 3.0; include \"stdgates.inc\"; "
                               "qubit[2] q; bit[2] c; x q[1]; c = measure q;"),
         device, program->programFormat()));
-    auto job =
-        llvm::cantFail(mlir::trySubmitPrograms(device, {program, &other}, 3));
+    auto job = llvm::cantFail(
+        mlir::trySubmitPrograms(device, {program, &other}, {.shots = 3}));
     ASSERT_TRUE(job);
     ASSERT_TRUE(llvm::cantFail(job->wait()));
     EXPECT_EQ(llvm::cantFail(job->getShots(0)),

@@ -88,7 +88,8 @@ using Clang 23.1.6, mold from the SDK, and ThinLTO. macOS builds use Apple Clang
 and ThinLTO with a macOS 13.3 deployment target. Windows wheels use Visual
 Studio’s clang-cl and lld-link with ThinLTO. Select the same tools with
 `cmake --preset windows-clang` in an x64 or ARM64 Visual Studio 2026 developer
-shell with Clang and the MSVC 14.52 or newer C++ libraries installed.
+shell with Clang and the MSVC 14.52 or newer C++ libraries installed. Python
+package builds in such a shell select this preset automatically.
 
 ### Command-line tools
 
@@ -268,8 +269,9 @@ pass `-DENABLE_IPO=OFF` to disable LTO. GCC can use mold 3 or newer with
 plugin; LLD includes the required support. MSVC IPO applies to static libraries
 and DLLs with explicit exports; CMake cannot extract automatic exports from MSVC
 IPO objects. MSVC builds with native tests default IPO off because each test
-link otherwise repeats code generation from the libraries. Use `-DENABLE_IPO=ON`
-to test IPO explicitly. The Windows Clang preset and release wheels enable IPO.
+link otherwise repeats code generation from the libraries. Windows native CI
+also disables IPO to shorten test links. Use `-DENABLE_IPO=ON` to test IPO
+explicitly. Local Windows Clang Release builds and release wheels enable IPO.
 
 On Linux, Clang caches ThinLTO results when using LLD or mold from the SDK.
 Windows and macOS also cache ThinLTO with their linkers. The linkers prune the

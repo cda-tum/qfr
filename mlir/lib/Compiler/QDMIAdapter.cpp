@@ -13,9 +13,11 @@
 #include "mqt/Compiler/Target.h"
 #include "mqt/Dialect/CBit/IR/CBitOps.h"
 #include "mqt/Dialect/MQT/IR/MQTDialect.h"
+#include "mqt/Dialect/MQT/IR/PayloadVersion.h"
 #include "mqt/Dialect/MQT/Transforms/GlobalPhaseNormalization.h"
 #include "mqt/Dialect/MQT/Transforms/LegalizePayloadControlFlow.h"
 #include "mqt/Dialect/MQT/Transforms/Passes.h"
+#include "mqt/Dialect/QIR/QIRDefinitions.h"
 #include "mqt/Dialect/QIR/Utils/QIRUtils.h"
 #include "mqt/Support/Passes.h"
 #include "qdmi/QDMI.hpp"
@@ -33,10 +35,17 @@
 #include "llvm/ADT/STLExtras.h"
 #include "llvm/ADT/StringRef.h"
 #include "llvm/ADT/Twine.h"
+#include "llvm/BinaryFormat/Magic.h"
+#include "llvm/IR/Function.h"
+#include "llvm/IR/LLVMContext.h"
+#include "llvm/IR/Module.h"
+#include "llvm/IRReader/IRReader.h"
 #include "llvm/Support/Error.h"
 #include "llvm/Support/ErrorHandling.h"
 #include "llvm/Support/JSON.h"
 #include "llvm/Support/LogicalResult.h"
+#include "llvm/Support/MemoryBuffer.h"
+#include "llvm/Support/SourceMgr.h"
 #include "llvm/Support/VersionTuple.h"
 #include "llvm/Support/raw_ostream.h"
 
@@ -690,15 +699,17 @@ static bool supportsCapability(const ProgramCapability& compiled,
 
 static Expected<QDMI_Program_Format>
 qdmiFormatForPayload(const PayloadSpecification& payload) {
-  if (payload.format().id == "qpy" &&
+  if (payload.format().id == mqt::QPY_FORMAT_ID &&
       payload.format().encoding == PayloadEncoding::Binary &&
       payload.versionRange() &&
-      payload.versionRange()->contains(llvm::VersionTuple(17))) {
+      payload.versionRange()->contains(llvm::VersionTuple(mqt::QPY_VERSION))) {
     return QDMI_PROGRAM_FORMAT_QPY;
   }
-  auto output = payload.compilerOutput();
+  const auto output = payload.compilerOutput();
   if (!output) {
-    return output.takeError();
+    return createStringError(
+        std::errc::invalid_argument,
+        "MQT Core cannot emit the selected payload format");
   }
   const bool binary = payload.format().encoding == PayloadEncoding::Binary;
   switch (*output) {
@@ -727,7 +738,11 @@ payloadSpecificationForProgramFormat(QDMI_Program_Format format) {
   switch (format) {
   case QDMI_PROGRAM_FORMAT_QPY:
     return PayloadSpecification::create(
-        {.id = "qpy", .version = "17", .encoding = PayloadEncoding::Binary},
+        {
+            .id = mqt::QPY_FORMAT_ID.str(),
+            .version = std::to_string(mqt::QPY_VERSION),
+            .encoding = PayloadEncoding::Binary,
+        },
         {
             {.id = ProgramCapability::FORWARD_BRANCHING.str()},
             {.id = ProgramCapability::COUNTED_ITERATION.str()},
@@ -935,14 +950,21 @@ inspectTargetEnvironment(const qdmi::Device& device,
   return snapshotTargetEnvironment(device, format, includeCalibration);
 }
 
-Error validateTargetCompatibility(const TargetEnvironment& compiled,
-                                  const TargetEnvironment& destination) {
+static Error
+validateHardwareCompatibility(const TargetEnvironment& compiled,
+                              const TargetEnvironment& destination) {
   const auto& lhs = compiled.target();
   const auto& rhs = destination.target();
+  // Programs compiled from this snapshot or one of its copies match by
+  // construction.
+  if (lhs.sharesSnapshot(rhs)) {
+    return Error::success();
+  }
   if (lhs.siteIds() != rhs.siteIds()) {
     return incompatible("ordered site mapping differs");
   }
-  if (compiled.payloadSpecification().format().id == "iqm-json" &&
+  if (compiled.payloadSpecification().compilerOutput() ==
+          ProgramFormat::IQMJSON &&
       !std::ranges::equal(
           lhs.sites(), rhs.sites(),
           [](const auto& a, const auto& b) { return a.name() == b.name(); })) {
@@ -963,6 +985,14 @@ Error validateTargetCompatibility(const TargetEnvironment& compiled,
       !std::ranges::is_permutation(lhs.operations(), rhs.operations(),
                                    sameOperation)) {
     return incompatible("native operations or ordered applicability differ");
+  }
+  return Error::success();
+}
+
+Error validateTargetCompatibility(const TargetEnvironment& compiled,
+                                  const TargetEnvironment& destination) {
+  if (auto error = validateHardwareCompatibility(compiled, destination)) {
+    return error;
   }
   const auto& a = compiled.payloadSpecification();
   const auto& b = destination.payloadSpecification();
@@ -1033,8 +1063,9 @@ CompiledProgram::compile(CompilerInput program,
         if (!native) {
           return native.takeError();
         }
-        return serialize(std::move(std::get<QCProgram>(*native)), environment,
-                         stepOptions);
+        // Target compilation attached the environment.
+        return serializeAttached(std::move(std::get<QCProgram>(*native)),
+                                 environment, stepOptions);
       });
 }
 
@@ -1046,6 +1077,14 @@ CompiledProgram::serialize(QCProgram program,
     return createStringError(std::errc::invalid_argument,
                              "Executable programs require a device target");
   }
+  attachTargetEnvironment(program.module(), environment);
+  return serializeAttached(std::move(program), environment, options);
+}
+
+Expected<CompiledProgram>
+CompiledProgram::serializeAttached(QCProgram program,
+                                   const TargetEnvironment& environment,
+                                   const CompilationOptions& options) {
   auto format = qdmiFormatForPayload(environment.payloadSpecification());
   if (!format) {
     return format.takeError();
@@ -1063,11 +1102,6 @@ CompiledProgram::serialize(QCProgram program,
           program.module(), environment.payloadSpecification()))) {
     return diagnostics.takeError(
         std::make_error_code(std::errc::invalid_argument));
-  }
-  if (*format != QDMI_PROGRAM_FORMAT_IQMJSON &&
-      !environment.target().supportsOperation("gphase", 0, 1)) {
-    IRRewriter rewriter(context.get());
-    mqt::dropGlobalPhases(program.module(), rewriter);
   }
   std::optional<size_t> resultWidth = 0;
   if (auto entry = mqt::getEntryPoint(program.module())) {
@@ -1099,19 +1133,17 @@ CompiledProgram::serialize(QCProgram program,
           std::make_error_code(std::errc::not_supported),
           "QPY output requires the Python Qiskit bindings");
     }
-    auto payload = exporter(std::move(program), environment);
+    auto payload = exporter(std::move(program));
     if (!payload) {
       return payload.takeError();
     }
     return CompiledProgram(environment, std::move(*payload), *format,
                            std::move(layout), resultWidth);
   }
-  auto output = environment.payloadSpecification().compilerOutput();
-  if (!output) {
-    return output.takeError();
-  }
-  auto exported =
-      exportQCProgram(std::move(program), *output, &environment, options);
+  // qdmiFormatForPayload accepted the format, so the compiler emits it.
+  auto exported = exportQCProgram(
+      std::move(program), *environment.payloadSpecification().compilerOutput(),
+      options);
   if (failed(exported)) {
     return diagnostics.takeError(
         std::make_error_code(std::errc::invalid_argument));
@@ -1169,32 +1201,71 @@ requireSubmission(Expected<std::optional<qdmi::Job>> submitted) {
   return std::move(**submitted);
 }
 
-Expected<qdmi::Job>
-submitProgram(const qdmi::Device& device, const CompiledProgram& program,
-              int64_t numShots,
-              const std::optional<qdmi::CustomJobParameter>& custom1,
-              const std::optional<qdmi::CustomJobParameter>& custom2,
-              const std::optional<qdmi::CustomJobParameter>& custom3,
-              const std::optional<qdmi::CustomJobParameter>& custom4,
-              const std::optional<qdmi::CustomJobParameter>& custom5) {
-  return requireSubmission(trySubmitPrograms(device, {&program}, numShots,
-                                             custom1, custom2, custom3, custom4,
-                                             custom5));
+Expected<std::optional<QDMI_Program_Format>>
+detectQIRFormat(const StringRef payload, const bool otherText) {
+  const bool binary =
+      llvm::identify_magic(payload) == llvm::file_magic::bitcode;
+  llvm::LLVMContext context;
+  llvm::SMDiagnostic diagnostic;
+  const auto module = llvm::getLazyIRModule(
+      llvm::MemoryBuffer::getMemBuffer(payload, "<qir>", false), diagnostic,
+      context);
+  if (!module) {
+    if (otherText && !binary) {
+      return std::nullopt;
+    }
+    std::string message;
+    llvm::raw_string_ostream stream(message);
+    diagnostic.print("qir", stream);
+    return createStringError(std::make_error_code(std::errc::invalid_argument),
+                             message);
+  }
+  std::optional<QDMI_Program_Format> format;
+  for (const auto& function : *module) {
+    if (!function.hasFnAttribute(::qir::ENTRY_POINT_ATTR)) {
+      continue;
+    }
+    if (format) {
+      return createStringError(
+          std::make_error_code(std::errc::invalid_argument),
+          "QIR requires exactly one entry point");
+    }
+    const auto attribute = function.getFnAttribute(::qir::QIR_PROFILES_ATTR);
+    const auto profile = attribute.isStringAttribute()
+                             ? attribute.getValueAsString()
+                             : StringRef{};
+    if (profile == StringRef(::qir::BASE_PROFILE)) {
+      format = binary ? QDMI_PROGRAM_FORMAT_QIRBASEMODULE
+                      : QDMI_PROGRAM_FORMAT_QIRBASESTRING;
+    } else if (profile == StringRef(::qir::ADAPTIVE_PROFILE)) {
+      format = binary ? QDMI_PROGRAM_FORMAT_QIRADAPTIVEMODULE
+                      : QDMI_PROGRAM_FORMAT_QIRADAPTIVESTRING;
+    } else {
+      return createStringError(
+          std::make_error_code(std::errc::invalid_argument),
+          "QIR entry point requires a Base or Adaptive profile");
+    }
+  }
+  if (!format) {
+    return createStringError(std::make_error_code(std::errc::invalid_argument),
+                             "QIR requires exactly one entry point");
+  }
+  return format;
 }
 
-Expected<qdmi::Job>
-submitProgram(const qdmi::Device& device, CompilerInput program,
-              int64_t numShots, std::optional<QDMI_Program_Format> format,
-              const std::optional<qdmi::CustomJobParameter>& custom1,
-              const std::optional<qdmi::CustomJobParameter>& custom2,
-              const std::optional<qdmi::CustomJobParameter>& custom3,
-              const std::optional<qdmi::CustomJobParameter>& custom4,
-              const std::optional<qdmi::CustomJobParameter>& custom5,
-              const CompilationOptions& options) {
-  if (numShots < 0) {
-    return createStringError(std::make_error_code(std::errc::invalid_argument),
-                             "num_shots must be nonnegative");
-  }
+Expected<qdmi::Job> submitProgram(const qdmi::Device& device,
+                                  const CompiledProgram& program,
+                                  const qdmi::JobParameters& parameters,
+                                  const TargetEnvironment* destination) {
+  return requireSubmission(
+      trySubmitPrograms(device, {&program}, parameters, destination));
+}
+
+Expected<qdmi::Job> submitProgram(const qdmi::Device& device,
+                                  CompilerInput program,
+                                  const qdmi::JobParameters& parameters,
+                                  std::optional<QDMI_Program_Format> format,
+                                  const CompilationOptions& options) {
   auto compiled = compileProgram(std::move(program), device, format, options);
   if (!compiled) {
     return compiled.takeError();
@@ -1204,9 +1275,7 @@ submitProgram(const qdmi::Device& device, CompilerInput program,
                              "Compile explicitly and retain the result layout "
                              "before submitting this program");
   }
-  return requireSubmission(
-      trySubmitPrograms(device, {&*compiled}, numShots, custom1, custom2,
-                        custom3, custom4, custom5, &compiled->environment()));
+  return submitProgram(device, *compiled, parameters, &compiled->environment());
 }
 
 // A newly queried destination is owned by the caller. A retained destination
@@ -1218,7 +1287,7 @@ checkProgramSubmission(const qdmi::Device& device,
   if (programs.empty() || llvm::is_contained(programs, nullptr)) {
     return llvm::createStringError(
         std::make_error_code(std::errc::invalid_argument),
-        "A program batch requires non-null programs and nonnegative num_shots");
+        "A program batch requires non-null programs");
   }
   const auto format = programs.front()->programFormat();
   std::optional<TargetEnvironment> snapshot;
@@ -1260,18 +1329,9 @@ prepareProgramSubmission(const qdmi::Device& device,
 
 llvm::Expected<std::optional<qdmi::Job>>
 trySubmitPrograms(const qdmi::Device& device,
-                  ArrayRef<const CompiledProgram*> programs, int64_t numShots,
-                  const std::optional<qdmi::CustomJobParameter>& custom1,
-                  const std::optional<qdmi::CustomJobParameter>& custom2,
-                  const std::optional<qdmi::CustomJobParameter>& custom3,
-                  const std::optional<qdmi::CustomJobParameter>& custom4,
-                  const std::optional<qdmi::CustomJobParameter>& custom5,
+                  ArrayRef<const CompiledProgram*> programs,
+                  const qdmi::JobParameters& parameters,
                   const TargetEnvironment* destination) {
-  if (numShots < 0) {
-    return llvm::createStringError(
-        std::make_error_code(std::errc::invalid_argument),
-        "A program batch requires non-null programs and nonnegative num_shots");
-  }
   auto prepared = checkProgramSubmission(device, programs, destination);
   if (!prepared) {
     return prepared.takeError();
@@ -1286,8 +1346,7 @@ trySubmitPrograms(const qdmi::Device& device,
     }
     payloads.push_back(*bytes);
   }
-  return device.trySubmitJob(payloads, format, static_cast<size_t>(numShots),
-                             custom1, custom2, custom3, custom4, custom5);
+  return device.trySubmitJob(payloads, format, parameters);
 }
 
 } // namespace mlir

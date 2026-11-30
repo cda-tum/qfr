@@ -33,7 +33,6 @@
 #include "llvm/Support/FormatVariadic.h"
 #include "llvm/Support/JSON.h"
 
-#include <array>
 #include <complex>
 #include <cstddef>
 #include <filesystem>
@@ -49,7 +48,7 @@ namespace mqt {
 using bindings::bindResult;
 using bindings::invoke;
 using bindings::PythonCustomJobParameter;
-using bindings::toCustomJobParameter;
+using bindings::toJobParameters;
 
 namespace nb = nanobind;
 using namespace nb::literals;
@@ -307,6 +306,18 @@ void registerQDMI(nb::module_& qdmiModule) {
       "custom3"_a = std::nullopt, "custom4"_a = std::nullopt,
       "custom5"_a = std::nullopt,
       "Open a client-visible device by stable ID in a fresh session.");
+
+  qdmiModule.def(
+      "open_ddsim_device", bindResult(&qdmi::openDDSIMDevice),
+      "num_qubits"_a = std::nullopt, nb::call_guard<nb::gil_scoped_release>(),
+      R"pb(Open an independent DDSIM session through the builtin QDMI driver.
+
+Args:
+    num_qubits: Maximum number of qubits, from 1 to 65,535. None uses the
+        configured device width.
+
+Returns:
+    The opened DDSIM device.)pb");
 
   qdmiModule.def(
       "device_ids",
@@ -681,17 +692,12 @@ when the custom slot is unsupported.)pb");
          const std::optional<PythonCustomJobParameter>& custom3,
          const std::optional<PythonCustomJobParameter>& custom4,
          const std::optional<PythonCustomJobParameter>& custom5) {
-        const auto params = std::array{
-            toCustomJobParameter(custom1), toCustomJobParameter(custom2),
-            toCustomJobParameter(custom3), toCustomJobParameter(custom4),
-            toCustomJobParameter(custom5),
-        };
+        const auto parameters = toJobParameters(numShots, custom1, custom2,
+                                                custom3, custom4, custom5);
         return withProgramPayload(program, [&](const auto& payload) {
           const nb::gil_scoped_release release;
-          return invoke([&] {
-            return self.submitJob(payload, format, numShots, params[0],
-                                  params[1], params[2], params[3], params[4]);
-          });
+          return invoke(
+              [&] { return self.submitJob(payload, format, parameters); });
         });
       },
       "program"_a, "program_format"_a, "num_shots"_a = nb::none(),
@@ -711,18 +717,12 @@ when the custom slot is unsupported.)pb");
          const std::optional<PythonCustomJobParameter>& custom3,
          const std::optional<PythonCustomJobParameter>& custom4,
          const std::optional<PythonCustomJobParameter>& custom5) {
-        const auto params = std::array{
-            toCustomJobParameter(custom1), toCustomJobParameter(custom2),
-            toCustomJobParameter(custom3), toCustomJobParameter(custom4),
-            toCustomJobParameter(custom5),
-        };
+        const auto parameters = toJobParameters(numShots, custom1, custom2,
+                                                custom3, custom4, custom5);
         return withProgramPayload(program, [&](const auto& payload) {
           const nb::gil_scoped_release release;
-          return invoke([&] {
-            return self.trySubmitJob(payload, format, numShots, params[0],
-                                     params[1], params[2], params[3],
-                                     params[4]);
-          });
+          return invoke(
+              [&] { return self.trySubmitJob(payload, format, parameters); });
         });
       },
       "program"_a, "program_format"_a, "num_shots"_a = nb::none(),

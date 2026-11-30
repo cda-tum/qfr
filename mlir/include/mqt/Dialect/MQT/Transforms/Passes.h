@@ -28,6 +28,9 @@ namespace mlir::mqt {
 /// unchanged.
 void dropGlobalPhases(ModuleOp moduleOp, RewriterBase& rewriter);
 
+/// Discard entry-point phases with a local rewriter.
+void dropGlobalPhases(ModuleOp moduleOp);
+
 /// Propagate scoped QCO branch conditions.
 void simplifyClassicalControl(Operation* operation);
 

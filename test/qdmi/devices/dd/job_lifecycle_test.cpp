@@ -45,8 +45,13 @@ TEST(JobLifecycle, WaitTimeoutPath) {
   const qdmi_test::JobGuard j{s.session};
   qdmi_test::ControlledJob running{j.job};
   EXPECT_EQ(MQT_DDSIM_QDMI_device_job_wait(j.job, 1), QDMI_ERROR_TIMEOUT);
+  QDMI_Job_Status status{};
+  EXPECT_EQ(MQT_DDSIM_QDMI_device_job_check(j.job, &status), QDMI_SUCCESS);
+  EXPECT_EQ(status, QDMI_JOB_STATUS_RUNNING);
   running.release();
   ASSERT_EQ(MQT_DDSIM_QDMI_device_job_wait(j.job, 0), QDMI_SUCCESS);
+  ASSERT_EQ(MQT_DDSIM_QDMI_device_job_check(j.job, &status), QDMI_SUCCESS);
+  EXPECT_EQ(status, QDMI_JOB_STATUS_DONE);
 }
 
 TEST(JobLifecycle, CancelFromCreatedAndFromRunningAndFromDone) {

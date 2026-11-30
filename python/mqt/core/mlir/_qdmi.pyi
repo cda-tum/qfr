@@ -14,7 +14,7 @@ import mqt.core.mlir
 import mqt.core.qdmi
 
 class Context:
-    """Retain a QDMI device, target snapshot, and default job parameters."""
+    """Retain a QDMI device and target snapshot."""
 
     def __init__(self, device: mqt.core.qdmi.Device) -> None:
         """Create an execution context from an open device."""
@@ -28,19 +28,9 @@ class Context:
     ) -> dict[mqt.core.qdmi.ProgramFormat, mqt.core.mlir.TargetEnvironment]:
         """Validate all format groups before submitting any program.
 
-        Programs compiled against this context reuse its target snapshot. Other groups
-        obtain a fresh destination snapshot. Returns destinations indexed by format.
-        """
-
-    def submit(self, program: mqt.core.mlir.CompiledProgram, num_shots: int) -> mqt.core.qdmi.Job:
-        """Submit one compiled program with the retained job parameters.
-
-        Args:
-            program: Program compiled for this context's target environment.
-            num_shots: Nonnegative number of execution shots.
-
-        Returns:
-            The submitted QDMI job, without waiting for completion.
+        Programs compiled for this context's environment, or a copy of it, reuse its
+        target snapshot. Other groups obtain a fresh destination snapshot. Returns
+        destinations indexed by format.
         """
 
     def try_submit(
@@ -66,10 +56,6 @@ class Context:
             custom4: Fourth provider-specific job parameter.
             custom5: Fifth provider-specific job parameter.
             destination: Validated destination from prepare, or this context's snapshot.
-
-        A supplied custom parameter replaces the retained parameter set for this call.
-        The context itself is unchanged. With no supplied custom parameters, use the
-        retained defaults.
         """
 
     def supports(
@@ -99,6 +85,4 @@ class Context:
         Returns:
             False if the device declines this format and count with these parameters.
             A supported size can still be declined for its actual programs.
-
-        Custom parameters follow the same rules as in try_submit.
         """

@@ -18,8 +18,7 @@ statevector that produced those samples.
 
 ```{code-cell} ipython3
 from mqt.core.mlir import submit_program
-from mqt.core.qdmi import ProgramFormat
-from mqt.core.qdmi import open_device
+from mqt.core.qdmi import ProgramFormat, open_ddsim_device
 
 bell_qasm = """OPENQASM 3.1;
 include "stdgates.inc";
@@ -30,7 +29,7 @@ cx q[0], q[1];
 result = measure q;
 """
 
-device = open_device("mqt.ddsim.default")
+device = open_ddsim_device(2)
 job = submit_program(bell_qasm, target=device, program_format=ProgramFormat.QASM3)
 job.wait()
 print(job.get_counts())
@@ -48,33 +47,33 @@ retrieved result when it is needed more than once.
 
 ## Session width
 
-DDSIM supports up to 65,535 qubits. Set the optional device-session `CUSTOM1`
-parameter to a decimal string from `"1"` to `"65535"` before initialization:
+Set the session width to the maximum number of qubits your program needs.
+{py:func}`~mqt.core.qdmi.open_ddsim_device` accepts an integer from 1 to 65,535.
+Omit it to use the configured width, which defaults to 65,535.
 
 ```python
-from mqt.core.qdmi.builtin_driver import open_device
+from mqt.core.qdmi import open_ddsim_device
 
-device = open_device("mqt.ddsim.default", custom1="12")
+device = open_ddsim_device(12)
 ```
 
-The same argument works with `QDMIBackend.from_device_id`. The compiler sees 12
-sites instead of the simulator's maximum. Compile for that device before
-submission. The default remains the full simulator capacity. The PennyLane
-`DDSIMDevice` selects the declared wire count when no session `custom1` is
-given.
+Compile for this device so the compiler sees its 12 sites. In C++, call
+`qdmi::openDDSIMDevice(12)` from `qdmi/QDMI.hpp`. PennyLane's `DDSIMDevice` uses
+the number of wires unless you supply a session width override.
 
 For Qiskit primitives, open a suitably sized backend before transpilation, for
 example `DDSIMBackend(num_qubits=12)`. An explicit layout can allocate idle
 qubits up to the target width. Scoping the session limits both target
 construction and this circuit expansion; it does not change physical site IDs.
 
-The width is fixed for the session and independent of other sessions. The C ABI
-expects a NUL-terminated string, with its terminator included in the buffer
-size. Invalid strings and values outside this range return
-`QDMI_ERROR_INVALIDARGUMENT`. Programs that exceed the width fail during
-execution, including dynamic QIR allocations. The bound counts DD wires: QCO
-lifetimes do not reclaim wires. Simulation packages grow only as needed. This
-session parameter is separate from job `CUSTOM1`, which sets the random seed.
+The width is fixed for the session. Programs that exceed it fail during
+execution, including dynamic QIR allocations. The bound counts DD wires. QCO
+lifetimes do not reclaim them. Simulation packages grow only as needed.
+
+In the C ABI, set device-session `CUSTOM1` to the decimal width as a
+NUL-terminated string and include the terminator in the buffer size. Invalid
+strings and values outside the supported range return
+`QDMI_ERROR_INVALIDARGUMENT`. Job `CUSTOM1` sets the random seed.
 
 ## Capabilities
 
@@ -125,17 +124,18 @@ seed.
 Adaptive sampling selects its worker count automatically by default. QCO
 programs share work before measurements and resets when these operations occur
 in the top-level stream, for/while loops, conditionals or index switches. Other
-QCO programs and adaptive QIR programs can run independent shots in parallel.
-Terminal measurements still use one simulation for all shots. Set
-`QDMI_DEVICE_JOB_PARAMETER_CUSTOM3` to a `size_t` maximum worker count
-(`custom3` in Python). Zero selects automatic allocation; one selects serial
-execution. For QCO and short QIR programs, automatic allocation uses roughly one
-worker per 256 shots, up to eight. Large QIR programs with shareable JIT code
-may use up to 32 workers. The DDSIM device reserves one CPU slot for each active
-program process and shares its remaining slots among their shot workers.
-Programs in one native job each receive at most their share of the budget. Set
-`MQT_CORE_DD_WORKER_BUDGET` to a positive integer before starting the parent
-process to cap the total active slots; the default uses LLVM's
+QCO programs and Adaptive QIR programs can run shots in parallel. For Adaptive
+QIR with local controlled-gate arguments, each worker can group shots that
+follow the same measurement path. Terminal sampling uses one simulation for all
+shots. Set `QDMI_DEVICE_JOB_PARAMETER_CUSTOM3` to a `size_t` maximum worker
+count (`custom3` in Python). Zero selects automatic allocation; one selects
+serial execution. For QCO and short QIR programs, automatic allocation uses
+roughly one worker per 256 shots, up to eight. Large QIR programs with shareable
+JIT code may use up to 32 workers. The DDSIM device reserves one CPU slot for
+each active program process and shares its remaining slots among their shot
+workers. Programs in one native job each receive at most their share of the
+budget. Set `MQT_CORE_DD_WORKER_BUDGET` to a positive integer before starting
+the parent process to cap the total active slots; the default uses LLVM's
 physical-core-aware thread strategy. An invalid value falls back to that
 default. Each host process has its own budget; coordinate separate host
 processes externally. Direct QCO sampling applies the same setting
@@ -186,16 +186,16 @@ return `QDMI_ERROR_OUTOFMEM` and can be retried.
 DDSIM executes programs concurrently in reusable worker processes. A shared LLVM
 thread pool and CPU-slot budget bound active simulation workers using physical
 cores and process affinity. Each program starts with one slot. After
-preparation, a worker requests extra slots only for parallel adaptive sampling;
-terminal and structured-branch sampling keep one slot. Extra slots return to the
-budget when the worker responds. An earlier adaptive program can occupy all
-slots until it finishes. Each program creates its own compiler, JIT, runtime,
-and DD state. Results retain serialized state after workers become available
-again and reconstruct an independent DD package on the first state or
-probability query. Sampling-only queries do not reconstruct the state. An
-invalid serialized state returns `QDMI_ERROR_FATAL` from state and probability
-queries; the completed program and its samples remain available. DDSIM requires
-an LLVM build with threading enabled.
+preparation, a worker requests extra slots for parallel adaptive sampling.
+Terminal sampling uses one slot. Extra slots return to the budget when the
+worker responds. An earlier adaptive program can occupy all slots until it
+finishes. Each program creates its own compiler, JIT, runtime, and DD state.
+Results retain serialized state after workers become available again and
+reconstruct an independent DD package on the first state or probability query.
+Sampling-only queries do not reconstruct the state. An invalid serialized state
+returns `QDMI_ERROR_FATAL` from state and probability queries; the completed
+program and its samples remain available. DDSIM requires an LLVM build with
+threading enabled.
 
 One failing or cancelled program does not discard completed siblings. Cancelling
 a job stops its active workers and prevents its queued programs from running.

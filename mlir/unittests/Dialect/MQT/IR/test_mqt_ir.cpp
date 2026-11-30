@@ -1169,23 +1169,20 @@ TEST_F(MQTIRTest, TargetEnvironmentsRequireTypedModuleAttributes) {
           capabilities = [], optional_capabilities_known = false>>
   )mlir");
   ASSERT_TRUE(environment);
-  for (const StringRef name :
-       {mqt::TargetEnvAttr::name, mqt::ORIGINAL_TARGET_ENV_ATTR}) {
-    SCOPED_TRACE(name.str());
-    auto moduleOp = parse("module { func.func @main() { return } }");
-    ASSERT_TRUE(moduleOp);
-    (*moduleOp)->setAttr(name, environment);
-    auto reparsed = roundTrip(*moduleOp);
-    ASSERT_TRUE(reparsed);
-    EXPECT_EQ((*reparsed)->getAttr(name), environment);
+  const auto name = mqt::TargetEnvAttr::name;
+  auto moduleOp = parse("module { func.func @main() { return } }");
+  ASSERT_TRUE(moduleOp);
+  (*moduleOp)->setAttr(name, environment);
+  auto reparsed = roundTrip(*moduleOp);
+  ASSERT_TRUE(reparsed);
+  EXPECT_EQ((*reparsed)->getAttr(name), environment);
 
-    (*moduleOp)->setAttr(name, StringAttr::get(context.get(), "invalid"));
-    EXPECT_TRUE(failed(verify(*moduleOp)));
-    (*moduleOp)->removeAttr(name);
-    auto function = *moduleOp->getOps<func::FuncOp>().begin();
-    function->setAttr(name, environment);
-    EXPECT_TRUE(failed(verify(*moduleOp)));
-  }
+  (*moduleOp)->setAttr(name, StringAttr::get(context.get(), "invalid"));
+  EXPECT_TRUE(failed(verify(*moduleOp)));
+  (*moduleOp)->removeAttr(name);
+  auto function = *moduleOp->getOps<func::FuncOp>().begin();
+  function->setAttr(name, environment);
+  EXPECT_TRUE(failed(verify(*moduleOp)));
 }
 
 } // namespace

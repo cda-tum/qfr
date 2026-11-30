@@ -21,7 +21,6 @@ from subprocess import check_output
 from typing import TYPE_CHECKING
 
 import pytest
-from qiskit import qpy
 
 from mqt.core import __version__ as mqt_core_version
 from mqt.core.mlir import (
@@ -229,7 +228,17 @@ def test_benchmark_cli(script_runner: ScriptRunner) -> None:
     assert '"teleportation"' in ret.stdout
 
 
+@pytest.fixture
+def small_ddsim(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Run the two-qubit CLI examples with a matching DDSIM session."""
+    monkeypatch.setenv(
+        "MQT_CORE_QDMI_CONFIG_JSON",
+        '{"schema-version":1,"qdmi":{"devices":[{"id":"mqt.ddsim.default","session":{"custom1":"2"}}]}}',
+    )
+
+
 @pytest.mark.parametrize("input_format", ["openqasm2", "qir-base.bc"])
+@pytest.mark.usefixtures("small_ddsim")
 def test_simulate_cli(script_runner: ScriptRunner, tmp_path: Path, input_format: str) -> None:
     """Sample OpenQASM 2 and Base Profile QIR through the isolated DDSIM worker."""
     if input_format == "openqasm2":
@@ -257,10 +266,13 @@ def test_simulate_cli(script_runner: ScriptRunner, tmp_path: Path, input_format:
 
 def test_run_installed_provider(script_runner: ScriptRunner, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """Discover a provider from wheel metadata and compile/run through its device ID."""
+    from qiskit import qpy
+
     package = Path(str(distribution("mqt-core").locate_file("mqt/core")))
     manifest = next(package.rglob("*ddsim*.qdmi.json"))
     device = json.loads(manifest.read_text())["qdmi"]["devices"][0]
     device["id"] = "cli.test.device"
+    device["session"] = {"custom1": "2"}
     device["library"] = str((manifest.parent / device["library"]).resolve())
     provider = tmp_path / "cli_provider"
     provider.mkdir()
@@ -342,6 +354,7 @@ def test_compile_stdin(script_runner: ScriptRunner, input_format: str) -> None:
 
 
 @pytest.mark.parametrize("suffix", ["ll", "qasm", "jeff"])
+@pytest.mark.usefixtures("small_ddsim")
 def test_inferred_output(script_runner: ScriptRunner, tmp_path: Path, suffix: str) -> None:
     """Infer executable formats from output filenames."""
     source = tmp_path / "input.qasm"

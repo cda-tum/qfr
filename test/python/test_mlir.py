@@ -17,6 +17,7 @@ from functools import partial
 from itertools import starmap
 from pathlib import Path
 from threading import Event, Thread
+from time import monotonic
 from typing import assert_type
 
 import numpy as np
@@ -53,8 +54,7 @@ from mqt.core.mlir import (
     simulate,
     submit_program,
 )
-from mqt.core.qdmi import Device, ProgramFormat, open_device
-from mqt.core.qdmi.builtin_driver import open_device as open_builtin_device
+from mqt.core.qdmi import Device, ProgramFormat, open_ddsim_device
 
 requires_qiskit_translation = pytest.mark.skipif(
     not supports_qiskit_translation(),
@@ -762,10 +762,11 @@ def test_compilation_entry_points_forward_mapping_options(output_kind: str, capf
     )
     mapping = MappingOptions(trials=0)
     options = CompilationOptions(mapping=mapping)
-    if output_kind == "submit":
-        compile_call = partial(submit_program, QASM_STRING, target="mqt.ddsim.default", options=options)
-    elif output_kind == "device":
-        compile_call = partial(compile_program, QASM_STRING, target="mqt.ddsim.default", options=options)
+    if output_kind in {"submit", "device"}:
+        device = open_ddsim_device(2)
+        compile_call = partial(
+            submit_program if output_kind == "submit" else compile_program, QASM_STRING, target=device, options=options
+        )
     elif output_kind == "typed":
         compile_call = partial(
             compile_program, QASM_STRING, target=target, output=OutputFormat.QIR_BASE, options=options
@@ -791,8 +792,9 @@ while (result) {
 }
 """
     program = QCProgram.from_openqasm_str(source)
+    device = open_ddsim_device(1)
     with pytest.raises(ValueError, match=r"scf\.while") as error:
-        submit_program(program, target="mqt.ddsim.default", program_format=ProgramFormat.QIR_BASE_MODULE)
+        submit_program(program, target=device, program_format=ProgramFormat.QIR_BASE_MODULE)
     assert "see current operation" in str(error.value)
     assert "<input>" in str(error.value)
     assert not capfd.readouterr().err
@@ -838,9 +840,10 @@ def test_empty_compiled_program_round_trips_through_mlir() -> None:
     assert "func.func @main() attributes" in qc.ir
     restored = QCProgram.from_mlir_str(qc.ir).to_qiskit()
 
-    assert restored.num_qubits == 0
+    # The attached target supplies its single qubit.
+    assert restored.num_qubits == 1
     assert restored.num_clbits == 0
-    assert Operator(restored) == Operator(circuit)
+    assert Operator(restored) == Operator(QuantumCircuit(1))
 
 
 @pytest.fixture(scope="module")
@@ -876,7 +879,7 @@ def test_compile_program_for_qdmi_target(garnet_target: CompilerTarget) -> None:
 
 def test_compile_and_serialize_with_device_environment(tmp_path: Path) -> None:
     """Reuse one selected payload for compilation, serialization, and execution."""
-    device = open_builtin_device("mqt.ddsim.default", custom1="2")
+    device = open_ddsim_device(2)
     environment = TargetEnvironment.from_device(device, program_format=ProgramFormat.QASM3)
     profile = tmp_path / "compile.json"
     options = CompilationOptions(trace_file=profile)
@@ -1077,7 +1080,7 @@ def test_fixed_rotation_compilation_preserves_phase(
         getattr(source, gate)(parameter, 0)
     program = QCProgram.from_qiskit(source).to_qco()
     program.compile_for_target(_test_target_environment(target))
-    result = program.to_qiskit(target=target)
+    result = program.to_qiskit()
     assert set(result.count_ops()) <= {rotation, "rz"}
     assert all(
         item.operation.params[0] == quarter_turn_angle for item in result.data if item.operation.name == rotation
@@ -1807,6 +1810,39 @@ def test_consumed_jeff_write_raises(tmp_path: Path) -> None:
         program.write(tmp_path / "consumed.jeff")
 
 
+@requires_qiskit_translation
+def test_qiskit_export_enforces_attached_loop_limit() -> None:
+    """Check the payload bound against the trip count of a descending loop."""
+    circuit = QuantumCircuit(1)
+    indexset = range(5, -1, -2)
+    with circuit.for_loop(indexset) as iteration:
+        circuit.rx(iteration, 0)
+    program = QCProgram.from_qiskit(circuit, native=True).to_qco()
+    target = CompilerTarget(
+        1,
+        connectivity=CompilerTarget.Connectivity.all_to_all(),
+        native_operations=CompilerTarget.NativeOperations.unrestricted(),
+    )
+
+    for limit in (len(indexset) - 1, len(indexset)):
+        payload = PayloadSpecification(
+            PayloadFormat("qpy", "17", encoding=PayloadEncoding.BINARY),
+            [
+                ProgramCapability(
+                    ProgramCapability.COUNTED_ITERATION,
+                    constraints=[ProgramConstraint(ProgramConstraint.MAX_ITERATION_COUNT, limit)],
+                )
+            ],
+        )
+        program.run_pass_pipeline("builtin.module()", target_environment=TargetEnvironment(target, payload))
+        if limit < len(indexset):
+            with pytest.raises(RuntimeError, match="counted-iteration"):
+                program.to_qiskit(copy=True)
+        else:
+            loop = program.to_qiskit().data[0].operation
+            assert list(loop.params[0]) == list(indexset)
+
+
 @pytest.mark.parametrize("capability_id", [None, "forward-branching-typo"])
 def test_target_compilation_preserves_diagnostics(capability_id: str | None, capfd: pytest.CaptureFixture[str]) -> None:
     """Keep native control-flow legality errors in the Python exception."""
@@ -1889,6 +1925,8 @@ def test_compiler_target_constructors_preserve_python_api() -> None:
     assert [target.num_sites for target in targets] == [2, 2, 2, 2]
     assert targets[1].name == "dense"
     assert targets[3].name == "sparse"
+    (timed_site,) = targets.pop().sites_with_coherence_times
+    assert (timed_site.id, timed_site.name, timed_site.t1, timed_site.t2) == (10, "q0", 100, 200)
     assert sites[0].name == "q0"
     assert sites[0].t1 == 100
     assert sites[0].t2 == 200
@@ -2058,7 +2096,7 @@ def test_ibm_sc_models_compile(family: str, qubits: int, edges: int) -> None:
 
 def test_compiler_target_from_device_id_forwards_parameters_and_compiles(monkeypatch: pytest.MonkeyPatch) -> None:
     """Forward driver-session options and compile with the returned target."""
-    device = open_device("mqt.ddsim.default")
+    device = open_ddsim_device(1)
     calls = []
 
     def capture_open(device_id: str, **parameters: str) -> Device:
@@ -2381,7 +2419,7 @@ def gil_probe() -> tuple[str, QCOProgram]:
         Invalid OpenQASM for the parsing checks and a typed program for compilation.
     """
     source = 'OPENQASM 3.0; include "stdgates.inc"; qubit[2] q;\n' + (
-        "rx(0.1) q[0]; cx q[0],q[1]; rz(0.2) q[1];\n" * 2000
+        "rx(0.1) q[0]; cx q[0],q[1]; rz(0.2) q[1];\n" * 256
     )
     return source + "unknown_gate q[0];", compile_program(source, output=OutputFormat.QCO)
 
@@ -2395,8 +2433,11 @@ def test_native_compilation_releases_gil(tmp_path: Path, mode: str, gil_probe: t
         connectivity=CompilerTarget.Connectivity.all_to_all(),
         native_operations=CompilerTarget.NativeOperations.unrestricted(),
     )
+    # Resolving a device inside the probe could release the GIL before compilation.
+    environment = _test_target_environment(target)
     path = tmp_path / "invalid.qasm"
-    path.write_text(invalid_source, encoding="utf-8")
+    if mode == "path":
+        path.write_text(invalid_source, encoding="utf-8")
     start = Event()
     progress = Event()
 
@@ -2411,14 +2452,15 @@ def test_native_compilation_releases_gil(tmp_path: Path, mode: str, gil_probe: t
         sys.setswitchinterval(60)
         thread.start()
         start.set()
-        # Repeated calls give the worker thread time to be scheduled.
-        for _ in range(10):
+        # A fast parser can finish several calls before Windows schedules the worker.
+        deadline = monotonic() + 1
+        while monotonic() < deadline:
             if mode == "targetless":
                 compile_program(program, output=OutputFormat.OPENQASM3, copy=True)
             elif mode == "target_output":
                 compile_program(program, target=target, output=OutputFormat.OPENQASM3, copy=True)
             elif mode == "target_payload":
-                compile_program(program, target="mqt.ddsim.default", copy=True)
+                compile_program(program, target=environment, copy=True)
             else:
                 # Parsing fails before the compilation release scope can be reached.
                 with pytest.raises(RuntimeError, match="No OpenQASM definition found for gate 'unknown_gate'"):
@@ -2597,10 +2639,11 @@ def test_sample_imported_native_cu3() -> None:
 def test_source_submission_requires_explicit_result_layout() -> None:
     """Source-only submission cannot discard nonidentity classical destinations."""
     source = "OPENQASM 3; qubit[2] q; bit[2] c; x q[0]; c[1] = measure q[0]; c[0] = measure q[1];"
+    device = open_ddsim_device(2)
     with pytest.raises(ValueError, match="Compile explicitly and retain the result layout"):
-        submit_program(source, target="mqt.ddsim.default", num_shots=4)
-    compiled = compile_program(source, target="mqt.ddsim.default")
+        submit_program(source, target=device, num_shots=4)
+    compiled = compile_program(source, target=device)
     assert compiled.result_layout is not None
-    job = submit_program(compiled, target="mqt.ddsim.default", num_shots=4)
+    job = submit_program(compiled, target=device, num_shots=4)
     assert job.wait()
     assert {compiled.result_layout.decode_bits(bits): count for bits, count in job.get_counts().items()} == {"10": 4}

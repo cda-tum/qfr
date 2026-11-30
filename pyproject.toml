@@ -158,7 +158,7 @@ build = [
 ]
 catalyst = [ "mqt-core[catalyst]" ]
 cpp-lint = [
-  "cpp-linter==1.16",
+  "cpp-linter==1.16.1",
   "nanobind~=3.1.0",
 ]
 test-base = [
@@ -240,6 +240,13 @@ if.python-version = ">=3.15"
 if.abi-flags = "t"
 wheel.py-api = "cp315t"
 
+# Build with clang-cl like the released wheels whenever a Visual Studio
+# developer environment is active; CMake needs it to find the compiler.
+[[tool.scikit-build.overrides]]
+if.platform-system = "win32"
+if.env.VSINSTALLDIR = true
+cmake.args = [ "--preset=windows-clang" ]
+
 
 [tool.uv]
 required-version = ">=0.13.4"
@@ -276,7 +283,7 @@ build-frontend = "uv"
 config-settings = { "cmake.define.ENABLE_IPO" = "ON" }
 environment = { DEPLOY = "ON" }
 before-all = 'cmake -E rm -rf "{package}/build/cibuildwheel-stamps"'
-test-command = "pytest test/python --maxprocesses=2 --dist=worksteal"
+test-command = "pytest test/python --maxprocesses=4"
 test-groups = [ "test" ]
 test-sources = [
   "bindings/mlir/Target/Qiskit/SupportedVersions.inc",
@@ -288,7 +295,6 @@ test-sources = [
 ]
 
 [tool.cibuildwheel.windows]
-config-settings = { "cmake.args" = "--preset=windows-clang" }
 # Preserve bundled DLL names and locations for CMake imports and standalone tools.
 repair-wheel-command = "delvewheel repair -w {dest_dir} {wheel} --namespace-pkg mqt --ignore-existing"
 
@@ -345,7 +351,8 @@ preview = true
 docstring-code-format = true
 
 [tool.ruff.lint.per-file-ignores]
-"test/python/**" = [ "INP001", "T20", "TID252" ]
+# Import SDKs where tests use them to keep pytest collection cheap.
+"test/python/**" = [ "INP001", "PLC0415", "T20", "TID252" ]
 "docs/**" = [ "INP001", "T20" ]
 "noxfile.py" = [ "PLC0415", "T20", "TID251" ]
 "mlir/unittests/**/*.py" = [ "INP001", "T201" ]

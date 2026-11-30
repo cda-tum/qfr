@@ -11,6 +11,7 @@
 #pragma once
 
 // Each minor compiles this implementation with its own C API headers and table.
+#include "mqt/Compiler/NativeGates.h"
 #include "mqt/Compiler/Target.h"
 #include "mqt/Compiler/TargetEnvironment.h"
 #include "mqt/Dialect/MQT/IR/QubitLayout.h"
@@ -806,10 +807,10 @@ struct VersionGate {
       VersionGate{"sxdg", QkGate_SXdg, {Gate::SXdg, 0}},
       VersionGate{"t", QkGate_T, {Gate::T, 0}},
       VersionGate{"tdg", QkGate_Tdg, {Gate::Tdg, 0}},
-      VersionGate{"u", QkGate_U, {Gate::U3, 0}},
+      VersionGate{"u", QkGate_U, {Gate::U, 0}},
       VersionGate{"u1", QkGate_U1, {Gate::P, 0}},
       VersionGate{"u2", QkGate_U2, {Gate::U2, 0}},
-      VersionGate{"u3", QkGate_U3, {Gate::U3, 0}},
+      VersionGate{"u3", QkGate_U3, {Gate::U, 0}},
       VersionGate{"ch", QkGate_CH, {Gate::H, 1}},
       VersionGate{"cx", QkGate_CX, {Gate::X, 1}},
       VersionGate{"cy", QkGate_CY, {Gate::Y, 1}},
@@ -817,7 +818,7 @@ struct VersionGate {
       VersionGate{"dcx", QkGate_DCX, {Gate::DCX, 0}},
       VersionGate{"ecr", QkGate_ECR, {Gate::ECR, 0}},
       VersionGate{"swap", QkGate_Swap, {Gate::SWAP, 0}},
-      VersionGate{"iswap", QkGate_ISwap, {Gate::ISWAP, 0}},
+      VersionGate{"iswap", QkGate_ISwap, {Gate::iSWAP, 0}},
       VersionGate{"cp", QkGate_CPhase, {Gate::P, 1}},
       VersionGate{"crx", QkGate_CRX, {Gate::RX, 1}},
       VersionGate{"cry", QkGate_CRY, {Gate::RY, 1}},
@@ -827,7 +828,7 @@ struct VersionGate {
       VersionGate{"csx", QkGate_CSX, {Gate::SX, 1}},
       VersionGate{"cu", QkGate_CU, {Gate::CU, 0}},
       VersionGate{"cu1", QkGate_CU1, {Gate::P, 1}},
-      VersionGate{"cu3", QkGate_CU3, {Gate::U3, 1}},
+      VersionGate{"cu3", QkGate_CU3, {Gate::U, 1}},
       VersionGate{"rxx", QkGate_RXX, {Gate::RXX, 0}},
       VersionGate{"ryy", QkGate_RYY, {Gate::RYY, 0}},
       VersionGate{"rzz", QkGate_RZZ, {Gate::RZZ, 0}},
@@ -2507,6 +2508,7 @@ public:
                const std::vector<Parameter>& parameters) override {
     const auto* gate = versionGate(mapping);
     std::string nativeName;
+    std::optional<mlir::NativeGateAlias> alias;
     if (target_ != nullptr &&
         target_->nativeOperationsKind() ==
             mlir::CompilerTarget::NativeOperations::Kind::Explicit) {
@@ -2548,6 +2550,7 @@ public:
           gate = named;
         }
         nativeName = operation.name().str();
+        alias = operation.nativeAlias();
       } else if (selected.capability == nullptr &&
                  target_->hasDeviceConstraints()) {
         throw std::runtime_error(
@@ -2571,7 +2574,7 @@ public:
       throw std::runtime_error("Qiskit gate '" + std::string(gate->name) +
                                "' has incompatible arity");
     }
-    if (const auto alias = mlir::nativeGateAlias(nativeName)) {
+    if (alias) {
       if (alias->parameters.size() != parameters.size()) {
         throw std::runtime_error("Qiskit native gate '" + nativeName +
                                  "' has incompatible arity");

@@ -8,12 +8,11 @@
  * Licensed under the MIT License
  */
 
-#include "mqt/Dialect/MQT/Utils/Angles.h"
 #include "mqt/Dialect/MQT/Utils/ConstantFolding.h"
 #include "mqt/Dialect/MQT/Utils/GatePowering.h"
+#include "mqt/Dialect/MQT/Utils/ModifierPatterns.h"
 #include "mqt/Dialect/MQT/Utils/Modifiers.h"
 #include "mqt/Dialect/MQT/Utils/Parameters.h"
-#include "mqt/Dialect/MQT/Utils/PowerFolding.h"
 #include "mqt/Dialect/QCO/IR/QCODialect.h"
 #include "mqt/Dialect/QCO/IR/QCOInterfaces.h"
 #include "mqt/Dialect/QCO/IR/QCOOps.h"
@@ -46,134 +45,6 @@ using namespace mlir::qco;
 using namespace mlir::mqt;
 
 namespace {
-
-/// The QCO operations that power folding recognizes or creates.
-struct PowerFoldingOps {
-  using PowOp = qco::PowOp;
-  using UnitaryOpInterface = qco::UnitaryOpInterface;
-  using GPhaseOp = qco::GPhaseOp;
-  using IdOp = qco::IdOp;
-  using BarrierOp = qco::BarrierOp;
-  using XOp = qco::XOp;
-  using YOp = qco::YOp;
-  using ZOp = qco::ZOp;
-  using HOp = qco::HOp;
-  using SOp = qco::SOp;
-  using SdgOp = qco::SdgOp;
-  using TOp = qco::TOp;
-  using TdgOp = qco::TdgOp;
-  using SXOp = qco::SXOp;
-  using SXdgOp = qco::SXdgOp;
-  using RXOp = qco::RXOp;
-  using RYOp = qco::RYOp;
-  using RZOp = qco::RZOp;
-  using POp = qco::POp;
-  using ROp = qco::ROp;
-  using UOp = qco::UOp;
-  using RXXOp = qco::RXXOp;
-  using RYYOp = qco::RYYOp;
-  using RZXOp = qco::RZXOp;
-  using RZZOp = qco::RZZOp;
-  using XXPlusYYOp = qco::XXPlusYYOp;
-  using XXMinusYYOp = qco::XXMinusYYOp;
-  using iSWAPOp = qco::iSWAPOp;
-};
-
-/// pow(p) with p < 0 → pow(-p) { inv { U } }
-struct NegPowToInvPow final : OpRewritePattern<PowOp> {
-  using OpRewritePattern::OpRewritePattern;
-
-  LogicalResult matchAndRewrite(PowOp op,
-                                PatternRewriter& rewriter) const override {
-    const auto exponent = op.getExponentValue();
-    // U^{-r} = (U^{-1})^r only when r is an integer: for fractional r,
-    // eigenvalue -1 yields (-1)^{-r} ≠ (-1)^r (conjugated phase factors).
-    if (!exponent || *exponent >= 0.0 || !mqt::isIntegerExponent(-*exponent)) {
-      return failure();
-    }
-    const double exp = *exponent;
-
-    rewriter.replaceOpWithNewOp<PowOp>(
-        op, op.getQubitsIn(), -exp,
-        [&](ValueRange powArgs) -> SmallVector<Value> {
-          return InvOp::create(rewriter, op.getLoc(), powArgs,
-                               [&](ValueRange invArgs) -> SmallVector<Value> {
-                                 return mqt::inlineBodyReturningYields(
-                                     *op.getBody(), invArgs, rewriter);
-                               })
-              .getResults();
-        });
-
-    return success();
-  }
-};
-
-/// pow(a) { pow(b) { U } } → pow(a*b) { U }
-struct MergeNestedPow final : OpRewritePattern<PowOp> {
-  using OpRewritePattern::OpRewritePattern;
-
-  LogicalResult matchAndRewrite(PowOp op,
-                                PatternRewriter& rewriter) const override {
-    const auto outerExponent = op.getExponentValue();
-    // Principal matrix powers do not generally satisfy (U^b)^a = U^(a*b)
-    // across branch cuts. The rewrite is valid for integral outer powers,
-    // where any branch phase is raised to an integer and cancels.
-    if (!outerExponent || !mqt::isIntegerExponent(*outerExponent)) {
-      return failure();
-    }
-    auto bodyUnitary =
-        mqt::getSoleBodyUnitary<UnitaryOpInterface>(*op.getBody());
-    if (!bodyUnitary) {
-      return failure();
-    }
-    auto innerPow = dyn_cast<PowOp>(bodyUnitary.getOperation());
-    if (!innerPow) {
-      return failure();
-    }
-    const auto innerExponent = innerPow.getExponentValue();
-    if (!innerExponent) {
-      return failure();
-    }
-    const auto mergedExponent =
-        scaleConstantAngle(*innerExponent, *outerExponent);
-    if (!mergedExponent) {
-      return failure();
-    }
-
-    // The rewrite hands the qubits of the modifier to the inner operation, so
-    // it must act on all of them.
-    if (innerPow.getNumQubits() != op.getNumQubits()) {
-      return failure();
-    }
-
-    // The inner pow's operands alias the outer pow's block args, possibly in a
-    // different order / subset. Translate them back to the outer pow's operands
-    // so the merged pow's footprint matches the inner pow positionally.
-    auto outerQubits = op.getQubitsIn();
-    const auto qubits =
-        llvm::map_to_vector(innerPow.getInputQubits(), [&](Value v) {
-          return mqt::getValueFromBlockArgument(v, outerQubits);
-        });
-    // Move supporting ops (constants, arithmetic) out of the body so their
-    // Values are accessible from outside and survive PowOp erasure.
-    mqt::hoistSupportingOpsBefore(*op.getBody(), innerPow.getOperation(), op,
-                                  rewriter);
-    auto newPow =
-        PowOp::create(rewriter, op.getLoc(), qubits, *mergedExponent,
-                      [&](ValueRange powArgs) -> llvm::SmallVector<Value> {
-                        // Inner pow body args now match the new pow's args
-                        // positionally.
-                        return mqt::inlineBodyReturningYields(
-                            *innerPow.getBody(), powArgs, rewriter);
-                      });
-
-    // The merged pow's operands may be a permutation of the outer pow's, so map
-    // each original qubit output to the merged pow's output for the same input
-    // rather than replacing positionally.
-    qco::detail::replacePermutedModifier(op, newPow, rewriter);
-    return success();
-  }
-};
 
 /// pow(p) { ctrl(q) { U } } → ctrl(q) { pow(p) { U } }
 struct MoveCtrlOutsidePow final : OpRewritePattern<PowOp> {
@@ -228,20 +99,6 @@ struct MoveCtrlOutsidePow final : OpRewritePattern<PowOp> {
     // Each qubit output of the power modifier follows its input qubit to the
     // corresponding output of the new control modifier.
     qco::detail::replacePermutedModifier(op, newCtrl, rewriter);
-    return success();
-  }
-};
-
-/// Erase power modifiers that do not have any body unitaries.
-struct EraseEmptyPow final : OpRewritePattern<PowOp> {
-  using OpRewritePattern::OpRewritePattern;
-  LogicalResult matchAndRewrite(PowOp op,
-                                PatternRewriter& rewriter) const override {
-    if (!op.getBody()->getOps<UnitaryOpInterface>().empty()) {
-      return failure();
-    }
-
-    rewriter.replaceOp(op, op.getInputQubits());
     return success();
   }
 };
@@ -360,8 +217,9 @@ LogicalResult PowOp::verifyRegions() {
 void PowOp::getLoweringPatterns(RewritePatternSet& results,
                                 MLIRContext* context) {
   results.add(mqt::foldTrivialPower<UnitaryOpInterface, PowOp>);
-  results.add<FoldPowIntoGate<PowerFoldingOps>, MergeNestedPow,
-              MoveCtrlOutsidePow, NegPowToInvPow>(context);
+  results.add<FoldPowIntoGate<detail::PatternOps>,
+              mqt::MergeNestedPow<detail::PatternOps>, MoveCtrlOutsidePow,
+              mqt::NegPowToInvPow<detail::PatternOps>>(context);
   getCanonicalizationPatterns(results, context);
 }
 
@@ -445,5 +303,6 @@ std::optional<DynamicMatrix> PowOp::getUnitaryMatrix(double p) {
 
 void PowOp::getCanonicalizationPatterns(RewritePatternSet& results,
                                         MLIRContext* context) {
-  results.add<EraseEmptyPow, DropUnusedPowQubits>(context);
+  results.add(mqt::eraseEmptyModifier<UnitaryOpInterface, PowOp>);
+  results.add<DropUnusedPowQubits>(context);
 }

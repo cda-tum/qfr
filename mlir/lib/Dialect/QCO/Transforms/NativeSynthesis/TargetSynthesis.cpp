@@ -11,7 +11,9 @@
 #include "mqt/Compiler/Target.h"
 #include "mqt/Compiler/TargetEnvironment.h"
 #include "mqt/Dialect/MQT/IR/MQTDialect.h"
+#include "mqt/Dialect/MQT/IR/PayloadVersion.h"
 #include "mqt/Dialect/MQT/Transforms/GlobalPhaseNormalization.h"
+#include "mqt/Dialect/MQT/Transforms/Passes.h"
 #include "mqt/Dialect/MQT/Utils/ConstantFolding.h"
 #include "mqt/Dialect/MQT/Utils/Modifiers.h"
 #include "mqt/Dialect/QCO/IR/QCODialect.h"
@@ -494,14 +496,13 @@ static LogicalResult verifyTopology(Operation* root,
 /// Normalize relative phase effects and discard only the unobservable global
 /// phase of an entry point when the target cannot represent it.
 static LogicalResult prepareGlobalPhases(ModuleOp moduleOp,
-                                         const CompilerTarget& target,
+                                         const bool dropEntryPhase,
                                          RewriterBase* rewriter = nullptr) {
   IRRewriter defaultRewriter(moduleOp.getContext());
   auto& activeRewriter = rewriter != nullptr ? *rewriter : defaultRewriter;
-  if (target.supportsOperation("gphase", 0, 1)) {
-    return mqt::normalizeGlobalPhases(moduleOp, activeRewriter);
-  }
-  return mqt::normalizeAndDropEntryPhase(moduleOp, activeRewriter);
+  return dropEntryPhase
+             ? mqt::normalizeAndDropEntryPhase(moduleOp, activeRewriter)
+             : mqt::normalizeGlobalPhases(moduleOp, activeRewriter);
 }
 
 static bool isOperandSwapInvariant(UnitaryOpInterface unitary) {
@@ -1534,6 +1535,7 @@ protected:
       return;
     }
     const CompilerTarget& target = environment.environment().target();
+    const bool dropGlobalPhases = environment.environment().dropsGlobalPhases();
     const auto& targetBasis = target.synthesisBasis();
     auto emissionBasis = targetBasis;
     const bool equatorial =
@@ -1552,16 +1554,17 @@ protected:
             .setRegionSimplificationLevel(GreedySimplifyRegionLevel::Disabled)
             .enableFolding(false)
             .enableConstantCSE(false);
-    if (failed(prepareGlobalPhases(moduleOp, target))) {
+    if (failed(prepareGlobalPhases(moduleOp, dropGlobalPhases))) {
       signalPassFailure();
       return;
     }
     const bool indexed = environment.environment().supportsIndexedQubits();
     const auto& payload = environment.environment().payloadSpecification();
+    const auto& format = payload.format();
     const bool supportsFloatBranches =
-        (payload.format().id == "qir" &&
-         payload.format().profile == "adaptive") ||
-        (payload.format().id == "openqasm" && payload.versionRange() &&
+        (format.id == mqt::QIR_FORMAT_ID &&
+         format.profile == mqt::QIR_ADAPTIVE_PROFILE) ||
+        (format.id == mqt::OPENQASM_FORMAT_ID && payload.versionRange() &&
          payload.versionRange()->withinMajor(3));
     const bool canEmitRuntimeBranches =
         supportsFloatBranches &&
@@ -1611,7 +1614,7 @@ protected:
     }
     listener.foldPending();
     if (targetBasis &&
-        failed(prepareGlobalPhases(moduleOp, target, &rewriter))) {
+        failed(prepareGlobalPhases(moduleOp, dropGlobalPhases, &rewriter))) {
       signalPassFailure();
       return;
     }
@@ -1692,7 +1695,7 @@ protected:
         return;
       }
       listener.foldPending();
-      if (failed(prepareGlobalPhases(moduleOp, target))) {
+      if (failed(prepareGlobalPhases(moduleOp, dropGlobalPhases))) {
         signalPassFailure();
       }
     }
@@ -1770,54 +1773,6 @@ protected:
   }
 };
 
-/// After canonicalization and CSE, skip liveness for flat, call-free
-/// public functions.
-class TargetDeadValueCleanupPass final
-    : public PassWrapper<TargetDeadValueCleanupPass, OperationPass<ModuleOp>> {
-public:
-  MLIR_DEFINE_EXPLICIT_INTERNAL_INLINE_TYPE_ID(TargetDeadValueCleanupPass)
-
-  void getDependentDialects(DialectRegistry& registry) const override {
-    createRemoveDeadValuesPass()->getDependentDialects(registry);
-  }
-
-protected:
-  void runOnOperation() override {
-    auto moduleOp = getOperation();
-    const auto needsLiveness =
-        moduleOp->walk<WalkOrder::PreOrder>([&](Operation* operation) {
-          if (operation == moduleOp.getOperation()) {
-            return WalkResult::advance();
-          }
-          if (auto function = dyn_cast<FunctionOpInterface>(operation)) {
-            return function.isPublic() &&
-                           function.getFunctionBody().hasOneBlock()
-                       ? WalkResult::advance()
-                       : WalkResult::interrupt();
-          }
-          // Modifier bodies contain only unitaries and regionless classical
-          // operations; they cannot introduce dead loop-carried values.
-          if (isa<CtrlOp, InvOp, PowOp>(operation)) {
-            return WalkResult::skip();
-          }
-          return operation->getNumRegions() != 0 ||
-                         operation->getNumSuccessors() != 0 ||
-                         isa<CallOpInterface>(operation)
-                     ? WalkResult::interrupt()
-                     : WalkResult::advance();
-        });
-    if (!needsLiveness.wasInterrupted()) {
-      markAllAnalysesPreserved();
-      return;
-    }
-    OpPassManager cleanup(ModuleOp::getOperationName());
-    cleanup.addPass(createRemoveDeadValuesPass());
-    if (failed(runPipeline(cleanup, moduleOp))) {
-      signalPassFailure();
-    }
-  }
-};
-
 } // namespace
 
 std::unique_ptr<Pass> createFuseTwoQubitGates(const CompilerTarget& target) {
@@ -1828,7 +1783,7 @@ void populateTargetNativeSynthesisPipeline(OpPassManager& pm) {
   pm.addPass(createCanonicalizerPass());
   // Reuse unchanged classical reads before native synthesis splits their uses.
   pm.addPass(createCSEPass());
-  pm.addPass(std::make_unique<TargetDeadValueCleanupPass>());
+  pm.addPass(mqt::createRemoveDeadValues());
   pm.addPass(createTargetNativeSynthesis());
   pm.addPass(createCSEPass());
   pm.addPass(createVerifyTargetConformance());

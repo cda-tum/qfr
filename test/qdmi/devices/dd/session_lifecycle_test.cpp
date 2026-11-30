@@ -73,7 +73,7 @@ TEST(SessionParameters, SetParameterBehaviors) {
 }
 
 TEST(SessionParameters, WidthValidationAndImmutability) {
-  const qdmi_test::SessionGuard initialized{"2"};
+  const qdmi_test::SessionGuard initialized{2};
   MQT_DDSIM_QDMI_Device_Session session = nullptr;
   ASSERT_EQ(MQT_DDSIM_QDMI_device_session_alloc(&session), QDMI_SUCCESS);
   for (const auto size : {size_t{0}, size_t{2}}) {
@@ -106,8 +106,8 @@ TEST(SessionParameters, WidthValidationAndImmutability) {
 }
 
 TEST(SessionParameters, WidthScopesSitesIndependently) {
-  const qdmi_test::SessionGuard first{"1"};
-  const qdmi_test::SessionGuard second{"3"};
+  const qdmi_test::SessionGuard first{1};
+  const qdmi_test::SessionGuard second{3};
   const auto sites = qdmi_test::querySites(second.session);
   ASSERT_EQ(sites.size(), 3);
   EXPECT_EQ(qdmi_test::querySites(first.session).size(), 1);
@@ -129,8 +129,8 @@ TEST(SessionParameters, WidthScopesSitesIndependently) {
 }
 
 TEST(SessionParameters, WidthBoundsQASMAndStaticAndDynamicQIR) {
-  for (const auto width : {1, 2}) {
-    const qdmi_test::SessionGuard session{std::to_string(width).c_str()};
+  for (const size_t width : {1U, 2U}) {
+    const qdmi_test::SessionGuard session{width};
     for (const auto shots : {0U, 8U}) {
       for (const auto& [format, code] : {
                std::pair{QDMI_PROGRAM_FORMAT_QASM3,

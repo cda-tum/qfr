@@ -13,6 +13,7 @@
 #include "mqt/Compiler/TargetEnvironment.h"
 #include "mqt/Conversion/CBitToMemRef/CBitToMemRef.h"
 #include "mqt/Dialect/MQT/IR/MQTAttributes.h"
+#include "mqt/Dialect/MQT/IR/PayloadVersion.h"
 #include "mqt/Dialect/MQT/IR/QubitLayout.h"
 #include "mqt/Dialect/MQT/Transforms/Passes.h"
 #include "mqt/Dialect/QC/Transforms/Passes.h"
@@ -23,7 +24,6 @@
 
 #include "mlir/Debug/ExecutionContext.h"
 #include "mlir/Debug/Observers/ActionProfiler.h"
-#include "mlir/Dialect/MemRef/IR/MemRefMemorySlot.h"
 #include "mlir/IR/Builders.h"
 #include "mlir/IR/BuiltinOps.h"
 #include "mlir/IR/DialectRegistry.h"
@@ -101,6 +101,7 @@ void registerMQTCompilerPasses() {
     mqt::registerNormalizeGlobalPhases();
     mqt::registerLegalizeControlFlow();
     mqt::registerPromoteClassicalMemory();
+    mqt::registerRemoveDeadValues();
     mqt::registerSimplifyClassicalControl();
     mqt::registerUnrollModifiers();
     qc::registerShrinkQubitRegistersPass();
@@ -130,7 +131,8 @@ void populateDefaultQCOOptimizationPipeline(OpPassManager& pm) {
   pm.addPass(qco::createMergeSingleQubitRotationGates());
   pm.addPass(qco::createCombineControlledGates());
   pm.addPass(mqt::createSimplifyQuantum());
-  pm.addPass(createCanonicalizerPass());
+  pm.addPass(createCanonicalizerPass(
+      CanonicalizerPassOptions{.cseBetweenIterations = true}));
   pm.addPass(mqt::createRemoveUnusedQubits());
 }
 
@@ -142,21 +144,19 @@ void populateOpenQASM2PreparationPipeline(OpPassManager& pm,
   pm.addPass(qco::createUnrollLoopsForPayload(options));
   pm.addPass(mqt::createUnrollModifiers());
   pm.addPass(mqt::createLowerQuantumModifiers());
-  pm.addPass(createCanonicalizerPass());
 }
 
 void populateQIRPreparationPipeline(OpPassManager& pm,
                                     mqt::PayloadSpecAttr payload) {
-  pm.addPass(createInlinerPass());
-  pm.addPass(mqt::createNormalizeGlobalPhases());
+  pm.addPass(createInlinerPass({}, [](OpPassManager&) {}));
+  // Compiled input has normalized phases; QCToQIR normalizes exposed ones.
   pm.addPass(mqt::createUnrollModifiers());
-  if (payload.getFormat().getProfile() == "base") {
+  if (payload.getFormat().getProfile() == mqt::QIR_BASE_PROFILE) {
     qco::UnrollLoopsForPayloadOptions options;
     llvm::raw_string_ostream stream(options.payloadSpec);
     stream << payload;
     pm.addPass(qco::createUnrollLoopsForPayload(options));
   }
-  pm.addPass(createCanonicalizerPass());
 }
 
 void populateQubitReusePipeline(OpPassManager& pm) {
@@ -307,9 +307,6 @@ LogicalResult runWithCompilationOptions(PassManager& pm, ModuleOp moduleOp,
   if (!preservesLayout) {
     moduleOp->removeAttr(mqt::kLayoutAttr);
   }
-  DialectRegistry registry;
-  memref::registerMemorySlotExternalModels(registry);
-  moduleOp.getContext()->appendDialectRegistry(registry);
   if (options.enableTiming) {
     pm.enableTiming();
   }
@@ -351,7 +348,7 @@ void populateQCExportPipeline(OpPassManager& pm) {
 
 void populateQCCleanupPipeline(OpPassManager& pm) {
   populateQCExportPipeline(pm);
-  pm.addPass(createRemoveDeadValuesPass());
+  pm.addPass(mqt::createRemoveDeadValues());
 }
 
 void populateQCOCleanupPipeline(OpPassManager& pm, bool removeUnusedValues) {
@@ -366,14 +363,25 @@ void populateQCOCleanupPipeline(OpPassManager& pm, bool removeUnusedValues) {
   }
   pm.addPass(createSymbolDCEPass());
   if (removeUnusedValues) {
-    pm.addPass(createRemoveDeadValuesPass());
+    pm.addPass(mqt::createRemoveDeadValues());
   }
+}
+
+void populateQIRCleanupPipeline(OpPassManager& pm, QIRProfile profile) {
+  // Region simplification dominates large programs; qir-cleanup erases the
+  // unreachable blocks that folded branches leave behind.
+  GreedyRewriteConfig config;
+  config.setRegionSimplificationLevel(GreedySimplifyRegionLevel::Disabled);
+  pm.addPass(createCanonicalizerPass(config));
+  pm.addPass(createCSEPass());
+  pm.addPass(createMem2Reg());
+  pm.addPass(qir::createQIRCleanupPass());
+  pm.addPass(qir::createQIRSetAttributesAndMetadata({profile}));
 }
 
 void populateJeffCleanupPipeline(OpPassManager& pm) {
   pm.addPass(createCanonicalizerPass());
   pm.addPass(createCSEPass());
-  pm.addPass(createRemoveDeadValuesPass());
 }
 
 [[nodiscard]] LogicalResult runQCCleanupPipeline(ModuleOp mod) {

@@ -633,6 +633,14 @@ class CompilerTarget:
         """
 
     @property
+    def max_site_id(self) -> int | None:
+        """The largest physical site ID, or None for a gate-set target."""
+
+    @property
+    def sites_with_coherence_times(self) -> list[CompilerTarget.Site]:
+        """Sites that report T1 or T2, in compiler-vertex order."""
+
+    @property
     def num_sites(self) -> int:
         """The number of target sites."""
 
@@ -1018,10 +1026,10 @@ class QCProgram(Program):
         selected target.
 
         Args:
-            target: Map static site IDs to qubit indices in target site order. All
-                qubits must be static sites of the target. Select applicable standard
-                gate names without checking device execution support. None applies no
-                target site mapping.
+            target: Select gate names and use static site IDs as physical qubit
+                indices. An explicit device target requires statically mapped qubits.
+                None uses the attached environment's payload limits and applies its
+                device mapping to statically mapped qubits.
             copy: Preserve the source program by exporting a copy.
         """
 
@@ -1233,10 +1241,10 @@ class QCOProgram(Program):
         selected target.
 
         Args:
-            target: Map static site IDs to qubit indices in target site order. All
-                qubits must be static sites of the target. Select applicable standard
-                gate names without checking device execution support. None applies no
-                target site mapping.
+            target: Select gate names and use static site IDs as physical qubit
+                indices. An explicit device target requires statically mapped qubits.
+                None uses the attached environment's payload limits and applies its
+                device mapping to statically mapped qubits.
             copy: Preserve the source program by exporting a copy.
         """
 

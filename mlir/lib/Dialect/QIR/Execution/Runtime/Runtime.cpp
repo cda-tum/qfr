@@ -137,10 +137,9 @@ auto Runtime::enlargeState(size_t maxQubit) -> Error {
   const auto numQubits = maxQubit + 1;
   const auto capacity = qState.dd ? qState.dd->qubits() : 0;
   if (capacity < numQubits) {
-    // Unknown resources grow geometrically; declared resources fit exactly.
-    const auto newCapacity = staticQubits_.value_or(std::min(
-        maxQubits_,
-        std::max({numQubits, dd::Package::DEFAULT_QUBITS, 2 * capacity})));
+    // Declared resources fit exactly. Otherwise grow from actual demand.
+    const auto newCapacity = staticQubits_.value_or(
+        std::min(maxQubits_, std::max(numQubits, 2 * capacity)));
     if (!qState.dd) {
       auto package = dd::Package::create(newCapacity);
       if (!package) {

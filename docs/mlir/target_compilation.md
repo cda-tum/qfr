@@ -198,9 +198,14 @@ mapped = compile_program(bell_qasm, target=target, output=OutputFormat.QC)
 
 Each operation capability describes a gate's qubit and parameter counts, the
 ordered sites on which it can act, and any parameter restrictions or calibration
-values. Represent alternative implementations as separate capabilities. Site IDs
-identify hardware locations and need not be consecutive. Use
-{py:class}`~mqt.core.mlir.TargetEnvironment` with a
+values. Represent alternative implementations as separate capabilities.
+
+Physical site IDs can start above zero or have gaps. For sites 1, 2, and 5,
+{py:attr}`~mqt.core.mlir.CompilerTarget.num_sites` is 3 and
+{py:attr}`~mqt.core.mlir.CompilerTarget.max_site_id` is 5. A gate-set target has
+no sites and reports `None` for its maximum site ID.
+
+Use {py:class}`~mqt.core.mlir.TargetEnvironment` with a
 {py:class}`~mqt.core.mlir.PayloadSpecification` to restrict the output format
 and supported control flow explicitly. A QDMI format list alone does not
 describe these restrictions; the adapter uses the compiler-supported format
@@ -225,6 +230,12 @@ sites requires a coupling. With no listed placements, it is available on every
 coupling in either order. A list specifies the supported ordered pairs. Branch
 exits and loop backedges must retain compatible physical sites.
 
+Global phase is a native operation like any other. Compile for a target that
+lists `gphase` to keep the program-wide phase. Otherwise, and always for IQM
+JSON, compilation and export drop the entry-point global phase, which no
+measurement can observe. Compilation keeps phases in controlled operations and
+reusable gate definitions because they can affect relative phase.
+
 ### Native single-qubit gates
 
 The
@@ -239,17 +250,21 @@ by
 \operatorname{GPi2}(\phi) = R(\pi/2, \phi).
 ```
 
-Native OpenQASM export therefore emits `gphase(-π/2)` when replacing `R(π, φ)`
-with `gpi(φ)`; `gpi2` needs no phase correction. MQT Core's OpenQASM angles are
-in radians. IonQ's API expresses the phase in turns, so the same axis angle
-there is `φ / (2π)`. Check the destination interface's units when exchanging
-these gates.
+Native OpenQASM 3 and QIR export emit a global phase of `-π/2` when replacing
+`R(π, φ)` with `gpi(φ)` for a target that supports `gphase`. A target without
+`gphase` drops global phase, so its payload omits the correction; export without
+a target to keep the exact phase. OpenQASM 2 has no global phase. The `gpi2`
+gate needs no phase correction. MQT Core's OpenQASM angles are in radians.
+IonQ's API expresses the phase in turns, so the same axis angle there is
+`φ / (2π)`. Check the destination interface's units when exchanging these gates.
 
 MQT Core's default OpenQASM import mode accepts `gpi(φ)`, `gpi2(φ)`, and the
 two-qubit `zz(θ)` alias of `rzz(θ)` with these radian definitions. Native QIR
-keeps both `R(θ, φ)` arguments in `gpi` and `gpi2` calls. The DDSIM device
-executes both payload kinds, so target-native IonQ programs can be simulated
-before submission.
+calls take the same parameters as the target operation, such as
+`__quantum__qis__gpi__body(double, ptr)` and
+`__quantum__qis__sqrt_iswap__body(ptr, ptr)`. External gate calls with these
+names match the same target operations. The DDSIM device executes both payload
+kinds, so target-native IonQ programs can be simulated before submission.
 
 ### Placement and routing
 
@@ -309,10 +324,10 @@ connections available through resonators, just as `compile_for_target` does.
 Gate-set targets retain the allocated program qubits and need no placement.
 
 End each sequence with `mqt-target-finalize`. It cleans up the program,
-synthesizes native gates, checks the result, and restores the execution
-environment saved during preparation. Copies and saved IR retain this
-information. Supplying another environment replaces it, so start again from the
-source when changing targets.
+synthesizes native gates, and checks the result. Prepared IR keeps the physical
+target and payload specification together. Finalization clears any routing
+target selected for placement. Supplying another environment replaces the
+current one, so start again from the source when changing targets.
 
 The following example compares two pass orders with the default compiler using a
 fixed seed and routing trial count:
@@ -558,11 +573,12 @@ attaches available placement and routing information, including unused sites, as
 a `TranspileLayout`. Apply the layout when remapping observables. See
 [transpiler layouts](qiskit.md#transpiler-layouts) for layout options.
 
-For lower-level export, pass the device target to
-`to_qiskit(target=compiler_target)` to reconstruct the recorded physical layout.
-Each static site ID is a wire index in the output register `q`. For example,
-sites 1 and 3 use wires 1 and 3 of a four-qubit register. Target-free export
-keeps the static indices and omits the recorded physical layout.
+For lower-level export, `to_qiskit()` uses the device target attached to the
+program to reconstruct the recorded physical layout. Each static site ID is a
+wire index. For example, sites 1 and 3 use wires 1 and 3 of a four-qubit
+circuit. Pass `target=compiler_target` to select the mapping explicitly. QPY
+serialization for a device requires qubits to be placed on its sites. Use
+`compile_program()` to place program qubits before serialization.
 
 ## Layout metadata
 

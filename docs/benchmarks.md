@@ -360,10 +360,10 @@ assert benchmark.generate().is_valid
 The `grover-weak-measurement` family implements the weakly measured Grover
 search from [Andrés-Martínez and Heunen](https://arxiv.org/html/2009.08832v4).
 It prepares the uniform state and applies one Grover iteration before each
-$\kappa$-measurement. The measurement computes the marked-state predicate with
-$O_\chi$, applies controlled $R_\kappa$ to a probe, uncomputes $O_\chi$, and
-measures the probe. The loop continues on $0$ and exits on $1$; at exit, the
-search register is the marked state.
+$\kappa$-measurement. The search register controls a probe rotation
+$R_y(2\arcsin(\sqrt{\kappa}))$ on the marked basis state. The probe starts in
+$|0\rangle$. A measurement of $0$ leaves it ready for the next iteration. A
+measurement of $1$ ends the loop with the search register in the marked state.
 
 For $n$ search qubits, the default measurement strength is
 
@@ -588,9 +588,9 @@ from fractions import Fraction
 
 from mqt.core.bench import qpe
 from mqt.core.mlir import compile_program, submit_program
-from mqt.core.qdmi import open_device
+from mqt.core.qdmi import open_ddsim_device
 
-device = open_device("mqt.ddsim.default")
+device = open_ddsim_device(9)
 for method in (qpe.Method.STANDARD, qpe.Method.ITERATIVE):
     phase_estimation = qpe.QPE(qpe.Options(precision=8, phase=Fraction(3, 8), method=method))
     compiled = compile_program(phase_estimation.generate(), target=device)
@@ -651,12 +651,12 @@ for the basic compile-and-submit workflow and {doc}`installation` for setup.
 ```{code-cell} ipython3
 from mqt.core.bench import repeat_until_success
 from mqt.core.mlir import compile_program, submit_program
-from mqt.core.qdmi import open_device
+from mqt.core.qdmi import open_ddsim_device
 
 rus = repeat_until_success.RepeatUntilSuccess(
     repeat_until_success.Options(data_qubits=4)
 )
-device = open_device("mqt.ddsim.default")
+device = open_ddsim_device(5)
 compiled = compile_program(rus.generate(), target=device)
 job = submit_program(compiled, target=device, num_shots=4096, custom1=17)
 job.wait()
@@ -712,7 +712,8 @@ $1 < \mathtt{base} < \mathtt{number}$ (default 2) define an instance. Prime
 moduli are valid. For an $n$-bit modulus, the circuit uses $2n+3$ qubits and
 returns $2n$ phase bits. One query qubit is measured, reset, and reused across
 those bits; the remaining qubits hold the modular-arithmetic registers and
-workspace.
+workspace. A round whose modular multiplier is one still measures and resets the
+query qubit. It can skip the modular arithmetic for that round.
 
 ```{code-cell} ipython3
 from mqt.core.bench import shor

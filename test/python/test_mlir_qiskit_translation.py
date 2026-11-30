@@ -66,7 +66,7 @@ from mqt.core.mlir import (
     simulate,
     submit_program,
 )
-from mqt.core.qdmi import ProgramFormat, builtin_driver, open_device
+from mqt.core.qdmi import ProgramFormat, open_ddsim_device
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -4141,18 +4141,20 @@ def test_named_non_f64_runtime_input_is_rejected_on_export() -> None:
     assert runtime.ir == source_ir
 
 
-def test_target_aware_qiskit_export_rejects_unrepresentable_site_ids() -> None:
-    """Reject physical site IDs outside Qiskit's supported address width."""
+@pytest.mark.parametrize(("site_id", "quantity"), [(2**32 - 1, "target qubit count"), (2**63 - 1, "target site index")])
+def test_target_aware_qiskit_export_rejects_unrepresentable_site_ids(site_id: int, quantity: str) -> None:
+    """Both the site index and the number of wires must fit Qiskit's register."""
     target = CompilerTarget(
         "sparse target",
-        [CompilerTarget.Site(10), CompilerTarget.Site(4294967296)],
+        [CompilerTarget.Site(10), CompilerTarget.Site(site_id)],
         connectivity=CompilerTarget.Connectivity.all_to_all(),
         native_operations=CompilerTarget.NativeOperations.unrestricted(),
     )
+    assert target.max_site_id == site_id
     program = QCProgram.from_mlir_str(
         """module {
   func.func @main() attributes {mqt.entry_point} {
-    %q = qc.static 4294967296 : !qc.qubit
+    %q = qc.static 10 : !qc.qubit
     qc.x %q : !qc.qubit
     return
   }
@@ -4160,7 +4162,7 @@ def test_target_aware_qiskit_export_rejects_unrepresentable_site_ids() -> None:
 """
     )
 
-    with pytest.raises(RuntimeError, match="target address width index cannot be represented"):
+    with pytest.raises(RuntimeError, match=f"{quantity} cannot be represented by Qiskit"):
         program.to_qiskit(target=target)
 
 
@@ -4285,9 +4287,9 @@ importlib.import_module("mqt.core." + sys.argv[1])
 if sys.argv[1] in {"dd", "bench"}:
     assert "mqt.core._qdmi_discovery" not in sys.modules
 if sys.argv[1] == "qdmi":
-    from mqt.core.qdmi import ProgramFormat, open_device
+    from mqt.core.qdmi import ProgramFormat, open_ddsim_device
     assert "mqt.core.mlir" not in sys.modules
-    device = open_device("mqt.ddsim.default")
+    device = open_ddsim_device(1)
     source = "OPENQASM 3.0; qubit q; bit c = measure q;"
     raw = device.submit_job(source, ProgramFormat.QASM3, num_shots=1)
     assert raw.wait()
@@ -4526,6 +4528,36 @@ def test_transpiler_added_ancillas_and_routing_round_trip() -> None:
     np.testing.assert_allclose(Operator.from_circuit(restored).data, Operator.from_circuit(circuit).data)
 
 
+@pytest.mark.parametrize("native", [False, True])
+def test_attached_target_preserves_imported_qiskit_layout(*, native: bool) -> None:
+    """Keep the imported permutation and drop phase for a target without gphase."""
+    original = QuantumCircuit(2)
+    original.x(0)
+    original.h(1)
+    circuit = transpile(original, initial_layout=[1, 0], optimization_level=0)
+    circuit.global_phase = 0.25
+    target = CompilerTarget(
+        3,
+        connectivity=CompilerTarget.Connectivity.all_to_all(),
+        native_operations=CompilerTarget.NativeOperations([
+            CompilerTarget.OperationCapability("x", 1, 0),
+            CompilerTarget.OperationCapability("h", 1, 0),
+        ]),
+    )
+    program = QCProgram.from_qiskit(circuit, native=native).to_qco()
+    program.run_pass_pipeline(
+        "builtin.module(canonicalize)", target_environment=_test_target_environment(target), preserve_layout=True
+    )
+    restored = program.to_qiskit()
+    assert restored.layout is not None
+    assert restored.layout.initial_index_layout(filter_ancillas=True) == [1, 0]
+    width = 3 if native else 2
+    assert restored.num_qubits == width
+    expected = QuantumCircuit(width)
+    expected.compose(original, inplace=True)
+    np.testing.assert_allclose(Operator.from_circuit(restored).data, Operator(expected).data, atol=1e-12)
+
+
 @pytest.mark.parametrize("routed", [False, True])
 @pytest.mark.parametrize("basis", ["u", "fixed_rx"])
 @pytest.mark.parametrize("disabled_site", [False, True])
@@ -4609,16 +4641,12 @@ def test_native_layout_uses_recorded_physical_sites(sites: list[int]) -> None:
     program = QCProgram.from_qiskit(circuit).to_qco()
     program.compile_for_target(_test_target_environment(target))
     restored = QCProgram.from_mlir_str(program.to_qc().ir)
-    exported = restored.to_qiskit(target=target, copy=True)
-    assert exported.layout is not None
     expected = QuantumCircuit(max(sites) + 1)
     expected.compose(circuit, range(2), inplace=True)
-    np.testing.assert_allclose(Operator.from_circuit(exported).data, Operator(expected).data, atol=1e-12)
-
-    without_target = restored.to_qiskit(copy=True)
-    assert without_target.layout is None
-    assert without_target.num_qubits == max(sites) + 1
-    np.testing.assert_allclose(Operator(without_target).data, Operator(exported).data, atol=1e-12)
+    attached = restored.to_qiskit(copy=True)
+    assert attached.layout is not None
+    assert attached.num_qubits == max(sites) + 1
+    np.testing.assert_allclose(Operator.from_circuit(attached).data, Operator(expected).data, atol=1e-12)
 
     reversed_target = CompilerTarget(
         "reversed site order",
@@ -4812,10 +4840,10 @@ def test_export_loaded_qubit_references() -> None:
 
 
 @pytest.mark.parametrize(("slots", "error"), [((1, 0), "consecutive qubits"), ((0, 1), "must not overlap")])
-def test_invalid_named_quantum_register_spans(slots: tuple[int, int], error: str) -> None:
-    """Reject reversed wires and overlap with the physical target register."""
+def test_qiskit_named_physical_registers(slots: tuple[int, int], error: str) -> None:
+    """Keep contiguous named wires when the physical target is attached."""
     target = CompilerTarget(
-        2,
+        3,
         connectivity=CompilerTarget.Connectivity.all_to_all(),
         native_operations=CompilerTarget.NativeOperations.unrestricted(),
     )
@@ -4828,11 +4856,22 @@ def test_invalid_named_quantum_register_spans(slots: tuple[int, int], error: str
     %reg = memref.alloca() {{mqt.register_name = "pair"}} : memref<2x!qc.qubit>
     memref.store %q{slots[0]}, %reg[%c0] : memref<2x!qc.qubit>
     memref.store %q{slots[1]}, %reg[%c1] : memref<2x!qc.qubit>
+    %selected = memref.load %reg[%c0] : memref<2x!qc.qubit>
+    qc.x %selected : !qc.qubit
     return
   }}
 }}""")
     with pytest.raises(RuntimeError, match=error):
-        program.to_qiskit(target=target)
+        program.to_qiskit(target=target, copy=True)
+    if slots == (0, 1):
+        native = program.to_qco()
+        native.run_pass_pipeline("builtin.module()", target_environment=_test_target_environment(target))
+        circuit = native.to_qiskit()
+        assert circuit.num_qubits == 3
+        (gate,) = circuit.data
+        bit = circuit.find_bit(gate.qubits[0])
+        assert bit.index == 0
+        assert [(reg.name, index) for reg, index in bit.registers] == [("pair", 0)]
 
 
 @pytest.mark.parametrize("native", [False, True])
@@ -5151,7 +5190,7 @@ def test_zero_readout_retains_known_classical_outputs(program_format: ProgramFor
     """Measurement-free programs retain their outputs without a result layout."""
     circuit = QuantumCircuit(1, 2)
     circuit.x(0)
-    target = CompilerTarget.from_device(builtin_driver.open_device("mqt.ddsim.default", custom1="1"))
+    target = CompilerTarget.from_device(open_ddsim_device(1))
     environment = TargetEnvironment(target, PayloadSpecification.from_program_format(program_format))
     program = serialize_program(circuit, target=environment) if native else compile_program(circuit, target=environment)
     assert isinstance(program, CompiledProgram)
@@ -5173,7 +5212,7 @@ def test_compiled_loose_classical_bits_remain_available_to_native_clients() -> N
     circuit = QuantumCircuit(1)
     circuit.add_bits([Clbit()])
     circuit.measure(0, 0)
-    program = compile_program(circuit, target=open_device("mqt.ddsim.default"))
+    program = compile_program(circuit, target=open_ddsim_device(1))
     assert program.result_width == 1
     assert sample(program.payload, shots=1) == {"0": 1}
 
@@ -5230,7 +5269,7 @@ def test_measurement_free_source_submission() -> None:
     """Initialized classical outputs do not require an explicit result layout."""
     circuit = QuantumCircuit(1, 1)
     circuit.x(0)
-    job = submit_program(circuit, target="mqt.ddsim.default", num_shots=3)
+    job = submit_program(circuit, target=open_ddsim_device(1), num_shots=3)
     assert job.wait()
     assert job.get_shots() == ["0"] * 3
 
@@ -5303,6 +5342,26 @@ def test_serialization_rejects_unsupported_native_placement(program_format: Prog
     reverse.cx(1, 0)
     with pytest.raises((ValueError, RuntimeError), match="target operation cannot be emitted as native"):
         serialize_program(reverse, target=environment)
+
+
+def test_qpy_serialization_requires_physical_site_ids() -> None:
+    """Require placement on the target and write the placed wire to QPY."""
+    target = CompilerTarget(
+        "sparse",
+        [CompilerTarget.Site(5, "q5")],
+        connectivity=CompilerTarget.Connectivity.all_to_all(),
+        native_operations=CompilerTarget.NativeOperations.unrestricted(),
+    )
+    environment = TargetEnvironment(target, PayloadSpecification.from_program_format(ProgramFormat.QPY))
+    program = QCProgram.from_openqasm_str('OPENQASM 3; include "stdgates.inc"; qubit q; x q;')
+    with pytest.raises(ValueError, match="requires statically mapped qubits"):
+        serialize_program(program, target=environment)
+
+    payload = compile_program(program, target=environment, output=OutputFormat.QPY)
+    (restored,) = qpy.load(BytesIO(payload))
+    (gate,) = restored.data
+    assert gate.operation.name == "x"
+    assert restored.find_bit(gate.qubits[0]).index == 5
 
 
 @pytest.mark.parametrize("controls", [1, 2, 4])
