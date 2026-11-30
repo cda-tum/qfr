@@ -175,8 +175,8 @@ possible extension. The conversion currently supports:
 - Source-level function input names. Restored programs can list and bind named
   `f64` parameters. Binary interchange preserves names, but not Qiskit parameter
   identities or parameter-vector grouping.
-- Static qubit site IDs survive binary interchange. Their register spans zero
-  through the largest site ID; qubit layout metadata is not preserved.
+- Static qubits use one register labeled `mqt.static_qubits`, with indices
+  matching their site IDs and a length one greater than the largest site ID.
 
 The following limits affect interchange:
 

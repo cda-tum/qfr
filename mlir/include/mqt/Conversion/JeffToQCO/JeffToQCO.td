@@ -12,32 +12,23 @@ def JeffToQCO : Pass<"jeff-to-qco", "mlir::ModuleOp"> {
   let summary = "Convert `jeff` operations to QCO operations";
 
   let description = [{
-    This pass converts all operations from the `jeff` dialect to their equivalent operations in the QCO dialect.
-    It ensures that the returned module is a valid QCO module.
+    Convert `jeff` programs to QCO, preserving functions, calls, and results.
+    Only the entry point remains public. Calls use `func.call`, since `jeff`
+    does not declare unitarity.
 
-    Note that this pass is still in development as QCO and `jeff` do not have full feature parity yet.
+    The entry function must be a single block ending in `func.return`.
+    Helpers cannot take mutable classical registers. Custom gates and
+    Pauli-product rotations need a supported QCO mapping. Live or repeated
+    array operands across mutating control flow must be numeric literals or
+    zero arrays.
 
-    Known limitations:
+    Positive-width Boolean arrays become CBit registers. Other static arrays
+    use stack memrefs, except that programs with other array arguments or
+    results retain tensors. Copies preserve older live values; loop-carried
+    memrefs must keep their incoming storage.
 
-    - Only specific `CustomOp`s are currently supported
-    - Only specific `PPROp`s are currently supported
-    - The entry function must have a single block ending in `func.return`
-    - Mutable classical-register arguments in helper functions are not supported
-    - Live old or duplicate array operands across mutating control-flow regions require numeric literals or zero arrays
-
-    Static classical arrays use internal reference storage. Non-Boolean arrays
-    become stack memrefs in programs without non-Boolean array arguments or
-    results. Programs with these interfaces retain tensor value semantics;
-    positive-width Boolean arrays use CBit registers.
-    Updates reuse storage unless an earlier array value remains live.
-    Loop-carried stack arrays must keep their incoming storage.
-
-    Function definitions, results, and calls are preserved. Only the designated
-    entry point remains public; helper functions become private. Calls remain generic
-    `func.call` operations because jeff does not specify function unitarity.
-
-    Fixed-size registers marked with `mqt.static_qubits` restore static site
-    IDs from constant-index accesses in the entry block.
+    Fixed-size registers labeled `mqt.static_qubits` become static qubits.
+    Their accesses must use constant indices in the entry block.
   }];
 
   let dependentDialects = ["mlir::arith::ArithDialect",
