@@ -20,19 +20,12 @@
 
 #include <cstddef>
 #include <optional>
-#include <stdexcept>
 #include <string>
 #include <string_view>
 
 namespace mqt::bindings::qiskit {
 
 namespace nb = nanobind;
-
-/// A native circuit uses an operation the target does not advertise on its
-/// device qubits.
-struct UnsupportedNativeOperation : std::runtime_error {
-  using std::runtime_error::runtime_error;
-};
 
 /// Register QDMI result conversion in the private Qiskit module.
 void registerResultBindings(nb::module_& m);
@@ -56,24 +49,19 @@ standardGateName(const mlir::CompilerTarget::OperationCapability& capability);
 /// Ordinary import translates gate definitions and allocates program qubits.
 /// Native import fixes circuit indices to device qubits and uses standard QC
 /// operations or opaque native calls, without reading gate definitions.
-/// When supplied, the target determines supported native operations and
-/// placements. A complete transpiler layout is retained as metadata. Native
-/// import always uses circuit indices as device sites.
+/// Serialization checks device support and placements. A complete transpiler
+/// layout is retained as metadata; it does not remap circuit indices.
 ///
 /// @param circuit Borrowed Python circuit; it is neither modified nor consumed.
 /// @param native Whether the circuit is already compiled for a device.
 /// @param ignoreLayout Whether to skip importing the transpiler layout.
-/// @param target Device target that native operations must match, if any.
 /// @returns A program owning its MLIR context and translated module.
-/// @throws UnsupportedNativeOperation If the target does not advertise a
-/// native operation on its device qubits.
 /// @throws std::runtime_error If the circuit is outside the supported import
 /// subset.
 /// @throws nanobind::python_error If a Python API call fails.
-[[nodiscard]] mlir::QCProgram
-importCircuit(nb::handle circuit, bool native = false,
-              bool ignoreLayout = false,
-              const mlir::CompilerTarget* target = nullptr);
+[[nodiscard]] mlir::QCProgram importCircuit(nb::handle circuit,
+                                            bool native = false,
+                                            bool ignoreLayout = false);
 
 /// Snapshot a Qiskit Target or BackendV2 into an owned compiler target.
 ///

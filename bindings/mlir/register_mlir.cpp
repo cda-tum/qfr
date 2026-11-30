@@ -908,24 +908,20 @@ payloadForOutput(OutputFormat output) {
 
 [[nodiscard]] static nb::object serializeProgram(const nb::handle program,
                                                  const nb::handle target) {
-  std::optional<mlir::TargetEnvironment> snapshot;
-  if (!nb::isinstance<mlir::TargetEnvironment>(target)) {
+  auto native = nb::isinstance<mlir::QCProgram>(program)
+                    ? nb::cast<const mlir::QCProgram&>(program).copy()
+                    : bindings::qiskit::importCircuit(program, true);
+  auto compiled = [&] {
+    if (nb::isinstance<mlir::TargetEnvironment>(target)) {
+      const auto& environment =
+          nb::cast<const mlir::TargetEnvironment&>(target);
+      const nb::gil_scoped_release release;
+      return unwrap(
+          mlir::CompiledProgram::serialize(std::move(native), environment));
+    }
     const auto device = resolveDevice(target);
     const nb::gil_scoped_release release;
-    snapshot = unwrap(mlir::targetEnvironmentFromDevice(
-        device, std::nullopt, /*includeCalibration=*/false));
-  }
-  const auto& environment =
-      snapshot ? *snapshot : nb::cast<const mlir::TargetEnvironment&>(target);
-  auto native =
-      nb::isinstance<mlir::QCProgram>(program)
-          ? copiedOrConsumed(nb::cast<mlir::QCProgram&>(program), /*copy=*/true)
-          : bindings::qiskit::importCircuit(program, true, false,
-                                            &environment.target());
-  auto compiled = [&] {
-    const nb::gil_scoped_release release;
-    return unwrap(
-        mlir::CompiledProgram::serialize(std::move(native), environment));
+    return unwrap(mlir::CompiledProgram::serialize(std::move(native), device));
   }();
   return compiledResult(std::move(compiled), program);
 }
@@ -1215,6 +1211,9 @@ exportQPY(mlir::QCProgram program) {
     auto circuit = bindings::qiskit::exportCircuitForQPY(std::move(program));
     auto data = nb::cast<nb::bytes>(writeQPY(circuit));
     return std::string(data.c_str(), data.size());
+  } catch (const nb::python_error& error) {
+    // A Python failure does not mean that the target rejects the program.
+    return llvm::createStringError(error.what());
   } catch (const std::exception& error) {
     return llvm::createStringError(
         std::make_error_code(std::errc::invalid_argument), error.what());
@@ -1600,10 +1599,6 @@ Constants use absolute tolerance 1e-15 without angle wrapping.)pb")
                    "The default fidelity, if available.");
 
   auto qiskit = m.def_submodule("_qiskit", "Qiskit backend integration.");
-  const nb::exception<bindings::qiskit::UnsupportedNativeOperation> unsupported(
-      qiskit, "UnsupportedNativeOperationError", PyExc_ValueError);
-  unsupported.attr("__doc__") =
-      "The device does not advertise this operation on the given qubits.";
   qiskit.def(
       "target_projection", &bindings::qiskit::targetProjection, "target"_a,
       "standard"_a,
@@ -3055,20 +3050,20 @@ does not retain hardware placement.)pb");
       R"pb(Serialize an already native circuit without compiling or routing it.
 
 Use this for a circuit that already uses the device's native gates and physical
-sites. Physical sites must exist on the target. For a Qiskit circuit, the
-importer also checks gate parameters and ordered operands. For a QC program,
-supply native operations and placements accepted by the device. Serialization
-arranges final measurements on fixed sites in site order and records how to
-restore the requested output order. Dynamically allocated programs retain their
-classical outputs. The input remains available after serialization.
+sites. Serialization rejects unknown physical sites and operations, parameter
+values, or ordered placements that the device does not advertise. For programs
+with fixed physical sites, serialization arranges final measurements in site
+order and records how to restore the requested output order. Dynamically
+allocated programs retain their classical outputs. The input remains available
+after serialization.
 
 Args:
     program: A native Qiskit circuit or QC program with static target sites.
     target: The destination device, registered device ID, or TargetEnvironment.
 
 Raises:
-    ValueError: If a Qiskit operation or its placement is unsupported, or
-        serialization fails for the selected payload format.
+    ValueError: If the device or the selected payload format does not support
+        an operation, its placement, or a physical site.
 )pb");
 
   m.def("submit_program", PythonInputAdapter<&submitProgram>{inputTypes},

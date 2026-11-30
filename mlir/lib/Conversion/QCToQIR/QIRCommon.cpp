@@ -865,7 +865,8 @@ nameOpaqueQIRGates(ModuleOp moduleOp,
       const auto* capability =
           target->findNativeCall(name, sites.size(), values, sites);
       if (capability == nullptr) {
-        return call.emitError("external gate is not native for the target");
+        return call.emitError("external gate is not native for the target: ")
+               << name;
       }
       call->setAttr(qir::QIR_NATIVE_NAME_ATTR,
                     StringAttr::get(ctx, (Twine("__quantum__qis__") +

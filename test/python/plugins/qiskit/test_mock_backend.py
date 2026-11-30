@@ -468,7 +468,7 @@ def test_controlled_u_signatures_are_distinct(
     other = CUGate(0.1, 0.2, 0.3, 0.7) if gate.name == "cu3" else CU3Gate(0.1, 0.2, 0.3)
     circuit.clear()
     circuit.append(other, [0, 1])
-    with pytest.raises(UnsupportedOperationError, match="not advertised"):
+    with pytest.raises(UnsupportedOperationError, match=r"backend\.compile"):
         backend.run(circuit, shots=1)
 
 
@@ -490,7 +490,8 @@ def test_native_serialization_rejects_invalid_native_placements_before_submittin
     invalid.cx(1, 0)
     invalid.measure_all()
 
-    with pytest.raises(UnsupportedOperationError, match=r"native device qubits \(1, 0\)"):
+    # The error locates the source instruction.
+    with pytest.raises(UnsupportedOperationError, match=r'"qiskit":0:0|cx on qubits \(1, 0\)'):
         backend.run([valid, invalid], shots=2)
     assert not submissions
     backend.run(valid, shots=2)
@@ -510,11 +511,11 @@ def test_native_sparse_site_addresses(monkeypatch: pytest.MonkeyPatch) -> None:
     assert backend.target.num_qubits == 3
     backend.run(circuit, shots=1)
     circuit.measure(1, 0)
-    with pytest.raises(UnsupportedOperationError, match=r"qubits \(1\).*backend\.compile"):
+    with pytest.raises(UnsupportedOperationError, match=r'"qiskit":1:0|measure on qubit 1'):
         backend.run(circuit, shots=1)
     circuit.data.pop()
     circuit.barrier(6)
-    with pytest.raises(TranslationError, match="target does not contain physical site 6"):
+    with pytest.raises(UnsupportedOperationError, match="target does not contain physical site 6"):
         backend.run(circuit, shots=1)
     assert len(submissions) == 1
 
@@ -532,13 +533,16 @@ def test_builtin_preflight_maps_control_flow_operands(
     body = QuantumCircuit(2)
     body.cx(0, 1)
     circuit = QuantumCircuit(3, 1)
+    # A measured condition keeps the branch live through native cleanup.
+    circuit.measure(1, 0)
     circuit.if_else((circuit.clbits[0], True), body, QuantumCircuit(2), [2, 0], [])
     backend.run(circuit, shots=2)
     assert len(submissions) == 1
 
     invalid = QuantumCircuit(3, 1)
+    invalid.measure(1, 0)
     invalid.if_else((invalid.clbits[0], True), body, QuantumCircuit(2), [0, 2], [])
-    with pytest.raises(UnsupportedOperationError, match=r"native device qubits \(0, 2\)"):
+    with pytest.raises(UnsupportedOperationError, match=r'"qiskit":0:0|cx on qubits \(0, 2\)'):
         backend.run(invalid, shots=2)
     assert len(submissions) == 1
 
@@ -549,7 +553,7 @@ def test_backend_qasm_serialization_failure(monkeypatch: pytest.MonkeyPatch) -> 
     # Exercise the shared compiler import error boundary.
     def failing_dumps(circuit: object, **_kwargs: object) -> NoReturn:  # ruff:ignore[unused-function-argument]
         msg = "Simulated conversion failure"
-        raise ValueError(msg)
+        raise RuntimeError(msg)
 
     monkeypatch.setattr("mqt.core.plugins.qiskit.backend.serialize_program", failing_dumps)
 
@@ -562,7 +566,7 @@ def test_backend_qasm_serialization_failure(monkeypatch: pytest.MonkeyPatch) -> 
 
     with pytest.raises(TranslationError, match="Failed to serialize circuit") as error:
         backend.run(qc)
-    assert isinstance(error.value.__cause__, ValueError)
+    assert isinstance(error.value.__cause__, RuntimeError)
     assert str(error.value.__cause__) == "Simulated conversion failure"
 
 
@@ -599,7 +603,7 @@ def test_backend_qpy_serialization_failure(monkeypatch: pytest.MonkeyPatch) -> N
     """QPY failures are reported as translation errors without submitting a job."""
     circuit = QuantumCircuit(1)
     circuit.x(0)
-    monkeypatch.setattr(qpy, "dump", Mock(side_effect=ValueError("QPY encoding failed")))
+    monkeypatch.setattr(qpy, "dump", Mock(side_effect=RuntimeError("QPY encoding failed")))
     device = MockQDMIDevice(num_qubits=1, operations=["x", "measure"])
     monkeypatch.setattr(device, "supported_program_formats", lambda: [ProgramFormat.QPY])
     submissions = _record_submissions(device)

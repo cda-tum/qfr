@@ -912,9 +912,8 @@ snapshotTargetEnvironment(const qdmi::Device& device,
 
 Expected<TargetEnvironment>
 targetEnvironmentFromDevice(const qdmi::Device& device,
-                            std::optional<QDMI_Program_Format> format,
-                            bool includeCalibration) {
-  return snapshotTargetEnvironment(device, format, includeCalibration,
+                            std::optional<QDMI_Program_Format> format) {
+  return snapshotTargetEnvironment(device, format, /*includeCalibration=*/true,
                                    /*requireSerializer=*/true);
 }
 
@@ -1053,6 +1052,22 @@ CompiledProgram::serialize(QCProgram program,
     return createStringError(std::errc::invalid_argument,
                              "Executable programs require a device target");
   }
+  // The handler must not outlive the context that serialization consumes.
+  if (CompilerDiagnostics diagnostics(program.context().get());
+      program.module()
+          .walk([&](qc::StaticOp wire) {
+            if (environment.target().vertexForSite(
+                    static_cast<CompilerTarget::SiteId>(wire.getIndex()))) {
+              return WalkResult::advance();
+            }
+            wire.emitError("target does not contain physical site ")
+                << wire.getIndex();
+            return WalkResult::interrupt();
+          })
+          .wasInterrupted()) {
+    return diagnostics.takeError(
+        std::make_error_code(std::errc::invalid_argument));
+  }
   attachTargetEnvironment(program.module(), environment);
   return serializeAttached(std::move(program), environment, options);
 }
@@ -1086,20 +1101,6 @@ CompiledProgram::serializeAttached(QCProgram program,
   if (failed(runWithPassManager(program.module(), prepare,
                                 "failed to prepare native QC", options,
                                 true))) {
-    return diagnostics.takeError(
-        std::make_error_code(std::errc::invalid_argument));
-  }
-  if (program.module()
-          .walk([&](qc::StaticOp wire) {
-            if (environment.target().vertexForSite(
-                    static_cast<CompilerTarget::SiteId>(wire.getIndex()))) {
-              return WalkResult::advance();
-            }
-            wire.emitError("target does not contain physical site ")
-                << wire.getIndex();
-            return WalkResult::interrupt();
-          })
-          .wasInterrupted()) {
     return diagnostics.takeError(
         std::make_error_code(std::errc::invalid_argument));
   }
@@ -1157,8 +1158,8 @@ CompiledProgram::serializeAttached(QCProgram program,
 Expected<CompiledProgram>
 CompiledProgram::serialize(QCProgram program, const qdmi::Device& device,
                            std::optional<QDMI_Program_Format> format) {
-  auto environment = targetEnvironmentFromDevice(device, format,
-                                                 /*includeCalibration=*/false);
+  auto environment = snapshotTargetEnvironment(
+      device, format, /*includeCalibration=*/false, /*requireSerializer=*/true);
   if (!environment) {
     return environment.takeError();
   }

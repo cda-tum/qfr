@@ -5344,10 +5344,32 @@ def test_serialize_native_delays(program_format: ProgramFormat) -> None:
         assert delays == [ticks, expr.lift(Duration.ns(3.25))]
     assert program.result_width == 2
     assert program.result_layout is None
-    if program_format == ProgramFormat.QPY:
-        circuit.delay(1, 0)
-        with pytest.raises(ValueError, match=r"'delay'.*dt.*not advertised.*qubits \(0\)"):
-            serialize_program(circuit, target=environment)
+    circuit.delay(1, 0)
+    with pytest.raises(ValueError, match="cannot be emitted as native"):
+        serialize_program(circuit, target=environment)
+
+
+@pytest.mark.parametrize("program_format", [ProgramFormat.QPY, ProgramFormat.QASM3])
+def test_serialization_rejects_unsupported_native_placement(program_format: ProgramFormat) -> None:
+    """Native exporters enforce the ordered sites of a controlled gate."""
+    target = CompilerTarget(
+        "directed",
+        [CompilerTarget.Site(0), CompilerTarget.Site(1)],
+        connectivity=CompilerTarget.Connectivity.all_to_all(),
+        native_operations=CompilerTarget.NativeOperations([
+            CompilerTarget.OperationCapability("cx", 2, 0, site_tuples=[[0, 1]])
+        ]),
+    )
+    environment = TargetEnvironment(target, PayloadSpecification.from_program_format(program_format))
+    forward = QuantumCircuit(2)
+    forward.cx(0, 1)
+    assert serialize_program(forward, target=environment).payload
+    reverse = QuantumCircuit(2)
+    reverse.cx(1, 0)
+    with pytest.raises(ValueError, match="cannot be emitted as native") as error:
+        serialize_program(reverse, target=environment)
+    # The error locates the source instruction.
+    assert ("cx on qubits (1, 0)" if program_format == ProgramFormat.QPY else '"qiskit":0:0') in str(error.value)
 
 
 def test_qpy_serialization_requires_physical_site_ids() -> None:
@@ -5361,7 +5383,7 @@ def test_qpy_serialization_requires_physical_site_ids() -> None:
     environment = TargetEnvironment(target, PayloadSpecification.from_program_format(ProgramFormat.QPY))
     missing_site = QuantumCircuit(6)
     missing_site.x(1)
-    with pytest.raises(ValueError, match=r"'x'.*not advertised.*qubits \(1\)"):
+    with pytest.raises(ValueError, match="target does not contain physical site 1"):
         serialize_program(missing_site, target=environment)
 
     program = QCProgram.from_openqasm_str('OPENQASM 3; include "stdgates.inc"; qubit q; x q;')

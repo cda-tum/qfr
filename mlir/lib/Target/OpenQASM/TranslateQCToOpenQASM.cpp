@@ -3143,7 +3143,8 @@ private:
             return hasCompatibleNativeMeaning(capability);
           });
       if (selected == nullptr) {
-        return fail(operation, "external gate is not native for the target");
+        return fail(operation, "external gate is not native for the target: " +
+                                   call.symbol);
       }
       call.symbol = selected->name().str();
     }

@@ -1397,14 +1397,6 @@ public:
     return definitionEntry(index).identity;
   }
 
-  [[nodiscard]] nb::object pythonOperation(const size_t index) const override {
-    if (index >= nb::len(data_)) {
-      throw std::runtime_error("Qiskit instruction index is out of bounds");
-    }
-    return pythonAttribute(data_[index], "operation",
-                           "Qiskit circuit instruction has no operation");
-  }
-
 private:
   [[nodiscard]] const DefinitionRegistry::Definition&
   definitionEntry(size_t index) const {
@@ -1451,6 +1443,14 @@ private:
       throwPythonError("Qiskit failed to resolve instruction bits", error);
     }
     return result;
+  }
+
+  [[nodiscard]] nb::object pythonOperation(const size_t index) const {
+    if (index >= nb::len(data_)) {
+      throw std::runtime_error("Qiskit instruction index is out of bounds");
+    }
+    return pythonAttribute(data_[index], "operation",
+                           "Qiskit circuit instruction has no operation");
   }
 
   nb::object pythonCircuit_;
@@ -2502,7 +2502,44 @@ public:
   void addGate(const StandardGateMapping mapping,
                const std::vector<uint32_t>& qubits,
                const std::vector<Parameter>& parameters) override {
-    addGate(mapping, qubits, parameters, nullptr);
+    addGate(mapping, qubits, parameters,
+            namedCapability(mapping, qubits, parameters));
+  }
+
+  /// Return the named target capability for a standard gate, or null for a
+  /// generic spelling.
+  [[nodiscard]] const mlir::CompilerTarget::OperationCapability*
+  namedCapability(const StandardGateMapping mapping,
+                  const std::vector<uint32_t>& qubits,
+                  const std::vector<Parameter>& parameters) const {
+    if (target_ == nullptr ||
+        target_->nativeOperationsKind() !=
+            mlir::CompilerTarget::NativeOperations::Kind::Explicit) {
+      return nullptr;
+    }
+    llvm::SmallVector<mlir::CompilerTarget::SiteId, 4> sites(qubits.begin(),
+                                                             qubits.end());
+    const auto parameterAt = [&](size_t index) -> std::optional<double> {
+      return parameters[index].numericValue();
+    };
+    const auto base =
+        mlir::qc::getStandardGateDescriptor(mapping.gate).operationSymbol;
+    const auto selected =
+        target_->findOperation(base, qubits.size(), parameters.size(),
+                               parameterAt, sites, mapping.controls);
+    if (selected.capability == nullptr && target_->hasDeviceConstraints()) {
+      const auto* gate = versionGate(mapping);
+      throw std::runtime_error(
+          "target operation cannot be emitted as native Qiskit " +
+          (gate != nullptr ? std::string(gate->name) : base.str()) +
+          " on qubits (" +
+          llvm::join(
+              llvm::map_range(qubits,
+                              [](auto qubit) { return std::to_string(qubit); }),
+              ", ") +
+          ")");
+    }
+    return selected.genericControls ? nullptr : selected.capability;
   }
 
   void addGate(const StandardGateMapping mapping,
@@ -2512,27 +2549,6 @@ public:
     const auto* gate = versionGate(mapping);
     std::string nativeName;
     std::optional<mlir::NativeGateAlias> alias;
-    if (capability == nullptr && target_ != nullptr &&
-        target_->nativeOperationsKind() ==
-            mlir::CompilerTarget::NativeOperations::Kind::Explicit) {
-      llvm::SmallVector<mlir::CompilerTarget::SiteId, 4> sites(qubits.begin(),
-                                                               qubits.end());
-      const auto parameterAt = [&](size_t index) -> std::optional<double> {
-        return parameters[index].numericValue();
-      };
-      const auto base =
-          mlir::qc::getStandardGateDescriptor(mapping.gate).operationSymbol;
-      const auto selected =
-          target_->findOperation(base, qubits.size(), parameters.size(),
-                                 parameterAt, sites, mapping.controls);
-      if (!selected.genericControls) {
-        capability = selected.capability;
-      }
-      if (selected.capability == nullptr && target_->hasDeviceConstraints()) {
-        throw std::runtime_error(
-            "target operation cannot be emitted as native Qiskit");
-      }
-    }
     if (capability != nullptr) {
       if (const auto* named = versionGate(capability->name());
           named != nullptr && named->translation == mapping) {
@@ -2673,7 +2689,9 @@ public:
       const auto* selected = target_->findNativeCall(
           gate->second.nativeName, qubits.size(), values, sites);
       if (selected == nullptr) {
-        throw std::runtime_error("external gate is not native for the target");
+        throw std::runtime_error(
+            "external gate is not native for the target: " +
+            gate->second.nativeName);
       }
       const auto& capability = *selected;
       const auto alias = capability.nativeAlias();
@@ -2760,7 +2778,9 @@ public:
       const mlir::CompilerTarget::SiteId site = qubit;
       if (!target_->supportsOperation("delay", 1, 1, llvm::ArrayRef(site))) {
         throw std::runtime_error(
-            "target operation cannot be emitted as native Qiskit delay");
+            "target operation cannot be emitted as native Qiskit delay on "
+            "qubit " +
+            std::to_string(qubit));
       }
     }
     if (const auto* ticks = std::get_if<uint64_t>(&duration.value)) {

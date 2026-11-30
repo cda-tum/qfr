@@ -2045,20 +2045,20 @@ def serialize_program(
     """Serialize an already native circuit without compiling or routing it.
 
     Use this for a circuit that already uses the device's native gates and physical
-    sites. Physical sites must exist on the target. For a Qiskit circuit, the
-    importer also checks gate parameters and ordered operands. For a QC program,
-    supply native operations and placements accepted by the device. Serialization
-    arranges final measurements on fixed sites in site order and records how to
-    restore the requested output order. Dynamically allocated programs retain their
-    classical outputs. The input remains available after serialization.
+    sites. Serialization rejects unknown physical sites and operations, parameter
+    values, or ordered placements that the device does not advertise. For programs
+    with fixed physical sites, serialization arranges final measurements in site
+    order and records how to restore the requested output order. Dynamically
+    allocated programs retain their classical outputs. The input remains available
+    after serialization.
 
     Args:
         program: A native Qiskit circuit or QC program with static target sites.
         target: The destination device, registered device ID, or TargetEnvironment.
 
     Raises:
-        ValueError: If a Qiskit operation or its placement is unsupported, or
-            serialization fails for the selected payload format.
+        ValueError: If the device or the selected payload format does not support
+            an operation, its placement, or a physical site.
     """
 
 def submit_program(

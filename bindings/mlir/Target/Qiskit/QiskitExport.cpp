@@ -66,6 +66,7 @@
 #include "llvm/ADT/SmallVector.h"
 #include "llvm/ADT/StringExtras.h"
 #include "llvm/ADT/StringSet.h"
+#include "llvm/ADT/Twine.h"
 #include "llvm/Support/Casting.h"
 
 #include <algorithm>
@@ -2909,7 +2910,8 @@ validateCircuit(const ExportedCircuit& circuit,
       if (!executableTarget->supportsOperation(name, 1, 0,
                                                llvm::ArrayRef(site))) {
         throw std::runtime_error(
-            ("target operation cannot be emitted as native Qiskit " + name)
+            ("target operation cannot be emitted as native Qiskit " + name +
+             " on qubit " + llvm::Twine(site))
                 .str());
       }
     }

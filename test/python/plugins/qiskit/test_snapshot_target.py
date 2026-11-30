@@ -203,6 +203,7 @@ def test_snapshot_fixed_mcx_keeps_its_arity(monkeypatch: pytest.MonkeyPatch) -> 
     circuit = QuantumCircuit(4)
     circuit.append(Gate("mcx", 3, []), [0, 1, 2])
     serialize_native(target, circuit)
+    circuit = QuantumCircuit(4)
     circuit.append(Gate("mcx", 4, []), [0, 1, 2, 3])
     with pytest.raises(UnsupportedOperationError, match="mcx"):
         backend.run(circuit)
@@ -375,7 +376,9 @@ def test_native_control_matching_preserves_control_semantics(
     circuit = QuantumCircuit(2)
     circuit.append(gate, [0, 1])
     environment = TargetEnvironment(target, PayloadSpecification.from_program_format(ProgramFormat.QPY))
-    with pytest.raises(ValueError, match=r"is not advertised .* qubits \(0, 1\)"):
+    with pytest.raises(
+        ValueError, match=r"cannot be emitted as native Qiskit cp on qubits \(0, 1\)|not native for the target"
+    ):
         serialize_program(circuit, target=environment)
 
 
@@ -408,7 +411,7 @@ def test_native_pulse_requires_its_declared_native_name() -> None:
     )
     circuit = QuantumCircuit(1)
     circuit.append(Gate("gpi", 1, [0.25]), [0])
-    with pytest.raises(ValueError, match=r"'gpi' with parameters \[0.25\] is not advertised"):
+    with pytest.raises(ValueError, match=r'"qiskit":0:0.*not native for the target'):
         serialize_program(
             circuit, target=TargetEnvironment(target, PayloadSpecification.from_program_format(ProgramFormat.QASM3))
         )

@@ -62,7 +62,7 @@ from mqt.core.mlir import (
     serialize_program,
 )
 from mqt.core.mlir._qdmi import Context
-from mqt.core.mlir._qiskit import UnsupportedNativeOperationError, target_projection
+from mqt.core.mlir._qiskit import target_projection
 from mqt.core.plugins.qiskit.exceptions import (
     CircuitValidationError,
     TranslationError,
@@ -567,7 +567,8 @@ class QDMIBackend(BackendV2):
             bound_circuit = self._preprocess_circuit(bound_circuit)
             try:
                 prepared_programs.append(serialize_program(bound_circuit, target=self._environment))
-            except UnsupportedNativeOperationError as exc:
+            except ValueError as exc:
+                # The device rejects an operation, placement, or physical site.
                 msg = f"{exc} Use backend.compile to compile and place logical circuits."
                 raise UnsupportedOperationError(msg) from exc
             except Exception as exc:

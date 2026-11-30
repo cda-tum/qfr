@@ -14,9 +14,6 @@ import qiskit.transpiler
 import mqt.core.mlir
 import mqt.core.qdmi
 
-class UnsupportedNativeOperationError(ValueError):
-    """The device does not advertise this operation on the given qubits."""
-
 def target_projection(
     target: mqt.core.mlir.CompilerTarget, standard: dict[str, qiskit.circuit.Instruction]
 ) -> tuple[

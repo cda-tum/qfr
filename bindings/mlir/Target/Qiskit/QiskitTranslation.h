@@ -371,8 +371,6 @@ public:
   [[nodiscard]] virtual size_t numInstructions() const = 0;
   /// Classify native primitives without decoding their parameters.
   [[nodiscard]] virtual OperationKind instructionKind(size_t index) const = 0;
-  /// Return the original Qiskit operation for source-level diagnostics.
-  [[nodiscard]] virtual nb::object pythonOperation(size_t index) const = 0;
   [[nodiscard]] virtual size_t numQuantumRegisters() const = 0;
   [[nodiscard]] virtual size_t numClassicalRegisters() const = 0;
   [[nodiscard]] virtual std::vector<ClassicalVariable> variables() const = 0;
