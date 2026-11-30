@@ -76,7 +76,8 @@ static DialectRegistry emissionDialects() {
 
 static void prepareForOpenQASM(ModuleOp moduleOp) {
   PassManager manager(moduleOp.getContext());
-  manager.addPass(qc::createPrepareOpenQASMExportPass(/*openqasm2=*/false));
+  populateOpenQASMExportPipeline(manager, ProgramFormat::OpenQASM3,
+                                 *moduleOp.getContext());
   ASSERT_TRUE(succeeded(manager.run(moduleOp)));
 }
 

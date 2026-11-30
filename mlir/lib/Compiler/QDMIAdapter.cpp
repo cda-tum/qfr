@@ -1118,8 +1118,10 @@ CompiledProgram::serializeAttached(QCProgram program,
     return diagnostics.takeError(
         std::make_error_code(std::errc::invalid_argument));
   }
+  auto entry = openQASM ? mqt::getEntryPointOrSingleFunction(program.module())
+                        : mqt::getEntryPoint(program.module());
   std::optional<size_t> resultWidth = 0;
-  if (auto entry = mqt::getEntryPoint(program.module())) {
+  if (entry) {
     for (auto type : entry.getResultTypes()) {
       if (auto reg = dyn_cast<cbit::RegisterType>(type)) {
         *resultWidth += reg.getWidth();
@@ -1134,7 +1136,7 @@ CompiledProgram::serializeAttached(QCProgram program,
     resultWidth.reset();
   }
   std::optional<ResultLayout> layout;
-  auto normalized = normalizeTerminalReadout(program.module());
+  auto normalized = normalizeTerminalReadout(entry);
   if (!normalized) {
     return normalized.takeError();
   }

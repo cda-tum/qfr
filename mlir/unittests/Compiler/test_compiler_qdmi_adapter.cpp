@@ -1739,6 +1739,36 @@ TEST(CompilerQDMIAdapterTest, SerializesNativeProgramsInExecutableFormats) {
   EXPECT_NE(normalized->payload().find("$0"), std::string::npos);
 }
 
+TEST(CompilerQDMIAdapterTest, DropsOpenQASM3EntryPhaseExposedByInverse) {
+  auto program = mlir::QCProgram::fromMLIRString(R"mlir(module {
+    func.func @main() attributes {mqt.entry_point} {
+      %q = qc.static 0 : !qc.qubit
+      %angle = arith.constant 0.25 : f64
+      qc.inv(%inside = %q) {
+        qc.gphase(%angle)
+        qc.yield
+      } : !qc.qubit
+      qc.x %q : !qc.qubit
+      return
+    }
+  })mlir");
+  MQT_ASSERT_SUCCESS(program);
+  const auto target = llvm::cantFail(CompilerTarget::create(
+      1, CompilerTarget::Connectivity::allToAll(),
+      CompilerTarget::NativeOperations::fromOperations({
+          llvm::cantFail(
+              CompilerTarget::OperationCapability::create("x", 1, 0)),
+      })));
+  const mlir::TargetEnvironment environment(
+      target, llvm::cantFail(mlir::payloadSpecificationForProgramFormat(
+                  QDMI_PROGRAM_FORMAT_QASM3)));
+  auto compiled =
+      mlir::CompiledProgram::serialize(std::move(*program), environment);
+  MQT_ASSERT_SUCCESS(compiled);
+  EXPECT_NE(compiled->payload().find("x $0;"), std::string::npos);
+  EXPECT_EQ(compiled->payload().find("gphase"), std::string::npos);
+}
+
 TEST(CompilerQDMIAdapterTest, ReconstructsTerminalReceiverReadout) {
   const auto target = llvm::cantFail(CompilerTarget::create(
       3, CompilerTarget::Connectivity::allToAll(),
@@ -1776,6 +1806,17 @@ TEST(CompilerQDMIAdapterTest, ReconstructsTerminalReceiverReadout) {
   EXPECT_EQ(layout.rawWidth, 2);
   EXPECT_EQ(layout.bits.size(), 5);
   EXPECT_EQ(llvm::cantFail(layout.decodeBits("10")), "10101");
+  auto unmarked = program->copy();
+  mlir::mqt::getEntryPoint(unmarked.module())
+      ->removeAttr(mlir::mqt::MQTDialect::EntryPointAttrHelper::getNameStr());
+  auto inferred =
+      mlir::CompiledProgram::serialize(std::move(unmarked), environment);
+  MQT_ASSERT_SUCCESS(inferred);
+  EXPECT_EQ(inferred->resultWidth(), 5);
+  ASSERT_TRUE(inferred->resultLayout());
+  EXPECT_EQ(inferred->resultLayout()->rawWidth, layout.rawWidth);
+  EXPECT_EQ(inferred->resultLayout()->bits, layout.bits);
+  EXPECT_EQ(inferred->payload(), compiled->payload());
   EXPECT_EQ(compiled->payload().find("output "), std::string::npos);
   EXPECT_EQ(compiled->payload().find("= \""), std::string::npos);
   EXPECT_NE(compiled->payload().find("x $2;"), std::string::npos);

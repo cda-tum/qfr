@@ -47,30 +47,9 @@
 #include "llvm/Support/Error.h"
 #include "llvm/Support/raw_ostream.h"
 
-namespace mlir {
+#include <memory>
 
-void populateOpenQASMExportPipeline(OpPassManager& pm, ProgramFormat output,
-                                    MLIRContext& context) {
-  switch (output) {
-  case ProgramFormat::OpenQASM3:
-    pm.addPass(mqt::createPromoteClassicalMemory());
-    pm.addPass(qc::createPrepareOpenQASMExportPass(/*openqasm2=*/false));
-    return;
-  case ProgramFormat::OpenQASM2: {
-    // OpenQASM 2 has no loops or modifiers.
-    context.getOrLoadDialect<mqt::MQTDialect>();
-    // Constant call arguments can supply loop bounds.
-    pm.addPass(qc::createPrepareOpenQASMExportPass(/*openqasm2=*/true));
-    populateOpenQASM2PreparationPipeline(
-        pm, llvm::cantFail(PayloadSpecification::forProgramFormat(output))
-                .materialize(context));
-    pm.addPass(mqt::createNormalizeGlobalPhases({.dropEntryPhase = true}));
-    return;
-  }
-  default:
-    llvm_unreachable("expected an OpenQASM output format");
-  }
-}
+namespace mlir {
 
 namespace qc {
 namespace {
@@ -99,6 +78,7 @@ public:
     LLVM::registerInlinerInterface(registry);
     if (!openqasm2_) {
       mqt::createPromoteClassicalMemory()->getDependentDialects(registry);
+      mqt::createNormalizeGlobalPhases()->getDependentDialects(registry);
     }
   }
 
@@ -129,11 +109,18 @@ protected:
       return;
     }
     if (environment.environment().dropsGlobalPhases()) {
-      IRRewriter rewriter(&getContext());
+      // Expose phases inside inverse modifiers before discarding them.
+      OpPassManager pipeline(ModuleOp::getOperationName());
+      pipeline.addPass(
+          mqt::createNormalizeGlobalPhases({.dropEntryPhase = true}));
+      if (failed(runPipeline(pipeline, moduleOp))) {
+        signalPassFailure();
+        return;
+      }
       if (auto entry = mqt::getEntryPointOrSingleFunction(moduleOp);
           entry && !entry.isExternal()) {
-        mqt::dropGlobalPhases(entry, rewriter);
         // A discarded phase can leave an otherwise unexportable calculation.
+        IRRewriter rewriter(&getContext());
         eliminateTriviallyDeadOps(rewriter, entry.getBody());
       }
     }
@@ -221,10 +208,6 @@ private:
 
 } // namespace
 
-std::unique_ptr<Pass> createPrepareOpenQASMExportPass(bool openqasm2) {
-  return std::make_unique<PrepareOpenQASMExportPass>(openqasm2);
-}
-
 void registerPrepareOpenQASMExportPass() {
   PassRegistration<PrepareOpenQASMExportPass>();
 }
@@ -266,4 +249,30 @@ FailureOr<std::string> translateQCToOpenQASM2(OwningOpRef<ModuleOp> moduleOp) {
 }
 
 } // namespace qc
+
+void populateOpenQASMExportPipeline(OpPassManager& pm, ProgramFormat output,
+                                    MLIRContext& context) {
+  switch (output) {
+  case ProgramFormat::OpenQASM3:
+    pm.addPass(mqt::createPromoteClassicalMemory());
+    pm.addPass(
+        std::make_unique<qc::PrepareOpenQASMExportPass>(/*openqasm2=*/false));
+    return;
+  case ProgramFormat::OpenQASM2: {
+    // OpenQASM 2 has no loops or modifiers.
+    context.getOrLoadDialect<mqt::MQTDialect>();
+    // Constant call arguments can supply loop bounds.
+    pm.addPass(
+        std::make_unique<qc::PrepareOpenQASMExportPass>(/*openqasm2=*/true));
+    populateOpenQASM2PreparationPipeline(
+        pm, llvm::cantFail(PayloadSpecification::forProgramFormat(output))
+                .materialize(context));
+    pm.addPass(mqt::createNormalizeGlobalPhases({.dropEntryPhase = true}));
+    return;
+  }
+  default:
+    llvm_unreachable("expected an OpenQASM output format");
+  }
+}
+
 } // namespace mlir

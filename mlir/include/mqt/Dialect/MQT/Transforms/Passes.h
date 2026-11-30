@@ -18,15 +18,9 @@
 namespace mlir {
 class ModuleOp;
 class RewriterBase;
-namespace func {
-class FuncOp;
-} // namespace func
 } // namespace mlir
 
 namespace mlir::mqt {
-
-/// Discard QC and QCO phases outside quantum modifier bodies in @p entry.
-void dropGlobalPhases(func::FuncOp entry, RewriterBase& rewriter);
 
 /// Discard entry-point QC and QCO phases outside quantum modifier bodies.
 ///

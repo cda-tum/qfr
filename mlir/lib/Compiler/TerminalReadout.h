@@ -20,6 +20,10 @@
 
 namespace mlir {
 
+namespace func {
+class FuncOp;
+} // namespace func
+
 /// Move static terminal measurements and stores after independent gates.
 /// Preserve classical destinations, results, and layout metadata. Leave
 /// programs unchanged when terminal-readout analysis fails.
@@ -27,13 +31,13 @@ void scheduleTerminalReadout(ModuleOp moduleOp);
 
 /// Replace terminal measurements and classical stores with dense raw readout.
 ///
-/// Requires static qubits and straight-line terminal CBit register outputs. Raw
-/// slots follow ascending site IDs. Unmeasured output bits must initialize to
-/// zero. Independent native calls precede readout after normalization. Native
-/// calls reusing measured qubits or lacking a terminal-readout schedule return
-/// an error. Other unsupported programs return no layout without diagnostics
-/// or mutation.
+/// Requires static qubits and straight-line terminal CBit register outputs.
+/// Raw slots follow ascending site IDs. Unmeasured output bits must initialize
+/// to zero. Independent native calls precede readout after normalization.
+/// Native calls reusing measured qubits or lacking a terminal-readout schedule
+/// return an error. Other unsupported programs return no layout without
+/// diagnostics or mutation.
 [[nodiscard]] llvm::Expected<std::optional<ResultLayout>>
-normalizeTerminalReadout(ModuleOp moduleOp);
+normalizeTerminalReadout(func::FuncOp entry);
 
 } // namespace mlir

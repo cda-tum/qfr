@@ -15,7 +15,6 @@
 #include "mlir/IR/OwningOpRef.h"
 #include "mlir/Support/LLVM.h"
 
-#include <memory>
 #include <string>
 
 namespace llvm {
@@ -26,7 +25,6 @@ namespace mlir {
 class MLIRContext;
 class ModuleOp;
 class OpPassManager;
-class Pass;
 
 /// Add resource-preserving preparation for OpenQASM 2 or 3 to a caller's
 /// pipeline. Supply the selected OpenQASM format and the input module's
@@ -35,15 +33,6 @@ void populateOpenQASMExportPipeline(OpPassManager& pm, ProgramFormat output,
                                     MLIRContext& context);
 
 namespace qc {
-
-/// Create the pass that prepares a QC module for OpenQASM translation.
-///
-/// Inline called functions that cannot become gate definitions, fold array
-/// views into their accesses, and lower the resulting affine index arithmetic.
-/// Set @p openqasm2 to inline every defined function, because OpenQASM 2
-/// output has no gate definitions.
-[[nodiscard]] std::unique_ptr<Pass>
-createPrepareOpenQASMExportPass(bool openqasm2);
 
 /// Register `mqt-prepare-openqasm-export` for textual pipelines.
 void registerPrepareOpenQASMExportPass();
