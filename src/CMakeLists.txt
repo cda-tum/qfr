@@ -55,7 +55,8 @@ if(MQT_CORE_INSTALL)
     COMPATIBILITY SameMinorVersion)
 
   mqt_get_qdmi_device_targets(runtime_targets)
-  list(APPEND runtime_targets ${MQT_CORE_TARGET_NAME}-qdmi-driver)
+  list(APPEND runtime_targets ${MQT_CORE_TARGET_NAME}-qdmi-driver
+       ${MQT_CORE_TARGET_NAME}-qdmi-compiler)
   list(REMOVE_ITEM MQT_CORE_TARGETS ${runtime_targets})
   set_target_properties(${runtime_targets} PROPERTIES INTERFACE_COMPILE_FEATURES "")
 

@@ -199,7 +199,12 @@ session parameters, for every definition.
 
 The Python wheel supplies a runtime CMake package for the builtin driver, QDMI
 devices, and tools. Use `MQT::CoreQDMIDriver` to link the QDMI C client
-interface; see {doc}`../cpp_api` for a complete example.
+interface. For compilation, link `MQT::CoreQDMICompiler` from the same `Runtime`
+component and include `qdmi/Compiler.h`. Open a compiler session with the stable
+device ID, compile OpenQASM, and prepare jobs with an explicit shot count. The
+compiled program exposes the serialized payload and the mapping from device
+results to logical bits. Use the QDMI client interface to submit each prepared
+job and retrieve its results. See {doc}`../cpp_api` for a driver example.
 
 The C++ QDMI wrapper requires a source installation. Request its `Development`
 component and copy the driver and selected devices beside your application:

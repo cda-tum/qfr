@@ -69,8 +69,10 @@ pathFromString(std::string_view value);
 /// Return an error for failures and log provider warnings.
 [[nodiscard]] llvm::Error checkError(int result, const llvm::Twine& message);
 
-/// Log an owned error and return its original QDMI status at a C boundary.
+/// Log an owned error and return its QDMI status at a C boundary.
 int toStatus(llvm::Error error);
+/// Return the QDMI status and its diagnostic for a caller-provided error sink.
+int toStatus(llvm::Error error, std::string& message);
 
 template <class Concrete> class Singleton {
 protected:

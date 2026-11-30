@@ -27,6 +27,7 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 namespace qdmi {
@@ -165,6 +166,12 @@ public:
   }
   /// Serialized program contents.
   [[nodiscard]] const std::string& payload() const noexcept { return payload_; }
+  /// Take the serialized payload when the compilation metadata is no longer
+  /// needed.
+  [[nodiscard]] std::string takePayload() && noexcept {
+    return std::move(payload_);
+  }
+
   [[nodiscard]] QDMI_Program_Format programFormat() const noexcept {
     return format_;
   }
