@@ -10,6 +10,13 @@ add_subdirectory(devices)
 add_subdirectory(driver)
 add_subdirectory(registry)
 
+package_add_test(mqt-core-compiler-c-test "MQT::CoreQDMICompiler;MQT::CoreQDMIDriver"
+                 test_compiler.cpp)
+set_target_properties(
+  mqt-core-compiler-c-test
+  PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/${CMAKE_INSTALL_BINDIR}")
+add_dependencies(mqt-core-compiler-c-test mqt-core)
+
 set(TARGET_NAME mqt-core-qdmi-test)
 
 if(TARGET MQT::CoreQDMI)

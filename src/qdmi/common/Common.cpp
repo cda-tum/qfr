@@ -126,7 +126,17 @@ llvm::Error checkError(const int result, const llvm::Twine& message) {
 }
 
 int toStatus(llvm::Error error) {
+  std::string message;
+  const auto status = toStatus(std::move(error), message);
+  if (status != QDMI_SUCCESS) {
+    qdmi::diagnostics::error("{0}", message);
+  }
+  return status;
+}
+
+int toStatus(llvm::Error error, std::string& message) {
   if (!error) {
+    message.clear();
     return QDMI_SUCCESS;
   }
   int status = QDMI_ERROR_FATAL;
@@ -134,9 +144,13 @@ int toStatus(llvm::Error error) {
     const auto code = info.convertToErrorCode();
     if (std::string_view(code.category().name()) == "qdmi") {
       status = code.value();
+    } else if (code == std::errc::invalid_argument) {
+      status = QDMI_ERROR_INVALIDARGUMENT;
+    } else if (code == std::errc::not_supported) {
+      status = QDMI_ERROR_NOTSUPPORTED;
     }
   });
-  qdmi::diagnostics::error("{0}", llvm::toString(std::move(error)));
+  message = llvm::toString(std::move(error));
   return status;
 }
 } // namespace qdmi

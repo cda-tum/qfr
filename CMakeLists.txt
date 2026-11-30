@@ -173,7 +173,7 @@ if(BUILD_MQT_CORE_DOCUMENTATION)
 endif()
 
 if(BUILD_MQT_CORE_BINDINGS)
-  add_custom_target(mqt-core-wheel DEPENDS mqt-core-bindings mqt-core)
+  add_custom_target(mqt-core-wheel DEPENDS mqt-core-bindings mqt-core mqt-core-qdmi-compiler)
 endif()
 
 if(PROJECT_IS_TOP_LEVEL)

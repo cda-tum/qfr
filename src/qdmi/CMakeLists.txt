@@ -9,6 +9,7 @@
 add_subdirectory(common)
 add_subdirectory(devices)
 add_subdirectory(driver)
+add_subdirectory(compiler)
 
 set(TARGET_NAME ${MQT_CORE_TARGET_NAME}-qdmi)
 
