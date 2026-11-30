@@ -49,7 +49,6 @@ jobs:
     name: 🇨 Test 🐧
     needs: change-detection
     if: fromJSON(needs.change-detection.outputs.run-cpp-tests)
-    # The coverage job covers the GCC debug build on x86-64.
     uses: munich-quantum-toolkit/workflows/.github/workflows/reusable-cpp-tests-ubuntu.yml@ffe0f2765a034310f50e3e17715e744daf9789b1 # v3.0.0
     with:
       runs-on: ubuntu-26.04-arm
@@ -205,13 +204,10 @@ jobs:
               && 'docs,' || ''
             }}
             ${{
-              (github.event.pull_request.draft || !fromJSON(needs.change-detection.outputs.run-cpp-tests))
-              && 'cpp-tests-ubuntu,' || ''
-            }}
-            ${{
               !fromJSON(needs.change-detection.outputs.run-cpp-tests)
-              && 'cpp-tests-macos,cpp-tests-windows,cpp-coverage,' || ''
+              && 'cpp-tests-ubuntu, cpp-tests-macos, cpp-tests-windows, cpp-coverage,' || ''
             }}
+            ${{ github.event.pull_request.draft && 'cpp-tests-ubuntu,' || '' }}
             ${{
               !fromJSON(needs.change-detection.outputs.run-cpp-linter)
               && 'cpp-linter,' || ''
