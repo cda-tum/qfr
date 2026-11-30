@@ -792,6 +792,25 @@ public:
                QDMI_Program_Format format,
                const JobParameters& parameters = {}) const;
 
+  /// Prepare an ordered list of text programs without submitting it.
+  ///
+  /// The required text terminator is included exactly once per payload.
+  /// Returns an empty optional if the device declines the program list.
+  /// Submit the prepared job with @ref Job::submit.
+  [[nodiscard]] llvm::Expected<std::optional<Job>>
+  tryPrepareJob(std::span<const std::string> programs,
+                QDMI_Program_Format format,
+                const JobParameters& parameters = {}) const;
+
+  /// Prepare an ordered list of exact-byte programs without submitting it.
+  ///
+  /// Returns an empty optional if the device declines the program list.
+  /// Submit the prepared job with @ref Job::submit.
+  [[nodiscard]] llvm::Expected<std::optional<Job>>
+  tryPrepareJob(std::span<const std::span<const std::byte>> programs,
+                QDMI_Program_Format format,
+                const JobParameters& parameters = {}) const;
+
   /// Checks whether the device accepts a job of `count` programs in `format`
   /// with the given job parameters.
   ///
@@ -852,9 +871,9 @@ private:
   createJob(const JobParameters& parameters) const;
 
   [[nodiscard]] llvm::Expected<std::optional<Job>>
-  submitJobImpl(QDMI_Program_Format format, std::span<const size_t> sizes,
-                std::span<const void* const> programs,
-                const JobParameters& parameters) const;
+  tryPrepareJobImpl(QDMI_Program_Format format, std::span<const size_t> sizes,
+                    std::span<const void* const> programs,
+                    const JobParameters& parameters) const;
 
   llvm::Error setCustomJobParam(QDMI_Job job, QDMI_Job_Parameter param,
                                 const CustomJobParameter& value) const;
@@ -866,10 +885,9 @@ private:
   friend class Session;
 };
 
-/// Class representing a submitted job.
+/// Class representing a QDMI job.
 ///
-/// This class provides methods to query job status and retrieve
-/// results.
+/// Owns the job handle and retains its device session.
 ///
 /// The class can only be constructed by Device instances.
 ///
@@ -881,6 +899,10 @@ public:
 
   // NOLINTNEXTLINE(misc-explicit-constructor, *-explicit-conversions)
   operator QDMI_Job() const { return job_.get(); }
+
+  /// Submit a prepared job.
+  /// @see QDMI_job_submit
+  [[nodiscard]] llvm::Error submit() const;
 
   /// @see QDMI_job_check
   [[nodiscard]] llvm::Expected<QDMI_Job_Status> check() const;
