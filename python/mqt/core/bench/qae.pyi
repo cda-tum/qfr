@@ -8,6 +8,7 @@
 
 """Quantum amplitude estimation benchmark and options."""
 
+import enum
 from collections.abc import Mapping, Sequence
 
 import mqt.core.bench
@@ -33,23 +34,52 @@ class Evaluation(mqt.core.bench.Evaluation):
     """Reference scores and the probability estimated from phase measurements."""
 
     @property
-    def estimate(self) -> float:
-        """The estimate from the most frequent pair of opposite phase bins. Ties select the lower probability."""
+    def estimate(self) -> float | None:
+        """The estimate from the most frequent pair of opposite phase bins, or None for amplification rounds. Ties select the lower probability."""
+
+class Method(enum.Enum):
+    """Amplitude estimation method."""
+
+    CANONICAL = 0
+
+    MAXIMUM_LIKELIHOOD = 1
+
+    ITERATIVE = 2
 
 class Options:
-    """Parameters for canonical quantum amplitude estimation."""
+    """Parameters for one amplitude estimation circuit."""
 
-    def __init__(self, *, problem: Problem, precision: int) -> None: ...
+    def __init__(
+        self,
+        *,
+        problem: Problem,
+        method: Method = Method.CANONICAL,
+        precision: int | None = None,
+        round_index: int | None = None,
+        iterations: int | None = None,
+    ) -> None: ...
     @property
     def problem(self) -> Problem:
         """The state preparation and good-state set."""
 
     @property
-    def precision(self) -> int:
-        """The number of phase bits, from 1 through 31."""
+    def method(self) -> Method:
+        """The amplitude estimation method."""
+
+    @property
+    def precision(self) -> int | None:
+        """The number of canonical phase bits, from 1 through 31."""
+
+    @property
+    def round_index(self) -> int | None:
+        """The zero-based maximum-likelihood round, from 0 through 30."""
+
+    @property
+    def iterations(self) -> int | None:
+        """The number of iterative QAE Grover iterations, from zero through :math:`2^{31}-1`."""
 
 class QAE:
-    """A validated benchmark for canonical quantum amplitude estimation."""
+    """A validated benchmark for one quantum amplitude estimation circuit."""
 
     def __init__(self, options: Options) -> None: ...
     @property
@@ -64,7 +94,7 @@ class QAE:
         """Return the ideal probability of an outcome."""
 
     def evaluate(self, counts: Mapping[str, int]) -> Evaluation:
-        """Estimate the good-state probability and compare the phase counts with the ideal distribution."""
+        """Compare counts with the ideal distribution and decode the estimate for canonical QAE."""
 
     def generate(self) -> mqt.core.mlir.QCProgram:
         """Generate the benchmark as a QC program."""
@@ -88,3 +118,40 @@ class QAE:
     @staticmethod
     def from_manifest_json(json: str, *, source: str = "<manifest>") -> QAE:
         """Parse a strict benchmark manifest."""
+
+    @staticmethod
+    def estimate_maximum_likelihood(batches: Sequence[tuple[QAE, Mapping[str, int]]]) -> float:
+        """Fit the good-state probability from maximum-likelihood rounds.
+
+        Pass (round, counts) pairs in any order. Include each round of the same
+        problem once, starting at round zero and leaving no gaps. If several
+        probabilities maximize the likelihood, the fit returns one of them. The
+        likelihood search cost grows exponentially with the number of rounds.
+        """
+
+class IterativeEstimation:
+    """Choose successive IQAE rounds from their measured counts.
+
+    Use fresh, independent batches of equal size. The final confidence interval
+    has width at most twice epsilon.
+    """
+
+    def __init__(
+        self, problem: Problem, *, epsilon: float, confidence: float = 0.95, max_batches: int = 100
+    ) -> None: ...
+    @property
+    def next_round(self) -> QAE | None:
+        """The next circuit to execute, or None when estimation has ended."""
+
+    @property
+    def interval(self) -> tuple[float, float]:
+        """The current lower and upper bounds on the probability."""
+
+    def observe(self, counts: Mapping[str, int]) -> tuple[float, float]:
+        """Update the probability bounds from the current round and return them.
+
+        Raises:
+            ValueError: The counts are invalid or estimation has already ended.
+                Disjoint intervals and batch exhaustion also raise this error and
+                end estimation.
+        """

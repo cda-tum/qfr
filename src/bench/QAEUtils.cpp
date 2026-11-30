@@ -11,7 +11,7 @@
 #include "QAEUtils.hpp"
 
 #include "bench/Evaluation.hpp"
-#include "bench/QAEProblem.hpp"
+#include "bench/QAE.hpp"
 
 #include "EvaluationUtils.hpp"
 

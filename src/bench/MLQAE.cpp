@@ -8,10 +8,8 @@
  * Licensed under the MIT License
  */
 
-#include "bench/MLQAE.hpp"
-
 #include "bench/Evaluation.hpp"
-#include "bench/QAEProblem.hpp"
+#include "bench/QAE.hpp"
 
 #include "EvaluationUtils.hpp"
 #include "QAEUtils.hpp"
@@ -19,50 +17,15 @@
 #include "llvm/Support/Error.h"
 
 #include <algorithm>
-#include <cassert>
 #include <cmath>
 #include <cstddef>
 #include <limits>
 #include <numeric>
-#include <string_view>
 #include <system_error>
 #include <utility>
 #include <vector>
 
 namespace mqt::bench {
-
-MLQAE::MLQAE(MLQAEOptions options)
-    : options_(std::move(options)),
-      output_{
-          .name = "result",
-          .width = options_.problem.goodStates.front().size(),
-      } {}
-
-llvm::Expected<MLQAE> MLQAE::create(MLQAEOptions options) {
-  if (auto error = detail::normalizeQAEProblem(options.problem)) {
-    return error;
-  }
-  if (options.roundIndex > MLQAEOptions::MAX_ROUND) {
-    return llvm::createStringError(std::errc::invalid_argument,
-                                   "MLQAE round must be between 0 and 30");
-  }
-  return MLQAE(std::move(options));
-}
-
-const MLQAEOptions& MLQAE::options() const noexcept { return options_; }
-
-const Output& MLQAE::output() const noexcept { return output_; }
-
-double MLQAE::probability(std::string_view outcome) const {
-  assert(outcome.size() == output_.width &&
-         outcome.find_first_not_of("01") == std::string_view::npos);
-  return detail::amplifiedOutcomeProbability(
-      options_.problem, size_t{1} << options_.roundIndex, outcome);
-}
-
-llvm::Expected<Evaluation> MLQAE::evaluate(const Counts& counts) const {
-  return detail::evaluate(*this, counts);
-}
 
 namespace {
 
@@ -74,6 +37,20 @@ struct LikelihoodTerm {
   size_t boundary = 1;
 };
 
+// Each class contributes x log(x / μ) + μ - x to the loss from the
+// best possible fit for its round. The linear terms cancel between classes.
+double devianceTerm(size_t observed, double expected) {
+  if (observed == 0) {
+    return expected;
+  }
+  const auto count = static_cast<double>(observed);
+  const auto delta = expected - count;
+  if (expected < 0.5 * count) {
+    return (count * (std::log(count) - std::log(expected))) + delta;
+  }
+  return std::fma(-count, std::log1p(delta / count), delta);
+}
+
 double fitLikelihood(std::vector<LikelihoodTerm>& terms) {
   if (std::ranges::all_of(terms, [](const auto& t) { return t.good == 0; })) {
     return 0.;
@@ -82,7 +59,7 @@ double fitLikelihood(std::vector<LikelihoodTerm>& terms) {
                           [](const auto& t) { return t.good == t.total; })) {
     return 1.;
   }
-  double bestScore = -std::numeric_limits<double>::infinity();
+  double bestLoss = std::numeric_limits<double>::infinity();
   double bestAngle = 0.;
   double left = 0.;
   while (left < 1.) {
@@ -119,24 +96,21 @@ double fitLikelihood(std::vector<LikelihoodTerm>& terms) {
       }
     }
     const auto candidate = std::midpoint(low, high);
-    double score = 0.;
+    double loss = 0.;
     for (auto& t : terms) {
       const auto angle =
           detail::HALF_PI * std::remainder(candidate * t.frequency, 2.);
-      if (t.good != 0) {
-        score +=
-            static_cast<double>(t.good) * std::log(std::abs(std::sin(angle)));
-      }
-      if (t.good != t.total) {
-        score += static_cast<double>(t.total - t.good) *
-                 std::log(std::abs(std::cos(angle)));
-      }
+      const auto total = static_cast<double>(t.total);
+      const auto sine = std::sin(angle);
+      const auto cosine = std::cos(angle);
+      loss += devianceTerm(t.good, total * sine * sine) +
+              devianceTerm(t.total - t.good, total * cosine * cosine);
       if (static_cast<double>(t.boundary) / t.frequency == right) {
         ++t.boundary;
       }
     }
-    if (score > bestScore) {
-      bestScore = score;
+    if (loss < bestLoss) {
+      bestLoss = loss;
       bestAngle = candidate;
     }
     left = right;
@@ -146,9 +120,9 @@ double fitLikelihood(std::vector<LikelihoodTerm>& terms) {
 
 } // namespace
 
-llvm::Expected<double>
-MLQAE::estimate(const std::vector<std::pair<MLQAE, Counts>>& batches) {
-  if (batches.empty() || batches.size() > MLQAEOptions::MAX_ROUND + 1) {
+llvm::Expected<double> QAE::estimateMaximumLikelihood(
+    const std::vector<std::pair<QAE, Counts>>& batches) {
+  if (batches.empty() || batches.size() > QAEOptions::MAX_ROUND + 1) {
     return llvm::createStringError(
         std::errc::invalid_argument,
         "MLQAE requires counts for 1 through 31 rounds");
@@ -156,7 +130,12 @@ MLQAE::estimate(const std::vector<std::pair<MLQAE, Counts>>& batches) {
   const auto& problem = batches.front().first.options_.problem;
   std::vector<LikelihoodTerm> terms(batches.size());
   for (const auto& [round, counts] : batches) {
-    const auto& [preparation, index] = round.options_;
+    if (round.options_.method != QAEMethod::MaximumLikelihood) {
+      return llvm::createStringError(std::errc::invalid_argument,
+                                     "expected a maximum-likelihood QAE round");
+    }
+    const auto index = *round.options_.roundIndex;
+    const auto& preparation = round.options_.problem;
     if (preparation.amplitude != problem.amplitude ||
         preparation.goodStates != problem.goodStates) {
       return llvm::createStringError(std::errc::invalid_argument,

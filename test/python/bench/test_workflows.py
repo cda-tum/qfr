@@ -20,9 +20,7 @@ from mqt.core.bench import (
     ghz,
     grover,
     grover_weak_measurement,
-    iqae,
     magic_state_distillation,
-    mlqae,
     modular_multiplier,
     multiplexer,
     qae,
@@ -44,8 +42,6 @@ ReferenceBenchmark = (
     | magic_state_distillation.MagicStateDistillation
     | modular_multiplier.ModularMultiplier
     | multiplexer.Multiplexer
-    | iqae.IQAE
-    | mlqae.MLQAE
     | qae.QAE
     | qft.QFT
     | qft_adder.QFTAdder
@@ -54,6 +50,9 @@ ReferenceBenchmark = (
     | teleportation.Teleportation
     | w_state.WState
 )
+
+
+QAE_PROBLEM = qae.Problem(good_states=["01"], amplitude=0.25)
 
 
 @pytest.mark.parametrize(
@@ -75,15 +74,20 @@ ReferenceBenchmark = (
             id="multiplier",
         ),
         pytest.param(multiplexer.Multiplexer(multiplexer.Options(qubits=3)), id="multiplexer"),
+        pytest.param(qae.QAE(qae.Options(problem=QAE_PROBLEM, precision=2)), id="qae-canonical"),
         pytest.param(
-            qae.QAE(qae.Options(problem=qae.Problem(good_states=["01"], amplitude=0.25), precision=2)), id="qae"
+            qae.QAE(qae.Options(problem=QAE_PROBLEM, method=qae.Method.ITERATIVE)),
+            id="qae-iterative",
         ),
         pytest.param(
-            iqae.IQAE(iqae.Options(problem=qae.Problem(good_states=["01"], amplitude=0.25), iterations=0)), id="iqae"
-        ),
-        pytest.param(
-            mlqae.MLQAE(mlqae.Options(problem=qae.Problem(good_states=["01"], amplitude=0.25), round_index=1)),
-            id="mlqae",
+            qae.QAE(
+                qae.Options(
+                    problem=QAE_PROBLEM,
+                    method=qae.Method.MAXIMUM_LIKELIHOOD,
+                    round_index=1,
+                )
+            ),
+            id="qae-maximum-likelihood",
         ),
         pytest.param(qft.QFT(qft.Options(qubits=3, period_exponent=1, method=qft.Method.SEMICLASSICAL)), id="qft"),
         pytest.param(

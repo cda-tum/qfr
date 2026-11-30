@@ -8,10 +8,8 @@
  * Licensed under the MIT License
  */
 
-#include "bench/IQAE.hpp"
-
 #include "bench/Evaluation.hpp"
-#include "bench/QAEProblem.hpp"
+#include "bench/QAE.hpp"
 
 #include "EvaluationUtils.hpp"
 #include "QAEUtils.hpp"
@@ -19,53 +17,23 @@
 #include "llvm/Support/Error.h"
 
 #include <algorithm>
-#include <cassert>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <limits>
 #include <optional>
-#include <string_view>
 #include <system_error>
 #include <utility>
 
 namespace mqt::bench {
 
-IQAE::IQAE(IQAEOptions options)
-    : options_(std::move(options)),
-      output_{
-          .name = "result",
-          .width = options_.problem.goodStates.front().size(),
-      } {}
+namespace {
+// Allow for rounding in the count ratio, inverse rotation and squared sine
+// before intersecting intervals or testing their width.
+constexpr double ROUNDING_MARGIN = 8. * std::numeric_limits<double>::epsilon();
+} // namespace
 
-llvm::Expected<IQAE> IQAE::create(IQAEOptions options) {
-  if (auto error = detail::normalizeQAEProblem(options.problem)) {
-    return error;
-  }
-  if (options.iterations > IQAEOptions::MAX_ITERATIONS) {
-    return llvm::createStringError(
-        std::errc::invalid_argument,
-        "IQAE iterations must fit a signed 32-bit integer");
-  }
-  return IQAE(std::move(options));
-}
-
-const IQAEOptions& IQAE::options() const noexcept { return options_; }
-
-const Output& IQAE::output() const noexcept { return output_; }
-
-double IQAE::probability(std::string_view outcome) const {
-  assert(outcome.size() == output_.width &&
-         outcome.find_first_not_of("01") == std::string_view::npos);
-  return detail::amplifiedOutcomeProbability(options_.problem,
-                                             options_.iterations, outcome);
-}
-
-llvm::Expected<Evaluation> IQAE::evaluate(const Counts& counts) const {
-  return detail::evaluate(*this, counts);
-}
-
-IQAEEstimation::IQAEEstimation(IQAE round, double epsilon, double logBound,
+IQAEEstimation::IQAEEstimation(QAE round, double epsilon, double logBound,
                                size_t maxBatches)
     : round_(std::move(round)), epsilon_(epsilon), logBound_(logBound),
       remaining_(maxBatches), high_(detail::HALF_PI) {}
@@ -88,7 +56,8 @@ llvm::Expected<IQAEEstimation> IQAEEstimation::create(QAEProblem problem,
   const auto batches = static_cast<double>(maxBatches);
   const auto logBound = std::log(batches * (batches + 1.) / (1. - confidence));
 
-  auto round = IQAE::create({.problem = std::move(problem)});
+  auto round = QAE::create(
+      {.problem = std::move(problem), .method = QAEMethod::Iterative});
   if (!round) {
     return round.takeError();
   }
@@ -96,10 +65,11 @@ llvm::Expected<IQAEEstimation> IQAEEstimation::create(QAEProblem problem,
 }
 
 std::pair<double, double> IQAEEstimation::interval() const {
-  return {detail::amplitudeAt(low_), detail::amplitudeAt(high_)};
+  return {detail::amplitudeAt(low_) * (1. - ROUNDING_MARGIN),
+          std::min(1., detail::amplitudeAt(high_) * (1. + ROUNDING_MARGIN))};
 }
 
-std::optional<IQAE> IQAEEstimation::nextRound() const {
+std::optional<QAE> IQAEEstimation::nextRound() const {
   if (remaining_ == 0) {
     return std::nullopt;
   }
@@ -129,22 +99,25 @@ IQAEEstimation::observe(const Counts& counts) {
   const auto good =
       good_ + detail::countGoodShots(round_.options().problem, counts);
   const auto fraction = static_cast<double>(good) / static_cast<double>(total);
-  const auto radius = std::sqrt(logBound_ / (2. * static_cast<double>(total)));
+  const auto radius = std::sqrt(logBound_ / (2. * static_cast<double>(total))) +
+                      ROUNDING_MARGIN;
   const auto frequency =
-      (2 * static_cast<int64_t>(round_.options().iterations)) + 1;
+      (2 * static_cast<int64_t>(*round_.options().iterations)) + 1;
   const auto unamplify = [&](double probability) {
-    const auto angle = std::asin(std::sqrt(probability));
+    const auto angle =
+        std::atan2(std::sqrt(probability), std::sqrt(1. - probability));
     const auto offset = lobe_ % 2 == 0 ? angle : detail::HALF_PI - angle;
-    return ((static_cast<double>(lobe_) * detail::HALF_PI) + offset) /
+    return std::fma(static_cast<double>(lobe_), detail::HALF_PI, offset) /
            static_cast<double>(frequency);
   };
   const auto [lower, upper] = std::minmax({
       unamplify(std::max(0., fraction - radius)),
       unamplify(std::min(1., fraction + radius)),
   });
-  const auto low = std::max(low_, lower);
-  const auto high = std::min(high_, upper);
+  const auto low = std::max(low_, lower * (1. - ROUNDING_MARGIN));
+  const auto high = std::min(high_, upper * (1. + ROUNDING_MARGIN));
   if (low > high) {
+    remaining_ = 0;
     return llvm::createStringError(
         std::errc::invalid_argument,
         "IQAE observations give disjoint confidence intervals");
@@ -169,7 +142,7 @@ IQAEEstimation::observe(const Counts& counts) {
   // Find the largest odd frequency that at least doubles the previous one
   // and keeps the amplified interval on one monotone branch of sin².
   constexpr auto maxFrequency =
-      (2 * static_cast<int64_t>(IQAEOptions::MAX_ITERATIONS)) + 1;
+      (2 * static_cast<int64_t>(QAEOptions::MAX_ITERATIONS)) + 1;
   auto candidate = static_cast<int64_t>(std::min(
       static_cast<double>(maxFrequency), detail::HALF_PI / (high - low)));
   if (candidate % 2 == 0) {

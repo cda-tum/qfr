@@ -27,8 +27,6 @@ void registerGroverWeakMeasurement(const nb::module_& m);
 void registerMagicStateDistillation(const nb::module_& m);
 void registerModularMultiplier(const nb::module_& m);
 void registerMultiplexer(const nb::module_& m);
-void registerIQAE(const nb::module_& m);
-void registerMLQAE(const nb::module_& m);
 void registerQAE(const nb::module_& m);
 void registerQAOA(const nb::module_& m);
 void registerQFT(const nb::module_& m);
@@ -100,14 +98,6 @@ void registerBench(nb::module_& m) {
   const nb::module_ qae = m.def_submodule(
       "qae", "Quantum amplitude estimation benchmark and options.");
   registerQAE(qae);
-
-  const nb::module_ iqae = m.def_submodule(
-      "iqae", "Iterative quantum amplitude estimation benchmark and options.");
-  registerIQAE(iqae);
-  const nb::module_ mlqae = m.def_submodule(
-      "mlqae",
-      "Maximum-likelihood quantum amplitude estimation benchmark and options.");
-  registerMLQAE(mlqae);
 
   const nb::module_ qaoa =
       m.def_submodule("qaoa", "QAOA benchmark instances and options.");

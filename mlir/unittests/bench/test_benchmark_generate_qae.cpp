@@ -8,10 +8,7 @@
  * Licensed under the MIT License
  */
 
-#include "bench/IQAE.hpp"
-#include "bench/MLQAE.hpp"
 #include "bench/QAE.hpp"
-#include "bench/QAEProblem.hpp"
 #include "mqt/Dialect/MQT/IR/MQTDialect.h"
 #include "mqt/Dialect/QCO/Utils/DDFunctionality.h"
 #include "mqt/bench/Generate.h"
@@ -32,13 +29,17 @@ TEST(GenerateProgramTest, SamplesQAEStateBeforeAndAfterAmplification) {
       .goodStates = {"001", "100", "110"},
       .amplitude = 0.25,
   };
-  test::expectSamplingMatchesReference(
-      llvm::cantFail(IQAE::create({.problem = problem})));
-  test::expectSamplingMatchesReference(
-      llvm::cantFail(MLQAE::create({.problem = problem, .roundIndex = 0})));
+  test::expectSamplingMatchesReference(llvm::cantFail(
+      QAE::create({.problem = problem, .method = QAEMethod::Iterative})));
+  test::expectSamplingMatchesReference(llvm::cantFail(QAE::create({
+      .problem = problem,
+      .method = QAEMethod::MaximumLikelihood,
+      .roundIndex = 0,
+  })));
   const std::string wideState(100, '1');
-  auto wide = test::generateQCO(llvm::cantFail(IQAE::create({
+  auto wide = test::generateQCO(llvm::cantFail(QAE::create({
       .problem = {.goodStates = {wideState}, .amplitude = 0.6},
+      .method = QAEMethod::Iterative,
   })));
   ASSERT_TRUE(mlir::succeeded(wide));
   auto counts =

@@ -10,9 +10,6 @@
 
 #include "bench/QAE.hpp"
 
-#include "bench/IQAE.hpp"
-#include "bench/MLQAE.hpp"
-#include "bench/QAEProblem.hpp"
 #include "mqt/Dialect/QC/Builder/QCProgramBuilder.h"
 
 #include "GroverUtils.h"
@@ -130,47 +127,26 @@ static void applyGroverStep(qc::QCProgramBuilder& builder, ArrayRef<Value> data,
   }
 }
 
-static SmallVector<Value> amplificationRound(qc::QCProgramBuilder& builder,
-                                             const QAEProblem& problem,
-                                             size_t iterations,
-                                             const Output& output) {
-  const auto width = static_cast<int64_t>(output.width);
-  auto data = builder.allocQubitRegister(width, "data");
-  auto result = builder.allocClassicalBitRegister(width, output.name);
-  const auto rotations = preparationRotations(problem);
-  prepareState(builder, data.qubits, rotations);
-  if (iterations != 0) {
-    builder.scfFor(0, static_cast<int64_t>(iterations), 1, [&](Value) {
-      applyGroverStep(builder, data.qubits, problem, rotations);
-    });
-  }
-  builder.measureQubitRegister(data.value, result, width);
-  return {result};
-}
-
-SmallVector<Value> mlqae(qc::QCProgramBuilder& builder,
-                         const MLQAE& benchmark) {
-  return amplificationRound(builder, benchmark.options().problem,
-                            size_t{1} << benchmark.options().roundIndex,
-                            benchmark.output());
-}
-
-SmallVector<Value> iqae(qc::QCProgramBuilder& builder, const IQAE& benchmark) {
-  return amplificationRound(builder, benchmark.options().problem,
-                            benchmark.options().iterations, benchmark.output());
-}
-
 SmallVector<Value> qae(qc::QCProgramBuilder& builder, const QAE& benchmark) {
   const auto& problem = benchmark.options().problem;
   const auto width = static_cast<int64_t>(problem.goodStates.front().size());
-  const auto precision = static_cast<int64_t>(benchmark.options().precision);
+  const auto outputWidth = static_cast<int64_t>(benchmark.output().width);
   auto data = builder.allocQubitRegister(width, "data");
   auto result =
-      builder.allocClassicalBitRegister(precision, benchmark.output().name);
+      builder.allocClassicalBitRegister(outputWidth, benchmark.output().name);
   const auto rotations = preparationRotations(problem);
   prepareState(builder, data.qubits, rotations);
+  if (const auto iterations = benchmark.groverIterations()) {
+    if (*iterations != 0) {
+      builder.scfFor(0, static_cast<int64_t>(*iterations), 1, [&](Value) {
+        applyGroverStep(builder, data.qubits, problem, rotations);
+      });
+    }
+    builder.measureQubitRegister(data.value, result, width);
+    return {result};
+  }
   detail::measureEigenphase(
-      builder, precision, result, builder.indexConstant(1),
+      builder, outputWidth, result, builder.indexConstant(1),
       [&](Value control, Value power) {
         builder.scfFor(0, power, 1, [&](Value) {
           applyGroverStep(builder, data.qubits, problem, rotations, control);

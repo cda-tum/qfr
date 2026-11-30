@@ -11,7 +11,7 @@
 #pragma once
 
 #include "bench/Evaluation.hpp"
-#include "bench/QAEProblem.hpp"
+#include "bench/QAE.hpp"
 
 #include "llvm/Support/Error.h"
 
