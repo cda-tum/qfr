@@ -43,7 +43,9 @@ public:
   /// Compare sampled outcomes with the ideal distribution.
   [[nodiscard]] llvm::Expected<Evaluation> evaluate(const Counts& counts) const;
 
-  /// Fit the joint likelihood of consecutive batches starting at round zero.
+  /// Return a probability that maximizes the joint likelihood of consecutive
+  /// batches starting at round zero. Several probabilities can give the same
+  /// fit.
   [[nodiscard]] static llvm::Expected<double>
   estimate(QAEProblem problem, const std::vector<Counts>& batches);
 

@@ -73,7 +73,8 @@ Round zero applies one Grover iteration. Each subsequent round doubles it.)pb");
       R"pb(Estimate the good-state probability from all rounds together.
 
 Pass one counts dictionary per round in order, starting with round zero.
-The circuits can be run independently. The likelihood search cost grows
+The circuits can be run independently. If several probabilities maximize the
+likelihood, the fit returns one of them. The likelihood search cost grows
 exponentially with the number of rounds.)pb");
 }
 

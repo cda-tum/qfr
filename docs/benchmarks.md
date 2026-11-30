@@ -506,6 +506,10 @@ doubles that number. You can submit the circuits in parallel and fit their
 counts in round order. The deepest circuit and the classical likelihood search
 both grow exponentially with the number of rounds.
 
+A short schedule can leave the probability ambiguous even with unlimited shots.
+For example, $\sin^2(\pi/30)$ and $\sin^2(11\pi/30)$ give identical measurement
+probabilities in the first three rounds. The fourth round distinguishes them.
+
 ```{code-cell} ipython3
 rounds = [mlqae.MLQAE(mlqae.Options(problem=problem, round_index=i)) for i in range(3)]
 batches = [sample(r.generate(), shots=512, seed=17 + i) for i, r in enumerate(rounds)]
