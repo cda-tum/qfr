@@ -853,62 +853,40 @@ parsePayloadCapabilities(StringRef text, const PayloadSpecification& baseline) {
   return baseline.restrictCapabilities(*reported);
 }
 
-static Expected<QDMI_Program_Format>
-selectExecutableFormat(const qdmi::Device& device,
-                       std::optional<QDMI_Program_Format> format) {
-  auto supportedResult = device.getSupportedProgramFormats();
-  if (!supportedResult) {
-    return supportedResult.takeError();
-  }
-  auto supported = std::move(*supportedResult);
-  if (format && !llvm::is_contained(supported, *format)) {
-    return createStringError(
-        std::make_error_code(std::errc::invalid_argument),
-        "Device does not support the requested program_format");
-  }
-  if (!format) {
-    for (const auto candidate : PROGRAM_FORMAT_PREFERENCE) {
-      if ((candidate != QDMI_PROGRAM_FORMAT_QPY ||
-           qpyExporter.load() != nullptr) &&
-          llvm::is_contained(supported, candidate)) {
-        format = candidate;
-        break;
-      }
-    }
-  }
-  if (!format) {
-    return createStringError(
-        std::make_error_code(std::errc::invalid_argument),
-        "Device has no executable program format supported by the MQT "
-        "compiler; hardware-only models require an explicit compiler target "
-        "and output");
-  }
-  if (*format == QDMI_PROGRAM_FORMAT_QPY && qpyExporter.load() == nullptr) {
-    return createStringError(std::make_error_code(std::errc::not_supported),
-                             "QPY output requires the Python Qiskit bindings");
-  }
-  return *format;
-}
-
 static Expected<TargetEnvironment>
 snapshotTargetEnvironment(const qdmi::Device& device,
                           std::optional<QDMI_Program_Format> format,
-                          bool includeCalibration) {
+                          bool includeCalibration, bool requireSerializer) {
   auto supported = device.getSupportedProgramFormats();
   if (!supported) {
     return supported.takeError();
   }
-  if (!format) {
+  const auto canUseQPY = !requireSerializer || qpyExporter.load() != nullptr;
+  if (format) {
+    if (!llvm::is_contained(*supported, *format)) {
+      return createStringError(
+          std::errc::invalid_argument,
+          "Device does not support the requested program_format");
+    }
+    if (*format == QDMI_PROGRAM_FORMAT_QPY && !canUseQPY) {
+      return createStringError(
+          std::errc::not_supported,
+          "QPY output requires the Python Qiskit bindings");
+    }
+  } else {
     for (const auto candidate : PROGRAM_FORMAT_PREFERENCE) {
-      if (llvm::is_contained(*supported, candidate)) {
+      if ((candidate != QDMI_PROGRAM_FORMAT_QPY || canUseQPY) &&
+          llvm::is_contained(*supported, candidate)) {
         format = candidate;
         break;
       }
     }
-  }
-  if (!format || !llvm::is_contained(*supported, *format)) {
-    return createStringError(
-        "Device does not support the requested compiler payload");
+    if (!format) {
+      return createStringError(std::errc::invalid_argument,
+                               "Device has no supported compiler payload; "
+                               "hardware-only models require an explicit "
+                               "compiler target and output");
+    }
   }
   auto payload = payloadSpecificationForProgramFormat(*format);
   if (!payload) {
@@ -934,18 +912,23 @@ snapshotTargetEnvironment(const qdmi::Device& device,
 Expected<TargetEnvironment>
 targetEnvironmentFromDevice(const qdmi::Device& device,
                             std::optional<QDMI_Program_Format> format) {
-  auto selected = selectExecutableFormat(device, format);
-  if (!selected) {
-    return selected.takeError();
-  }
-  return snapshotTargetEnvironment(device, *selected, true);
+  return snapshotTargetEnvironment(device, format, /*includeCalibration=*/true,
+                                   /*requireSerializer=*/true);
+}
+
+Expected<TargetEnvironment>
+nativeEnvironmentFromDevice(const qdmi::Device& device,
+                            std::optional<QDMI_Program_Format> format) {
+  return snapshotTargetEnvironment(device, format, /*includeCalibration=*/false,
+                                   /*requireSerializer=*/true);
 }
 
 Expected<TargetEnvironment>
 inspectTargetEnvironment(const qdmi::Device& device,
                          std::optional<QDMI_Program_Format> format,
                          bool includeCalibration) {
-  return snapshotTargetEnvironment(device, format, includeCalibration);
+  return snapshotTargetEnvironment(device, format, includeCalibration,
+                                   /*requireSerializer=*/false);
 }
 
 static Error
@@ -1165,11 +1148,7 @@ CompiledProgram::serializeAttached(QCProgram program,
 Expected<CompiledProgram>
 CompiledProgram::serialize(QCProgram program, const qdmi::Device& device,
                            std::optional<QDMI_Program_Format> format) {
-  auto selected = selectExecutableFormat(device, format);
-  if (!selected) {
-    return selected.takeError();
-  }
-  auto environment = snapshotTargetEnvironment(device, *selected, false);
+  auto environment = nativeEnvironmentFromDevice(device, format);
   if (!environment) {
     return environment.takeError();
   }
@@ -1290,7 +1269,8 @@ checkProgramSubmission(const qdmi::Device& device,
   const auto format = programs.front()->programFormat();
   std::optional<TargetEnvironment> snapshot;
   if (destination == nullptr) {
-    auto environment = snapshotTargetEnvironment(device, format, false);
+    auto environment =
+        inspectTargetEnvironment(device, format, /*includeCalibration=*/false);
     if (!environment) {
       return environment.takeError();
     }

@@ -34,7 +34,7 @@ struct UnsupportedNativeOperation : std::runtime_error {
   using std::runtime_error::runtime_error;
 };
 
-/// Register private QDMI result conversion and native checks for Qiskit.
+/// Register QDMI result conversion in the private Qiskit module.
 void registerResultBindings(nb::module_& m);
 
 /// Return the name of the Qiskit standard gate for a target capability.
@@ -56,10 +56,9 @@ standardGateName(const mlir::CompilerTarget::OperationCapability& capability);
 /// Ordinary import translates gate definitions and allocates program qubits.
 /// Native import fixes circuit indices to device qubits and uses standard QC
 /// operations or opaque native calls, without reading gate definitions.
-/// With a target, native import also checks each operation against the
-/// operations the target advertises on its device qubits; otherwise the
-/// caller validates device support and placements. A complete transpiler
-/// layout is retained as metadata; it does not remap circuit indices.
+/// When supplied, the target determines supported native operations and
+/// placements. A complete transpiler layout is retained as metadata. Native
+/// import always uses circuit indices as device sites.
 ///
 /// @param circuit Borrowed Python circuit; it is neither modified nor consumed.
 /// @param native Whether the circuit is already compiled for a device.

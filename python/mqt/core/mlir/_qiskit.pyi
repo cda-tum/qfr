@@ -6,16 +6,28 @@
 #
 # Licensed under the MIT License
 
-"""Native QDMI readout and operation checks for Qiskit."""
+"""Qiskit backend integration."""
+
+import qiskit.circuit
 
 import mqt.core.mlir
 import mqt.core.qdmi
 
+class UnsupportedNativeOperationError(ValueError):
+    """The device does not advertise this operation on the given qubits."""
+
+def target_instruction(
+    capability: mqt.core.mlir.CompilerTarget.OperationCapability, standard: dict[str, qiskit.circuit.Instruction]
+) -> qiskit.circuit.Instruction | None:
+    """Return the Qiskit instruction that serialization uses for a capability.
+
+    Returns:
+        The standard or native alias instruction with the capability's arity and
+        parameter count, or None if Qiskit has no such instruction.
+    """
+
 class ResultDecodingError(ValueError):
     """The provider result violates its declared shot count or output layout."""
-
-class UnsupportedNativeOperationError(ValueError):
-    """The target does not advertise a native operation on its device qubits."""
 
 def readout(
     job: mqt.core.qdmi.Job,

@@ -858,7 +858,7 @@ nameOpaqueQIRGates(ModuleOp moduleOp,
         }
       }
       const auto* capability =
-          target->findOperation(name, sites.size(), values, sites).capability;
+          target->findNativeCall(name, sites.size(), values, sites);
       if (capability == nullptr) {
         return call.emitError("external gate is not native for the target");
       }

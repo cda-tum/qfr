@@ -11,12 +11,15 @@
 from __future__ import annotations
 
 import json
+from io import BytesIO
 from types import SimpleNamespace
 
+import numpy as np
 import pytest
-from qiskit import transpile
-from qiskit.circuit import Gate, QuantumCircuit
-from qiskit.circuit.library import CU3Gate
+from qiskit import qpy, transpile
+from qiskit.circuit import AnnotatedOperation, ControlModifier, Gate, QuantumCircuit
+from qiskit.circuit.library import CU1Gate, CU3Gate, CXGate, MCPhaseGate, MCXGate, U1Gate
+from qiskit.quantum_info import Operator
 
 from mqt.core.mlir import (
     CompilerTarget,
@@ -89,6 +92,7 @@ def test_snapshot_properties_variants_and_opaque_operations(monkeypatch: pytest.
     circuit.rzz(0.8, 2, 1)
     circuit.append(Gate("prx", 1, [0.5, 0.25]), [1])
     circuit.append(Gate("custom_native", 2, [0.2]), [1, 2])
+    backend.validate_circuit(circuit, native=True)
     serialize_native(target, circuit)
     single = QuantumCircuit(3)
     single.append(Gate("custom_native", 1, [0.2]), [1])
@@ -96,6 +100,9 @@ def test_snapshot_properties_variants_and_opaque_operations(monkeypatch: pytest.
     with pytest.raises(CircuitValidationError, match="6 addressable positions"):
         backend.run(QuantumCircuit(7))
     circuit.append(Gate("custom_native", 2, [2.0]), [1, 2])
+    backend.validate_circuit(circuit)
+    with pytest.raises(UnsupportedOperationError, match="custom_native"):
+        backend.validate_circuit(circuit, native=True)
     with pytest.raises(UnsupportedOperationError, match="custom_native"):
         backend.run(circuit)
     invalid = QuantumCircuit(3)
@@ -104,28 +111,42 @@ def test_snapshot_properties_variants_and_opaque_operations(monkeypatch: pytest.
         backend.run(invalid)
 
 
-def test_three_parameter_cu_accepts_qiskit_cu3(monkeypatch: pytest.MonkeyPatch) -> None:
-    """A three-parameter cu capability is Qiskit's CU3 gate in the target and in serialization."""
+def test_native_controlled_u_variants(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Project the CU3 and CU1 signatures and preserve the device's native names."""
     capability = CompilerTarget.OperationCapability
     target = CompilerTarget(
         2,
         connectivity=CompilerTarget.Connectivity.all_to_all(),
         native_operations=CompilerTarget.NativeOperations([
             capability("cu", 2, 3),
+            capability("cu1", 2, 1, [[1, 0]]),
             capability("x", 1, 0),
             capability("measure", 1, 0),
         ]),
     )
     backend = backend_for_snapshot(monkeypatch, target)
     assert isinstance(backend.target.operation_from_name("cu3"), CU3Gate)
+    assert isinstance(backend.target.operation_from_name("cu1"), CU1Gate)
     circuit = QuantumCircuit(2)
     circuit.append(CU3Gate(0.1, 0.2, 0.3), [0, 1])
+    circuit.append(CU1Gate(0.25), [1, 0])
     program = serialize_program(
         circuit,
         target=TargetEnvironment(target, PayloadSpecification.from_program_format(ProgramFormat.QIR_BASE_STRING)),
     )
     assert isinstance(program.payload, str)
     assert "@__quantum__qis__cu__body(double 1.000000e-01, double 2.000000e-01, double 3.000000e-01" in program.payload
+    qpy_environment = TargetEnvironment(target, PayloadSpecification.from_program_format(ProgramFormat.QPY))
+    program = serialize_program(circuit, target=qpy_environment)
+    assert isinstance(program.payload, bytes)
+    (restored,) = qpy.load(BytesIO(program.payload))
+    assert restored.count_ops() == {"cu": 1, "cu1": 1}
+    assert isinstance(restored.data[1].operation, CU1Gate)
+    assert [restored.find_bit(qubit).index for qubit in restored.data[1].qubits] == [1, 0]
+    np.testing.assert_allclose(Operator(restored).data, Operator(circuit).data)
+    circuit.cu(0.1, 0.2, 0.3, 0.4, 0, 1)
+    with pytest.raises(ValueError, match=r"'cu' with parameters \[0.1, 0.2, 0.3, 0.4\] is not advertised"):
+        serialize_program(circuit, target=qpy_environment)
 
 
 def test_snapshot_star_target_requires_compiler(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -443,6 +464,59 @@ def test_ddsim_target_names_and_native_mcphase() -> None:
     assert transpile(circuit, backend, optimization_level=0).count_ops() == {"mcphase": 1}
 
 
+@pytest.mark.parametrize("family", ["mcx", "mcp"])
+def test_qpy_named_variadic_controls(monkeypatch: pytest.MonkeyPatch, family: str) -> None:
+    """Serialize the projected multi-control family without a generic base gate."""
+    capability = CompilerTarget.OperationCapability
+    target = CompilerTarget(
+        [CompilerTarget.Site(site) for site in [0, 1, 2, 4, 5]],
+        connectivity=CompilerTarget.Connectivity.all_to_all(),
+        native_operations=CompilerTarget.NativeOperations([
+            capability(family, CompilerTarget.OperationArity.variadic(5), int(family == "mcp")),
+            capability("h", 1, 0),
+            capability("measure", 1, 0),
+        ]),
+    )
+    backend = backend_for_snapshot(monkeypatch, target)
+    gate = MCXGate(4) if family == "mcx" else MCPhaseGate(0.3, 4)
+    assert backend.target.operation_from_name(gate.name) is gate.base_class
+    environment = TargetEnvironment(target, PayloadSpecification.from_program_format(ProgramFormat.QPY))
+    circuit = QuantumCircuit(6)
+    circuit.append(gate, [0, 1, 2, 4, 5])
+    program = serialize_program(circuit, target=environment)
+    assert isinstance(program.payload, bytes)
+    (restored,) = qpy.load(BytesIO(program.payload))
+    assert restored.count_ops() == {gate.name: 1}
+    np.testing.assert_allclose(Operator(restored).data, Operator(circuit).data)
+    circuit.append(gate, [0, 1, 2, 3, 5])
+    with pytest.raises(ValueError, match=rf"'{gate.name}'.* is not advertised .* qubits \(0, 1, 2, 3, 5\)"):
+        serialize_program(circuit, target=environment)
+
+
+@pytest.mark.parametrize(
+    ("name", "parameters", "gate"),
+    [
+        ("p", 1, AnnotatedOperation(U1Gate(0.25), ControlModifier(1))),
+        ("cx", 0, CXGate(ctrl_state=0)),
+    ],
+    ids=["plain-alias", "open-control"],
+)
+def test_native_control_matching_preserves_control_semantics(
+    name: str, parameters: int, gate: Gate | AnnotatedOperation
+) -> None:
+    """A two-site plain alias and an opposite control state are both different operations."""
+    target = CompilerTarget(
+        2,
+        connectivity=CompilerTarget.Connectivity.all_to_all(),
+        native_operations=CompilerTarget.NativeOperations([CompilerTarget.OperationCapability(name, 2, parameters)]),
+    )
+    circuit = QuantumCircuit(2)
+    circuit.append(gate, [0, 1])
+    environment = TargetEnvironment(target, PayloadSpecification.from_program_format(ProgramFormat.QPY))
+    with pytest.raises(ValueError, match=r"is not advertised .* qubits \(0, 1\)"):
+        serialize_program(circuit, target=environment)
+
+
 def test_sparse_global_gates_do_not_enumerate_placements(monkeypatch: pytest.MonkeyPatch) -> None:
     """A missing computational site does not expand global three-qubit support."""
     capability = CompilerTarget.OperationCapability
@@ -469,7 +543,7 @@ def test_parameter_variant_names_are_local_and_keep_unrestricted_name(monkeypatc
             connectivity=CompilerTarget.Connectivity.all_to_all(),
             native_operations=CompilerTarget.NativeOperations([
                 *unrelated,
-                capability("rx", 1, 1, fixed_parameters=[0.5]),
+                capability("calibrated_rx", 1, 1, fixed_parameters=[0.5], canonical_name="rx"),
                 capability("rx", 1, 1),
                 capability("measure", 1, 0),
             ]),
@@ -478,6 +552,13 @@ def test_parameter_variant_names_are_local_and_keep_unrestricted_name(monkeypatc
         names.append({name for name in backend.target.operation_names if name.startswith("rx")})
         assert backend.target.instruction_supported("rx", (0,), parameters=[0.8])
         assert backend.target.operation_from_name("rx_1").params == [0.5]
+        circuit = QuantumCircuit(1)
+        circuit.append(Gate("calibrated_rx", 1, [0.5]), [0])
+        backend.validate_circuit(circuit, native=True)
+        circuit.append(Gate("calibrated_rx", 1, [0.8]), [0])
+        backend.validate_circuit(circuit)
+        with pytest.raises(UnsupportedOperationError, match="calibrated_rx"):
+            backend.validate_circuit(circuit, native=True)
     assert names == [{"rx", "rx_1"}, {"rx", "rx_1"}]
 
 
@@ -524,3 +605,15 @@ def test_native_r_alias_round_trip(monkeypatch: pytest.MonkeyPatch, name: str, p
         assert actual.name == original.name
         assert actual.canonical_name == original.canonical_name
         assert actual.fixed_parameters == original.fixed_parameters
+    circuit = QuantumCircuit(1)
+    circuit.append(backend.target.operation_from_name(name), [0])
+    if phase is None:
+        circuit.assign_parameters([0.25], inplace=True)
+    program = serialize_program(
+        circuit,
+        target=TargetEnvironment(target, PayloadSpecification.from_program_format(ProgramFormat.QPY)),
+    )
+    assert isinstance(program.payload, bytes)
+    (decoded,) = qpy.load(BytesIO(program.payload))
+    assert decoded.count_ops() == {name: 1}
+    np.testing.assert_allclose(Operator(decoded).data, Operator(circuit).data, atol=1e-12)

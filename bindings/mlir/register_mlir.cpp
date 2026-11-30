@@ -912,14 +912,15 @@ payloadForOutput(OutputFormat output) {
   if (!nb::isinstance<mlir::TargetEnvironment>(target)) {
     const auto device = resolveDevice(target);
     const nb::gil_scoped_release release;
-    snapshot = unwrap(mlir::targetEnvironmentFromDevice(device));
+    snapshot = unwrap(mlir::nativeEnvironmentFromDevice(device));
   }
   const auto& environment =
       snapshot ? *snapshot : nb::cast<const mlir::TargetEnvironment&>(target);
-  auto native = nb::isinstance<mlir::QCProgram>(program)
-                    ? nb::cast<const mlir::QCProgram&>(program).copy()
-                    : bindings::qiskit::importCircuit(program, true, false,
-                                                      &environment.target());
+  auto native =
+      nb::isinstance<mlir::QCProgram>(program)
+          ? copiedOrConsumed(nb::cast<mlir::QCProgram&>(program), /*copy=*/true)
+          : bindings::qiskit::importCircuit(program, true, false,
+                                            &environment.target());
   auto compiled = [&] {
     const nb::gil_scoped_release release;
     return unwrap(
@@ -1597,12 +1598,15 @@ Constants use absolute tolerance 1e-15 without angle wrapping.)pb")
                    &mlir::CompilerTarget::OperationCapability::fidelity,
                    "The default fidelity, if available.");
 
-  m.def(
-      "_qiskit_gate",
-      [](const mlir::CompilerTarget::OperationCapability& capability) {
-        const nb::object standard =
-            nb::module_::import_("qiskit.circuit.library")
-                .attr("get_standard_gate_name_mapping")();
+  auto qiskit = m.def_submodule("_qiskit", "Qiskit backend integration.");
+  const nb::exception<bindings::qiskit::UnsupportedNativeOperation> unsupported(
+      qiskit, "UnsupportedNativeOperationError", PyExc_ValueError);
+  unsupported.attr("__doc__") =
+      "The device does not advertise this operation on the given qubits.";
+  qiskit.def(
+      "target_instruction",
+      [](const mlir::CompilerTarget::OperationCapability& capability,
+         const nb::dict& standard) {
         if (const auto alias = capability.nativeAlias()) {
           const auto circuit = nb::module_::import_("qiskit.circuit");
           const auto fixed = capability.fixedParameters();
@@ -1621,7 +1625,7 @@ Constants use absolute tolerance 1e-15 without angle wrapping.)pb")
         }
         const auto name = bindings::qiskit::standardGateName(capability);
         nb::object gate =
-            standard.attr("get")(nb::str(name.data(), name.size()));
+            standard.get(nb::str(name.data(), name.size()), nb::none());
         if (gate.is_none() ||
             nb::cast<size_t>(gate.attr("num_qubits")) !=
                 capability.arity().value() ||
@@ -1631,9 +1635,10 @@ Constants use absolute tolerance 1e-15 without angle wrapping.)pb")
         }
         return gate;
       },
-      "capability"_a,
-      nb::sig("def _qiskit_gate(capability: "
-              "mqt.core.mlir.CompilerTarget.OperationCapability) "
+      "capability"_a, "standard"_a,
+      nb::sig("def target_instruction(capability: "
+              "mqt.core.mlir.CompilerTarget.OperationCapability, "
+              "standard: dict[str, qiskit.circuit.Instruction]) "
               "-> qiskit.circuit.Instruction | None"),
       R"pb(Return the Qiskit instruction that serialization uses for a capability.
 
@@ -3084,19 +3089,20 @@ does not retain hardware placement.)pb");
       R"pb(Serialize an already native circuit without compiling or routing it.
 
 Use this for a circuit that already uses the device's native gates and physical
-sites. Serialization rejects operations and placements that the target does not
-advertise; for a Qiskit circuit, the error names the operation, its parameters,
-and its device qubits. For programs with
-fixed physical sites, serialization arranges final measurements in site order and
-records how to restore the requested output order. Dynamically allocated programs
-retain their classical outputs. The input remains available after serialization.
+sites. For a Qiskit circuit, import checks each native operation against the
+target, including its parameters and ordered sites. For a QC program, supply
+valid device operations and placements. Serialization arranges final measurements
+on fixed sites in site order and records how to restore the requested output
+order. Dynamically allocated programs retain their classical outputs. The input
+remains available after serialization.
 
 Args:
     program: A native Qiskit circuit or QC program with static target sites.
     target: The destination device, registered device ID, or TargetEnvironment.
 
 Raises:
-    ValueError: If the target does not advertise an operation or placement.
+    ValueError: If a Qiskit operation or its placement is unsupported, or
+        serialization fails for the selected payload format.
 )pb");
 
   m.def("submit_program", PythonInputAdapter<&submitProgram>{inputTypes},
@@ -3146,6 +3152,6 @@ compile it explicitly and keep the resulting :class:`CompiledProgram`.)pb");
 
   bindings::registerQDMIRuntime(m);
   bindings::pennylane::registerBindings(m);
-  bindings::qiskit::registerResultBindings(m);
+  bindings::qiskit::registerResultBindings(qiskit);
 }
 } // namespace mqt

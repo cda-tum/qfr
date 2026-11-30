@@ -4928,6 +4928,24 @@ def test_qiskit_native_opaque_gate_has_no_invented_definition() -> None:
     assert "gate hop" not in source
     with pytest.raises(RuntimeError):
         sample(source, shots=1)
+    target = CompilerTarget(
+        4,
+        connectivity=CompilerTarget.Connectivity.all_to_all(),
+        native_operations=CompilerTarget.NativeOperations([
+            CompilerTarget.OperationCapability("hop", 2, 1, [[3, 1]], canonical_name="device_hop"),
+            CompilerTarget.OperationCapability("other_hop", 2, 1, [[3, 1]], canonical_name="hop"),
+        ]),
+    )
+    payload = serialize_program(
+        circuit, target=TargetEnvironment(target, PayloadSpecification.from_program_format(ProgramFormat.QPY))
+    ).payload
+    assert isinstance(payload, bytes)
+    (restored,) = qpy.load(BytesIO(payload))
+    (gate,) = restored.data
+    assert gate.operation.name == "hop"
+    assert gate.operation.params == [0.125]
+    assert gate.operation.definition is None
+    assert [restored.find_bit(qubit).index for qubit in gate.qubits] == [3, 1]
 
 
 @pytest.mark.parametrize(
@@ -4943,6 +4961,7 @@ def test_target_gate_alias_survives_qpy(gate: Gate) -> None:
         connectivity=CompilerTarget.Connectivity.all_to_all(),
         native_operations=CompilerTarget.NativeOperations([
             CompilerTarget.OperationCapability(name, gate.num_qubits, len(gate.params), canonical_name=gate.name),
+            CompilerTarget.OperationCapability("gphase", 0, 1),
         ]),
     )
     source = QuantumCircuit(2, global_phase=0.29)
@@ -4952,13 +4971,42 @@ def test_target_gate_alias_survives_qpy(gate: Gate) -> None:
     qpy.dump(exported, buffer, version=17)
     buffer.seek(0)
     restored = qpy.load(buffer)[0]
+    serialized = serialize_program(
+        restored, target=TargetEnvironment(target, PayloadSpecification.from_program_format(ProgramFormat.QPY))
+    )
+    assert isinstance(serialized.payload, bytes)
+    (reserialized,) = qpy.load(BytesIO(serialized.payload))
     bindings = dict(zip(source.parameters, [0.17, -0.31, 0.53], strict=False))
     expected = Operator(source.assign_parameters(bindings)).data
-    for circuit in (exported, restored):
+    for circuit in (exported, restored, reserialized):
         assert circuit.count_ops() == {name: 1}
         assert circuit.data[0].operation.name == name
         assert circuit.data[0].operation.params == gate.params
         np.testing.assert_allclose(Operator(circuit.assign_parameters(bindings)).data, expected, atol=1e-12)
+
+
+def test_native_reported_name_keeps_standard_gate_meaning() -> None:
+    """An opaque device spelling does not change the meaning of a standard gate."""
+    target = CompilerTarget(
+        1,
+        connectivity=CompilerTarget.Connectivity.all_to_all(),
+        native_operations=CompilerTarget.NativeOperations([
+            CompilerTarget.OperationCapability("x", 1, 0, canonical_name="z"),
+        ]),
+    )
+    environment = TargetEnvironment(target, PayloadSpecification.from_program_format(ProgramFormat.QPY))
+    assert not target.supports_operation("x", 1, 0, [0])
+    circuit = QuantumCircuit(1)
+    circuit.x(0)
+    with pytest.raises(ValueError, match=r"'x'.* is not advertised"):
+        serialize_program(circuit, target=environment)
+    circuit.data.clear()
+    circuit.append(Gate("x", 1, []), [0])
+    payload = serialize_program(circuit, target=environment).payload
+    assert isinstance(payload, bytes)
+    (restored,) = qpy.load(BytesIO(payload))
+    assert restored.count_ops() == {"x": 1}
+    np.testing.assert_allclose(Operator(restored).data, Operator(library.ZGate()).data)
 
 
 def test_symbolic_gate_aliases_own_their_parameters() -> None:
@@ -5034,6 +5082,18 @@ def test_native_import_never_reads_gate_definitions(width: int) -> None:
             QCProgram.from_qiskit(circuit, native=True)
     else:
         assert "device_gate $0;" in QCProgram.from_qiskit(circuit, native=True).to_openqasm3().source
+
+
+def test_native_import_bounds_control_flow_expansion() -> None:
+    """Reject explosive loop duplication before materializing native QC."""
+    body = QuantumCircuit(1)
+    body.x(0)
+    for _ in range(4):
+        outer = QuantumCircuit(1)
+        outer.for_loop([0, 2, *range(3, 41)], None, body, [0], [])
+        body = outer
+    with pytest.raises(RuntimeError, match="instruction expansion exceeds 10000000 operations"):
+        QCProgram.from_qiskit(body, native=True)
 
 
 def test_qiskit_target_retains_disabled_site_holes_and_source_header() -> None:
@@ -5319,7 +5379,7 @@ def test_serialize_native_delays(program_format: ProgramFormat) -> None:
     assert program.result_width == 2
     assert program.result_layout is None
     circuit.delay(1, 0)
-    with pytest.raises(ValueError, match=r"'delay' with parameters \[\] is not advertised .* qubits \(0\)\."):
+    with pytest.raises(ValueError, match=r"'delay' with parameters \[1\] \(dt\) is not advertised .* qubits \(0\)\."):
         serialize_program(circuit, target=environment)
 
 
@@ -5343,6 +5403,18 @@ def test_serialization_rejects_unsupported_native_placement(program_format: Prog
     with pytest.raises(ValueError, match=r"'cx' with parameters \[\] is not advertised .* qubits \(1, 0\)"):
         serialize_program(reverse, target=environment)
 
+    sparse = CompilerTarget(
+        "sparse",
+        [CompilerTarget.Site(0), CompilerTarget.Site(2)],
+        connectivity=CompilerTarget.Connectivity.all_to_all(),
+        native_operations=CompilerTarget.NativeOperations.unrestricted(),
+    )
+    missing_site = QuantumCircuit(3)
+    missing_site.x(1)
+    environment = TargetEnvironment(sparse, PayloadSpecification.from_program_format(program_format))
+    with pytest.raises(ValueError, match=r"'x' with parameters \[\] is not advertised .* qubits \(1\)"):
+        serialize_program(missing_site, target=environment)
+
 
 def test_qpy_serialization_requires_physical_site_ids() -> None:
     """Require placement on the target and write the placed wire to QPY."""
@@ -5362,6 +5434,58 @@ def test_qpy_serialization_requires_physical_site_ids() -> None:
     (gate,) = restored.data
     assert gate.operation.name == "x"
     assert restored.find_bit(gate.qubits[0]).index == 5
+
+
+@pytest.mark.parametrize("instruction", ["measure", "reset"])
+def test_qpy_serialization_checks_qc_readout_and_reset(instruction: str) -> None:
+    """Apply device placement rules when native QC reaches QPY directly."""
+    target = CompilerTarget(
+        2,
+        connectivity=CompilerTarget.Connectivity.all_to_all(),
+        native_operations=CompilerTarget.NativeOperations([
+            CompilerTarget.OperationCapability("x", 1, 0),
+            CompilerTarget.OperationCapability("measure", 1, 0, site_tuples=[[0]]),
+            CompilerTarget.OperationCapability("reset", 1, 0, site_tuples=[[0]]),
+        ]),
+    )
+    circuit = QuantumCircuit(2, 1)
+    circuit.x(1)
+    if instruction == "measure":
+        circuit.measure(1, 0)
+    else:
+        circuit.reset(1)
+    program = QCProgram.from_qiskit(circuit, native=True)
+    environment = TargetEnvironment(target, PayloadSpecification.from_program_format(ProgramFormat.QPY))
+    with pytest.raises(ValueError, match=f"cannot be emitted as native Qiskit {instruction}"):
+        serialize_program(program, target=environment)
+    inspected = program.to_qiskit(target=target)
+    assert inspected.data[-1].operation.name == instruction
+    assert inspected.find_bit(inspected.data[-1].qubits[0]).index == 1
+    with pytest.raises(RuntimeError, match="already been consumed"):
+        serialize_program(program, target=environment)
+
+
+@pytest.mark.parametrize("supports_phase", [False, True])
+def test_qpy_serialization_preserves_or_drops_both_global_phase_forms(*, supports_phase: bool) -> None:
+    """Apply the payload's phase policy equally to circuit metadata and gates."""
+    operations = [CompilerTarget.OperationCapability("x", 1, 0)]
+    if supports_phase:
+        operations.append(CompilerTarget.OperationCapability("gphase", 0, 1))
+    target = CompilerTarget(
+        1,
+        connectivity=CompilerTarget.Connectivity.all_to_all(),
+        native_operations=CompilerTarget.NativeOperations(operations),
+    )
+    environment = TargetEnvironment(target, PayloadSpecification.from_program_format(ProgramFormat.QPY))
+    circuit = QuantumCircuit(1, global_phase=0.25)
+    circuit.append(library.GlobalPhaseGate(0.5), [])
+    circuit.x(0)
+    program = serialize_program(circuit, target=environment)
+    assert isinstance(program.payload, bytes)
+    (restored,) = qpy.load(BytesIO(program.payload))
+    expected = QuantumCircuit(1, global_phase=0.75 if supports_phase else 0)
+    expected.x(0)
+    np.testing.assert_allclose(Operator(restored).data, Operator(expected).data, atol=1e-12)
 
 
 @pytest.mark.parametrize("controls", [1, 2, 4])

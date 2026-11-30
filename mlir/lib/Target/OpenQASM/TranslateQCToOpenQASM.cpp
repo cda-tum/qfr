@@ -3135,18 +3135,18 @@ private:
           ++arity;
         }
       }
-      const auto selected = nativeTarget_->findOperation(
+      const auto* selected = nativeTarget_->findNativeCall(
           call.symbol, arity, values,
           sites.size() == arity
               ? std::optional<ArrayRef<CompilerTarget::SiteId>>(sites)
               : std::nullopt,
-          0, [this](const auto& capability) {
+          [this](const auto& capability) {
             return hasCompatibleNativeMeaning(capability);
           });
-      if (selected.capability == nullptr) {
+      if (selected == nullptr) {
         return fail(operation, "external gate is not native for the target");
       }
-      call.symbol = selected.capability->name().str();
+      call.symbol = selected->name().str();
     }
     for (const auto [operand, type] :
          llvm::zip_equal(operands, callee.getArgumentTypes())) {

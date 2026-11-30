@@ -97,18 +97,12 @@ static Results readout(const qdmi::Job& job, size_t width, size_t shots,
   return result;
 }
 
-void registerResultBindings(nb::module_& m) {
+void registerResultBindings(nb::module_& qiskit) {
   using namespace nb::literals;
-  auto qiskit = m.def_submodule(
-      "_qiskit", "Native QDMI readout and operation checks for Qiskit.");
   const nb::exception<ResultDecodingError> error(qiskit, "ResultDecodingError",
                                                  PyExc_ValueError);
   error.attr("__doc__") =
       "The provider result violates its declared shot count or output layout.";
-  const nb::exception<UnsupportedNativeOperation> unsupported(
-      qiskit, "UnsupportedNativeOperationError", PyExc_ValueError);
-  unsupported.attr("__doc__") = "The target does not advertise a native "
-                                "operation on its device qubits.";
   qiskit.def(
       "readout",
       [](const qdmi::Job& job, size_t width, size_t shots, size_t programIndex,

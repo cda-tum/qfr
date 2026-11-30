@@ -495,7 +495,7 @@ StringRef CompilerTarget::OperationCapability::canonicalName() const noexcept {
 
 std::optional<NativeGateAlias>
 CompilerTarget::OperationCapability::nativeAlias() const {
-  auto alias = nativeGateAlias(canonicalOperationName(name_));
+  auto alias = nativeGateAlias(name_);
   return alias && alias->canonicalName == canonicalName_ ? alias : std::nullopt;
 }
 
@@ -601,6 +601,8 @@ struct CompilerTarget::Storage {
   SmallVector<OperationCapability> operations;
   // Keep map entries compact when a name has only one capability.
   llvm::StringMap<SmallVector<size_t, 1>> capabilities;
+  // Both names borrow the immutable strings owned by operations.
+  llvm::DenseMap<StringRef, SmallVector<StringRef, 1>> reportedNames;
   // Empty sets mean unrestricted placements or full one-qubit coverage.
   // Nonempty keys borrow immutable site tuples owned by operations.
   std::vector<llvm::DenseSet<ArrayRef<SiteId>>> operationSites;
@@ -759,6 +761,10 @@ llvm::Error CompilerTarget::Storage::initialize(bool deviceConstraints) {
         }
       }
       capabilities[operation.canonicalName()].emplace_back(index);
+      auto& canonicalNames = reportedNames[operation.name()];
+      if (!llvm::is_contained(canonicalNames, operation.canonicalName())) {
+        canonicalNames.push_back(operation.canonicalName());
+      }
     }
   }
 
@@ -1625,7 +1631,7 @@ CompilerTarget::OperationMatch CompilerTarget::findOperation(
     function_ref<std::optional<double>(size_t)> parameterAt,
     std::optional<ArrayRef<SiteId>> sites, size_t numControls,
     function_ref<bool(const OperationCapability&)> filter) const {
-  if (const auto alias = nativeGateAlias(canonicalOperationName(name));
+  if (const auto alias = nativeGateAlias(name);
       alias && numControls == 0 && arity == alias->numQubits &&
       numParameters == alias->numNativeParameters()) {
     SmallVector<std::optional<double>> native;
@@ -1662,11 +1668,47 @@ CompilerTarget::OperationMatch CompilerTarget::findOperation(
             select(qc::controlledGateName(name, numControls), false)) {
       return {.capability = operation, .genericControls = false};
     }
+    // A device can advertise both CP and CU1 with the same signature.
+    if (numControls == 1 && name == "p") {
+      if (const auto* operation = select("cu1", false)) {
+        return {.capability = operation, .genericControls = false};
+      }
+    }
   }
   return {
       .capability = select(name, numControls != 0),
       .genericControls = numControls != 0,
   };
+}
+
+const CompilerTarget::OperationCapability* CompilerTarget::findNativeCall(
+    StringRef name, size_t arity, ArrayRef<std::optional<double>> parameters,
+    std::optional<ArrayRef<SiteId>> sites,
+    function_ref<bool(const OperationCapability&)> filter) const {
+  const auto reported = storage_->reportedNames.find(name);
+  if (reported == storage_->reportedNames.end()) {
+    return findOperation(name, arity, parameters, sites, 0, filter).capability;
+  }
+  const auto matches = [&](const OperationCapability& candidate) {
+    return candidate.name() == name && (!filter || filter(candidate));
+  };
+  const auto alias = nativeGateAlias(name);
+  for (const auto canonicalName : reported->second) {
+    auto spelling = canonicalName;
+    if (alias && canonicalName == alias->canonicalName) {
+      if (arity != alias->numQubits ||
+          parameters.size() != alias->numNativeParameters()) {
+        continue;
+      }
+      spelling = name;
+    }
+    if (const auto* match =
+            findOperation(spelling, arity, parameters, sites, 0, matches)
+                .capability) {
+      return match;
+    }
+  }
+  return nullptr;
 }
 
 bool CompilerTarget::supports(::mlir::Operation* operation) const {

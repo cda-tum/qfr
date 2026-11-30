@@ -10,10 +10,12 @@
 
 // Keep the public declaration visible so this definition is type-checked.
 #include "mqt/Compiler/Programs.h"
+#include "mqt/Compiler/Target.h"
 #include "mqt/Dialect/CBit/IR/CBitDialect.h"
 #include "mqt/Dialect/CBit/IR/CBitOps.h"
 #include "mqt/Dialect/MQT/IR/MQTDialect.h"
 #include "mqt/Dialect/MQT/IR/QubitLayout.h"
+#include "mqt/Dialect/MQT/Utils/DelayUnit.h"
 #include "mqt/Dialect/MQT/Utils/DenseUnitary.h"
 #include "mqt/Dialect/MQT/Utils/Parameters.h"
 #include "mqt/Dialect/QC/Builder/QCProgramBuilder.h"
@@ -58,6 +60,7 @@
 #include "llvm/ADT/ScopeExit.h"
 #include "llvm/ADT/SmallBitVector.h"
 #include "llvm/ADT/SmallVector.h"
+#include "llvm/ADT/SmallVectorExtras.h"
 #include "llvm/ADT/StringMap.h"
 #include "llvm/ADT/StringRef.h"
 #include "llvm/ADT/StringSet.h"
@@ -70,8 +73,6 @@
 #include "llvm/Support/raw_ostream.h"
 
 #include <algorithm>
-#include <array>
-#include <charconv>
 #include <cmath>
 #include <complex>
 #include <cstddef>
@@ -1404,8 +1405,8 @@ static void validateSwitch(const std::vector<SwitchCase>& cases,
                            uint32_t rootClbits);
 static void validateStore(const ClassicalAssignment& assignment,
                           uint32_t clbits);
-static void validateInstruction(const CircuitReader& circuit,
-                                const Instruction& instruction,
+static void validateInstruction(const Instruction& instruction,
+                                size_t numQubits, size_t numClbits,
                                 bool gateDefinition, bool native);
 
 static void translateControlFlow(mlir::qc::QCProgramBuilder& builder,
@@ -1860,76 +1861,98 @@ static void translateControlFlow(mlir::qc::QCProgramBuilder& builder,
   }
 }
 
-/// Reject a native operation that the target does not advertise on its device
-/// qubits. Barriers, classical assignments and control flow are not checked
-/// here; payload legalization owns control flow.
+[[nodiscard]] static bool
+useStandardNativeGate(const Instruction& instruction) {
+  // Keep the distinct native CU/CU3 signatures instead of decomposing them.
+  return instruction.standardGate.has_value() && instruction.name != "cu" &&
+         instruction.name != "cu3";
+}
+
+// Barriers, classical assignments and control flow are payload features.
 static void checkNativeSupport(const mlir::CompilerTarget& target,
+                               const CircuitReader& circuit, size_t index,
                                const Instruction& instruction,
-                               const llvm::ArrayRef<uint32_t> qubitMap) {
+                               llvm::ArrayRef<uint32_t> qubitMap) {
   llvm::StringRef name = instruction.name;
+  llvm::StringRef concreteName;
   size_t controls = 0;
   switch (instruction.kind) {
   case OperationKind::Gate:
-    // Native import keeps CU and CU3 as calls under their own names.
-    if (instruction.standardGate && name != "cu" && name != "cu3") {
+    if (useStandardNativeGate(instruction)) {
       name = mlir::qc::getStandardGateDescriptor(instruction.standardGate->gate)
                  .operationSymbol;
-      controls = instruction.standardGate->controls;
-      for (const auto& modifier : instruction.modifiers) {
-        controls += modifier.numControls;
+      controls = instruction.standardGate->controls +
+                 modifierControlCount(instruction);
+      if (instruction.standardGate->gate == mlir::qc::StandardGate::GPhase &&
+          controls == 0) {
+        // The payload handles global phase from both gates and metadata.
+        return;
+      }
+      if (instruction.modifiers.empty()) {
+        concreteName = instruction.name;
       }
     }
     break;
   case OperationKind::Measure:
-    name = "measure";
-    break;
   case OperationKind::Reset:
-    name = "reset";
-    break;
   case OperationKind::Delay:
-    name = "delay";
-    break;
   case OperationKind::Unitary:
     break;
-  default:
+  case OperationKind::Barrier:
+  case OperationKind::Store:
+  case OperationKind::ControlFlow:
+  case OperationKind::Unknown:
     return;
   }
-  llvm::SmallVector<mlir::CompilerTarget::SiteId, 4> sites;
-  for (const auto qubit : instruction.qubits) {
-    sites.push_back(qubitMap[qubit]);
-  }
-  // A delay takes its duration as one parameter that matches unrestricted
-  // native delays only.
-  const bool delay = instruction.kind == OperationKind::Delay;
-  llvm::SmallVector<std::optional<double>, 4> values(delay ? 1 : 0);
-  for (const auto& parameter : instruction.parameters) {
-    const auto* number = parameter.getNumber();
-    values.push_back(number != nullptr ? std::optional{number->value}
-                                       : std::nullopt);
-  }
-  if (target.nativeOperationsKind() ==
-          mlir::CompilerTarget::NativeOperations::Kind::Unrestricted ||
-      target.findOperation(name, sites.size(), values, sites, controls)
-              .capability != nullptr) {
+  const auto sites =
+      llvm::map_to_vector<4>(instruction.qubits, [&](auto qubit) {
+        return static_cast<mlir::CompilerTarget::SiteId>(qubitMap[qubit]);
+      });
+  // A duration has its own type and unit. Only an open parameter can match it.
+  const auto parameterCount =
+      instruction.delay ? 1U : instruction.parameters.size();
+  const auto parameterAt = [&](size_t index) -> std::optional<double> {
+    if (!instruction.delay) {
+      if (const auto* number = instruction.parameters[index].getNumber()) {
+        return number->value;
+      }
+    }
+    return std::nullopt;
+  };
+  const auto unrestricted =
+      target.nativeOperationsKind() ==
+      mlir::CompilerTarget::NativeOperations::Kind::Unrestricted;
+  const auto supported = [&] {
+    if (unrestricted) {
+      return target.supportsOperation(name, sites.size(), parameterCount,
+                                      sites);
+    }
+    if (instruction.kind == OperationKind::Gate &&
+        !useStandardNativeGate(instruction)) {
+      llvm::SmallVector<std::optional<double>, 4> parameters;
+      for (size_t index = 0; index < parameterCount; ++index) {
+        parameters.push_back(parameterAt(index));
+      }
+      return target.findNativeCall(name, sites.size(), parameters, sites) !=
+             nullptr;
+    }
+    return findNativeGate(target, name, concreteName, sites, parameterCount,
+                          parameterAt, controls)
+               .capability != nullptr;
+  }();
+  if (supported) {
     return;
   }
+
   std::string message;
   llvm::raw_string_ostream os(message);
-  os << "Operation '" << instruction.name << "' with parameters [";
-  llvm::interleaveComma(
-      llvm::ArrayRef(values).drop_front(delay ? 1 : 0), os,
-      [&](const auto value) {
-        if (value) {
-          // Print the shortest round-trip form, as Python does.
-          std::array<char, 32> buffer{};
-          const auto result = std::to_chars(
-              buffer.data(), buffer.data() + buffer.size(), *value);
-          os << llvm::StringRef(buffer.data(), result.ptr - buffer.data());
-        } else {
-          os << "unbound";
-        }
-      });
-  os << "] is not advertised on native device qubits (";
+  const auto operation = circuit.pythonOperation(index);
+  os << "Operation '" << nb::str(operation.attr("name")).c_str()
+     << "' with parameters " << nb::repr(operation.attr("params")).c_str();
+  if (instruction.delay) {
+    os << " (" << mlir::mqt::stringifyDelayUnit(instruction.delay->unit) << ")";
+  }
+  os << " is not advertised on native device qubits (";
   llvm::interleaveComma(sites, os);
   os << ").";
   throw UnsupportedNativeOperation(message);
@@ -2123,20 +2146,23 @@ void translateCircuit(mlir::qc::QCProgramBuilder& builder,
         });
   };
 
-  for (size_t index = 0; index < circuit.numInstructions(); ++index) {
+  const auto instructionCount = circuit.numInstructions();
+  const auto numQubits = circuit.numQubits();
+  const auto numClbits = circuit.numClbits();
+  for (size_t index = 0; index < instructionCount; ++index) {
     if (!variables.reachable) {
       break;
     }
     auto instruction = circuit.instruction(index, gateState.native);
-    validateInstruction(circuit, instruction, gateDefinition, gateState.native);
+    validateInstruction(instruction, numQubits, numClbits, gateDefinition,
+                        gateState.native);
     if (gateState.target != nullptr) {
-      checkNativeSupport(*gateState.target, instruction, qubitMap);
+      checkNativeSupport(*gateState.target, circuit, index, instruction,
+                         qubitMap);
     }
     if (gateState.native && instruction.kind == OperationKind::Gate &&
         !instruction.qubits.empty()) {
-      // Keep the distinct native CU/CU3 signatures instead of decomposing them.
-      if (instruction.standardGate && instruction.name != "cu" &&
-          instruction.name != "cu3") {
+      if (useStandardNativeGate(instruction)) {
         emitGate(builder, instruction, allQubits, qubitMap, localParameters,
                  globalParameters);
         continue;
@@ -2222,18 +2248,12 @@ void translateCircuit(mlir::qc::QCProgramBuilder& builder,
       break;
     }
     case OperationKind::Measure: {
-      requireArity(instruction, 1, 0);
-      if (instruction.clbits.size() != 1U) {
-        throw std::runtime_error(
-            "Qiskit measurement has an invalid classical destination");
-      }
       const auto& destination = classicalBits[getClbit(instruction.clbits[0])];
       builder.measure(getQubit(instruction.qubits[0]), destination.storage,
                       destination.index);
       break;
     }
     case OperationKind::Reset:
-      requireArity(instruction, 1, 0);
       builder.reset(getQubit(instruction.qubits[0]));
       break;
     case OperationKind::Unitary: {
@@ -2329,25 +2349,19 @@ expansionSummary(const CircuitReader& circuit, ExpansionCountState& state,
                  const size_t definitionDepth = 0U,
                  const size_t controlFlowDepth = 0U) {
   ExpansionSummary result;
-  for (size_t index = 0; index < circuit.numInstructions(); ++index) {
-    addExpandedOperations(result.operations, 1U);
+  const auto instructionCount = circuit.numInstructions();
+  addExpandedOperations(result.operations, instructionCount);
+  for (size_t index = 0; index < instructionCount; ++index) {
     const auto kind = circuit.instructionKind(index);
-    if (kind != OperationKind::Unknown && kind != OperationKind::ControlFlow) {
-      continue;
-    }
-    const auto instruction = circuit.instruction(index, state.native);
-    if (state.native && instruction.kind == OperationKind::Gate &&
-        !instruction.qubits.empty()) {
-      continue;
-    }
-    if (state.native && instruction.kind == OperationKind::Unknown) {
-      throw std::runtime_error("Native import requires concrete gates; lower "
-                               "annotated operations and instructions first");
-    }
-    const bool customGate = instruction.kind == OperationKind::Gate &&
-                            !instruction.standardGate &&
-                            !instruction.permutation;
-    if (customGate || instruction.kind == OperationKind::Unknown) {
+    // Native import never expands definitions. Only control flow can grow.
+    if (kind == OperationKind::Unknown && !state.native) {
+      const auto instruction = circuit.instruction(index);
+      const bool customGate = instruction.kind == OperationKind::Gate &&
+                              !instruction.standardGate &&
+                              !instruction.permutation;
+      if (!customGate && instruction.kind != OperationKind::Unknown) {
+        continue;
+      }
       if (instruction.kind == OperationKind::Unknown &&
           !instruction.modifiers.empty()) {
         throw std::runtime_error(
@@ -2418,7 +2432,7 @@ expansionSummary(const CircuitReader& circuit, ExpansionCountState& state,
       }
       continue;
     }
-    if (instruction.kind != OperationKind::ControlFlow) {
+    if (kind != OperationKind::ControlFlow) {
       continue;
     }
     if (controlFlowDepth >= MAX_CONTROL_FLOW_DEPTH) {
@@ -2755,17 +2769,17 @@ static void validateStore(const ClassicalAssignment& assignment,
 
 /// Check one decoded instruction. Translation checks nested definitions and
 /// control-flow blocks when it reaches them.
-static void validateInstruction(const CircuitReader& circuit,
-                                const Instruction& instruction,
-                                const bool gateDefinition, const bool native) {
+static void validateInstruction(const Instruction& instruction,
+                                size_t numQubits, size_t numClbits,
+                                bool gateDefinition, bool native) {
   for (const auto qubit : instruction.qubits) {
-    if (qubit >= circuit.numQubits()) {
+    if (qubit >= numQubits) {
       throw std::runtime_error(
           "Qiskit instruction references an invalid qubit");
     }
   }
   for (const auto clbit : instruction.clbits) {
-    if (clbit >= circuit.numClbits()) {
+    if (clbit >= numClbits) {
       throw std::runtime_error(
           "Qiskit instruction references an invalid classical bit");
     }

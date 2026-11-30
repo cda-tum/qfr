@@ -44,7 +44,7 @@ standardGateName(const mlir::CompilerTarget::OperationCapability& capability) {
 
 nb::object nativeGate(const std::string_view name, nb::handle standardGates,
                       const nb::list& parameters) {
-  const auto alias = mlir::nativeGateAlias(mlir::canonicalOperationName(name));
+  const auto alias = mlir::nativeGateAlias(name);
   if (!alias || alias->numNativeParameters() != nb::len(parameters)) {
     return nb::none();
   }

@@ -90,12 +90,18 @@ payloadSpecificationForProgramFormat(QDMI_Program_Format format);
 parsePayloadCapabilities(llvm::StringRef text,
                          const PayloadSpecification& baseline);
 
-/// Snapshot the device and select its executable payload before compilation.
+/// Snapshot the device and select its executable payload.
 ///
 /// Preference: QPY, OpenQASM 3, Adaptive QIR (binary, text), IQM JSON, Base QIR
 /// (binary, text), OpenQASM 2. Selection requires an available local
 /// serializer.
 [[nodiscard]] llvm::Expected<TargetEnvironment> targetEnvironmentFromDevice(
+    const qdmi::Device& device,
+    std::optional<QDMI_Program_Format> format = std::nullopt);
+
+/// Select an executable payload and snapshot device constraints for an
+/// already placed circuit. Serialization does not require calibration.
+[[nodiscard]] llvm::Expected<TargetEnvironment> nativeEnvironmentFromDevice(
     const qdmi::Device& device,
     std::optional<QDMI_Program_Format> format = std::nullopt);
 

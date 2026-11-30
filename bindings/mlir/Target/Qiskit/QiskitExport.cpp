@@ -2866,10 +2866,12 @@ collectSwitch(mlir::scf::IndexSwitchOp switchOp, ExportedCircuit& containing,
   return circuit;
 }
 
-static void validateCircuit(const ExportedCircuit& circuit,
-                            const VersionedTranslation& translation,
-                            bool allowsAssignment,
-                            llvm::StringSet<>& calledGates) {
+static void
+validateCircuit(const ExportedCircuit& circuit,
+                const VersionedTranslation& translation, bool allowsAssignment,
+                llvm::StringSet<>& calledGates,
+                const mlir::CompilerTarget* executableTarget = nullptr) {
+  using Kind = ExportedInstruction::Kind;
   for (const auto& instruction : circuit.instructions) {
     if (instruction.kind == ExportedInstruction::Kind::Gate &&
         !translation.supportsGate(instruction.gate)) {
@@ -2899,9 +2901,22 @@ static void validateCircuit(const ExportedCircuit& circuit,
       throw std::runtime_error(
           "Qiskit output requires target capability 'classical-assignment'");
     }
+    if (executableTarget != nullptr && (instruction.kind == Kind::Measure ||
+                                        instruction.kind == Kind::Reset)) {
+      const llvm::StringRef name =
+          instruction.kind == Kind::Measure ? "measure" : "reset";
+      const mlir::CompilerTarget::SiteId site = instruction.qubits.front();
+      if (!executableTarget->supportsOperation(name, 1, 0,
+                                               llvm::ArrayRef(site))) {
+        throw std::runtime_error(
+            ("target operation cannot be emitted as native Qiskit " + name)
+                .str());
+      }
+    }
     if (instruction.controlFlow) {
       for (const auto& block : instruction.controlFlow->blocks) {
-        validateCircuit(block, translation, allowsAssignment, calledGates);
+        validateCircuit(block, translation, allowsAssignment, calledGates,
+                        executableTarget);
       }
     }
   }
@@ -3142,7 +3157,12 @@ exportCircuitImpl(mlir::QCProgram program, const mlir::CompilerTarget* target,
     validateCircuit(definition.circuit, *translation, allowsAssignment,
                     calledGates);
   }
-  validateCircuit(circuit, *translation, allowsAssignment, calledGates);
+  const auto* executableTarget = use == TargetUse::QPY && target != nullptr &&
+                                         target->hasDeviceConstraints()
+                                     ? target
+                                     : nullptr;
+  validateCircuit(circuit, *translation, allowsAssignment, calledGates,
+                  executableTarget);
   for (auto external : moduleOp.getOps<mlir::func::FuncOp>()) {
     if (!external.isExternal() || !calledGates.contains(external.getName())) {
       continue;

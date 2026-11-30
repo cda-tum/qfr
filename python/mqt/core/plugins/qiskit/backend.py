@@ -35,6 +35,7 @@ from qiskit.circuit import (
     Barrier,
     BreakLoopOp,
     ContinueLoopOp,
+    ControlFlowOp,
     ControlledGate,
     ForLoopOp,
     Gate,
@@ -58,12 +59,11 @@ from mqt.core.mlir import (
     CompiledProgram,
     CompilerTarget,
     ProgramCapability,
-    _qiskit_gate,
     compile_program,
     serialize_program,
 )
 from mqt.core.mlir._qdmi import Context
-from mqt.core.mlir._qiskit import UnsupportedNativeOperationError
+from mqt.core.mlir._qiskit import UnsupportedNativeOperationError, target_instruction
 from mqt.core.plugins.qiskit.exceptions import (
     CircuitValidationError,
     TranslationError,
@@ -290,21 +290,23 @@ class QDMIBackend(BackendV2):
         if len(placeable) < width:
             placeable_sites = set(placeable)
             width = max(placeable) + 1
+        self._placeable_sites = placeable_sites
         target = Target(description=f"QDMI device: {self.name}", num_qubits=width)
         standard = get_standard_gate_name_mapping()
         variants: dict[
             tuple[str, int | None, int, tuple[float | None, ...], tuple[tuple[float, float] | None, ...]],
             tuple[Instruction | type[Instruction], dict[tuple[int, ...] | None, InstructionProperties], str],
         ] = {}
-        reserved_names = {operation.canonical_name for operation in snapshot.operations}
-        used_names: set[str] = set()
-        projections: list[tuple[CompilerTarget.OperationCapability, Instruction | type[Instruction], str]] = []
+        self._operation_aliases: dict[str, set[str]] = {}
+        projections: list[
+            tuple[CompilerTarget.OperationCapability, Instruction | type[Instruction], str, str | None]
+        ] = []
         for capability in snapshot.operations:
             name = capability.canonical_name
             if name == "barrier":
                 continue
             variadic = capability.arity.kind == CompilerTarget.OperationArityKind.VARIADIC
-            gate: Instruction | type[Instruction] | None = _qiskit_gate(capability)
+            gate: Instruction | type[Instruction] | None = target_instruction(capability, standard)
             if gate is None and variadic:
                 gate = {"mcx": MCXGate, "mcp": MCPhaseGate}.get(name)
                 if gate is None:
@@ -315,10 +317,10 @@ class QDMIBackend(BackendV2):
                     name, capability.arity.value, [Parameter(f"p{i}") for i in range(capability.num_parameters)]
                 )
             name = ("mcphase" if gate is MCPhaseGate else name) if isinstance(gate, type) else gate.name
-            projections.append((capability, gate, name))
+            projections.append((capability, gate, name, capability.name if capability.name != name else None))
             if variadic and not isinstance(gate, type):
                 projections.extend(
-                    (capability, controlled, controlled.name)
+                    (capability, controlled, controlled.name, None)
                     for controlled in standard.values()
                     if isinstance(controlled, ControlledGate)
                     and controlled.base_gate is not None
@@ -331,12 +333,25 @@ class QDMIBackend(BackendV2):
                         capability,
                         MCXGate if name == "x" else MCPhaseGate,
                         "mcx" if name == "x" else "mcphase",
+                        None,
                     ))
-        projections.sort(
-            key=lambda item: any(value is not None for value in (*item[0].fixed_parameters, *item[0].parameter_bounds))
-        )
-        variant_counts: dict[str, int] = {}
-        for capability, projected_gate, name in projections:
+        reserved_names = {name for _, _, name, _ in projections}
+        projections.sort(key=lambda item: bool(item[0].fixed_parameters or item[0].parameter_bounds))
+        next_suffix: dict[str, int] = {}
+        unit = snapshot.duration_unit
+        seconds_per_unit = {"s": 1.0, "ms": 1e-3, "us": 1e-6, "ns": 1e-9, "ps": 1e-12, "fs": 1e-15}
+        seconds_per_tick = seconds_per_unit.get(unit.unit) if unit is not None else None
+        scale_factor = unit.scale_factor if unit is not None else 1.0
+
+        def seconds(duration: int | None) -> float | None:
+            if duration is None:
+                return None
+            if seconds_per_tick is None:
+                msg = "Cannot convert device timing metadata to seconds without a supported duration unit."
+                raise UnsupportedOperationError(msg)
+            return duration * scale_factor * seconds_per_tick
+
+        for capability, projected_gate, name, reported_name in projections:
             gate = projected_gate
             fixed = capability.fixed_parameters
             bounds = capability.parameter_bounds
@@ -360,33 +375,31 @@ class QDMIBackend(BackendV2):
                             for parameter, value in zip(gate.params, fixed, strict=True)
                         ]
                 variant = name
-                if variant in used_names:
-                    suffix = variant_counts.get(name, 1)
+                suffix = next_suffix.get(name, 0)
+                if suffix:
                     variant = f"{name}_{suffix}"
-                    while variant in reserved_names or variant in used_names:
+                    while variant in reserved_names:
                         suffix += 1
                         variant = f"{name}_{suffix}"
-                    variant_counts[name] = suffix + 1
-                used_names.add(variant)
+                next_suffix[name] = suffix + 1
                 variants[key] = (gate, {}, variant)
-            _, properties, _ = variants[key]
-            placements = capability.site_tuples
-            if placements:
-                loci = [
-                    (tuple(item.sites), item.duration, item.fidelity)
-                    for item in placements
-                    if placeable_sites is None or placeable_sites.issuperset(item.sites)
-                ]
-            else:
-                loci = [(None, None, None)]
-            for locus, duration, fidelity in loci:
-                seconds = self._duration_seconds(capability.duration if duration is None else duration)
-                effective_fidelity = capability.fidelity if fidelity is None else fidelity
-                properties.setdefault(
-                    locus,
-                    InstructionProperties(
-                        duration=seconds, error=None if effective_fidelity is None else 1.0 - effective_fidelity
-                    ),
+            _, properties, variant = variants[key]
+            if reported_name is not None:
+                self._operation_aliases.setdefault(variant, set()).add(reported_name)
+            default_duration = capability.duration
+            default_fidelity = capability.fidelity
+            for placement in capability.site_tuples or [None]:
+                locus = tuple(placement.sites) if placement is not None else None
+                if locus in properties or (
+                    locus is not None and placeable_sites is not None and not placeable_sites.issuperset(locus)
+                ):
+                    continue
+                duration = placement.duration if placement is not None else None
+                fidelity = placement.fidelity if placement is not None else None
+                effective_fidelity = default_fidelity if fidelity is None else fidelity
+                properties[locus] = InstructionProperties(
+                    duration=seconds(default_duration if duration is None else duration),
+                    error=None if effective_fidelity is None else 1.0 - effective_fidelity,
                 )
         for (_, _, _, _, bounds), (gate, properties, name) in variants.items():
             if not properties:
@@ -418,29 +431,9 @@ class QDMIBackend(BackendV2):
             properties = [QubitProperties()] * width
             for site in timed_sites:
                 if placeable_sites is None or site.id in placeable_sites:
-                    properties[site.id] = QubitProperties(
-                        t1=self._duration_seconds(site.t1), t2=self._duration_seconds(site.t2)
-                    )
+                    properties[site.id] = QubitProperties(t1=seconds(site.t1), t2=seconds(site.t2))
             target.qubit_properties = properties
         return target
-
-    def _duration_seconds(self, duration: int | None) -> float | None:
-        """Convert snapshot timing metadata to seconds.
-
-        Returns:
-            The duration in seconds, or None for absent metadata.
-
-        Raises:
-            UnsupportedOperationError: If the reported unit is unsupported.
-        """
-        if duration is None:
-            return None
-        unit = self._environment.target.duration_unit
-        seconds_per_unit = {"s": 1.0, "ms": 1e-3, "us": 1e-6, "ns": 1e-9, "ps": 1e-12, "fs": 1e-15}
-        if unit is None or unit.unit not in seconds_per_unit:
-            msg = "Cannot convert device timing metadata to seconds without a supported duration unit."
-            raise UnsupportedOperationError(msg)
-        return duration * unit.scale_factor * seconds_per_unit[unit.unit]
 
     @property
     def coupling_map(self) -> CouplingMap | None:
@@ -448,6 +441,79 @@ class QDMIBackend(BackendV2):
         if self._environment.target.connectivity_kind == CompilerTarget.ConnectivityKind.ALL_TO_ALL:
             return None
         return super().coupling_map
+
+    def _check_native_width(self, circuit: QuantumCircuit) -> None:
+        """Check the circuit fits in the device's physical address space.
+
+        Raises:
+            CircuitValidationError: If the circuit exceeds the addressable width.
+        """
+        if circuit.num_qubits > self._native_width:
+            msg = (
+                f"Circuit has {circuit.num_qubits} qubits, "
+                f"but the native device has {self._native_width} addressable positions."
+            )
+            raise CircuitValidationError(msg)
+
+    def validate_circuit(self, circuit: QuantumCircuit, *, native: bool = False) -> None:
+        """Check the circuit against the backend's projected Qiskit target.
+
+        Args:
+            circuit: Native or unmapped circuit to check.
+            native: Also check physical sites and parameter values.
+
+        Raises:
+            CircuitValidationError: If the circuit exceeds the device width.
+            UnsupportedOperationError: If an instruction is not supported.
+        """  # ruff:ignore[docstring-extraneous-exception] The width check raises CircuitValidationError.
+        if native:
+            self._check_native_width(circuit)
+        names: dict[str, list[str]] = {}
+        classes: list[tuple[type[Instruction], str]] = []
+        for name in self.target.operation_names:
+            gate = self.target.operation_from_name(name)
+            if isinstance(gate, type):
+                classes.append((gate, name))
+            operation_name = name if isinstance(gate, type) else gate.name
+            names.setdefault(operation_name, []).append(name)
+            for reported in self._operation_aliases.get(name, ()):
+                names.setdefault(reported, []).append(name)
+        pending: list[tuple[QuantumCircuit, Sequence[int]]] = [(circuit, range(circuit.num_qubits))]
+        while pending:
+            block, indices = pending.pop()
+            if not native and not block.has_control_flow_op() and names.keys() >= block.count_ops().keys():
+                continue
+            for instruction in block.data:
+                operation = instruction.operation
+                if operation.name == "barrier":
+                    continue
+                candidates = names.get(operation.name)
+                if candidates is None:
+                    candidates = [name for gate, name in classes if isinstance(operation, gate)]
+                if not native and candidates and not isinstance(operation, ControlFlowOp):
+                    continue
+                qargs = tuple(indices[block.find_bit(bit).index] for bit in instruction.qubits)
+                if isinstance(operation, ControlFlowOp):
+                    if operation.name not in self._target.operation_names:
+                        msg = f"Unsupported control flow operation: '{operation.name}'"
+                        raise UnsupportedOperationError(msg)
+                    pending.extend((body, qargs) for body in reversed(operation.blocks))
+                    continue
+                if (
+                    native
+                    and (self._placeable_sites is None or self._placeable_sites.issuperset(qargs))
+                    and any(
+                        self._target.instruction_supported(name, qargs=qargs, parameters=operation.params)
+                        for name in candidates
+                    )
+                ):
+                    continue
+                msg = (
+                    f"Operation '{operation.name}' with parameters {operation.params} "
+                    f"is not advertised on native device qubits {qargs}. "
+                    "Use backend.compile to compile and place logical circuits."
+                )
+                raise UnsupportedOperationError(msg)
 
     def _preprocess_circuit(self, circuit: QuantumCircuit) -> QuantumCircuit:  # ruff:ignore[no-self-use]
         """Rewrite a bound circuit before validation and conversion.
@@ -614,12 +680,7 @@ class QDMIBackend(BackendV2):
                 raise CircuitValidationError(msg)
 
             bound_circuit = self._preprocess_circuit(bound_circuit)
-            if bound_circuit.num_qubits > self._native_width:
-                msg = (
-                    f"Circuit has {bound_circuit.num_qubits} qubits, "
-                    f"but the native device has {self._native_width} addressable positions."
-                )
-                raise CircuitValidationError(msg)
+            self._check_native_width(bound_circuit)
             try:
                 prepared_programs.append(serialize_program(bound_circuit, target=self._environment))
             except UnsupportedNativeOperationError as exc:

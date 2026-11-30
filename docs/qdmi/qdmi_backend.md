@@ -86,7 +86,9 @@ snapshot's timing unit and scale factor.
 MQT Core resolves device aliases. Fixed parameter variants retain separate
 Target names, and unrecognized native operations become opaque Qiskit gates.
 Control flow and classical assignment follow the selected execution format's
-capabilities. All-to-all devices do not materialize a coupling map.
+capabilities. Use `backend.validate_circuit(circuit)` to check the projected
+instruction set. Pass `native=True` to check physical placements and parameter
+values as well. All-to-all devices do not materialize a coupling map.
 
 Devices with computational resonators expose single-qubit gates and measurement
 in the Qiskit target. Use `backend.run(backend.compile(qc))` for circuits with
@@ -216,15 +218,17 @@ returns an ordered list of programs. The lower-level
 {py:func}`~mqt.core.mlir.compile_program` also accepts `target=backend`.
 
 `run()` also accepts native `QuantumCircuit` inputs. It serializes them with
-{py:func}`~mqt.core.mlir.serialize_program` without synthesis or routing; an
-operation, parameter value, or placement that the device does not advertise
-raises `UnsupportedOperationError`. For devices that advertise `delay`, native
-Qiskit circuits can be serialized to QPY or OpenQASM 3 with constant delays in
-device clock ticks or SI time units. Bind the duration before submission. Use
-`run()` directly to preserve an existing physical schedule. `compile()` can also
-map a circuit that contains explicit delays. Compiled programs retain their
-exact serialized program and result layout. Programs from another environment
-are checked for compatibility before any job in the batch is submitted.
+{py:func}`~mqt.core.mlir.serialize_program` without synthesis or routing.
+Serialization checks operations, parameter values, and placements against the
+device snapshot, including operations on resonators that Qiskit cannot place. An
+unsupported operation raises `UnsupportedOperationError`. For devices that
+advertise `delay`, native Qiskit circuits can be serialized to QPY or OpenQASM 3
+with constant delays in device clock ticks or SI time units. Bind the duration
+before submission. Use `run()` directly to preserve an existing physical
+schedule. `compile()` can also map a circuit that contains explicit delays.
+Compiled programs retain their exact serialized program and result layout.
+Programs from another environment are checked for compatibility before any job
+in the batch is submitted.
 
 Serialized programs, result layouts, and copied circuit headers survive retries
 without reserialization. Persist all three for cross-process recovery; a remote

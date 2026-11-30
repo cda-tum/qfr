@@ -565,6 +565,15 @@ public:
                 llvm::function_ref<bool(const OperationCapability&)> filter =
                     nullptr) const;
 
+  /// Resolve a receiver-defined call by its exact reported name when present.
+  /// Otherwise use the same canonical matching as findOperation.
+  [[nodiscard]] const OperationCapability*
+  findNativeCall(llvm::StringRef name, size_t arity,
+                 llvm::ArrayRef<std::optional<double>> parameters,
+                 std::optional<llvm::ArrayRef<SiteId>> sites,
+                 llvm::function_ref<bool(const OperationCapability&)> filter =
+                     nullptr) const;
+
   /// Return whether a QCO operation is supported without knowing its sites.
   [[nodiscard]] bool supports(::mlir::Operation* operation) const;
 

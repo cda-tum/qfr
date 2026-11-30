@@ -1397,6 +1397,14 @@ public:
     return definitionEntry(index).identity;
   }
 
+  [[nodiscard]] nb::object pythonOperation(const size_t index) const override {
+    if (index >= nb::len(data_)) {
+      throw std::runtime_error("Qiskit instruction index is out of bounds");
+    }
+    return pythonAttribute(data_[index], "operation",
+                           "Qiskit circuit instruction has no operation");
+  }
+
 private:
   [[nodiscard]] const DefinitionRegistry::Definition&
   definitionEntry(size_t index) const {
@@ -1443,14 +1451,6 @@ private:
       throwPythonError("Qiskit failed to resolve instruction bits", error);
     }
     return result;
-  }
-
-  [[nodiscard]] nb::object pythonOperation(const size_t index) const {
-    if (index >= nb::len(data_)) {
-      throw std::runtime_error("Qiskit instruction index is out of bounds");
-    }
-    return pythonAttribute(data_[index], "operation",
-                           "Qiskit circuit instruction has no operation");
   }
 
   nb::object pythonCircuit_;
@@ -2502,22 +2502,32 @@ public:
   void addGate(const StandardGateMapping mapping,
                const std::vector<uint32_t>& qubits,
                const std::vector<Parameter>& parameters) override {
+    addGate(mapping, qubits, parameters, nullptr);
+  }
+
+  void addGate(const StandardGateMapping mapping,
+               const std::vector<uint32_t>& qubits,
+               const std::vector<Parameter>& parameters,
+               const mlir::CompilerTarget::OperationCapability* capability) {
     const auto* gate = versionGate(mapping);
     std::string nativeName;
     std::optional<mlir::NativeGateAlias> alias;
-    if (target_ != nullptr &&
+    if (capability == nullptr && target_ != nullptr &&
         target_->nativeOperationsKind() ==
             mlir::CompilerTarget::NativeOperations::Kind::Explicit) {
       llvm::SmallVector<mlir::CompilerTarget::SiteId, 4> sites(qubits.begin(),
                                                                qubits.end());
-      llvm::SmallVector<std::optional<double>, 4> values;
-      values.reserve(parameters.size());
-      for (const auto& parameter : parameters) {
-        const auto* number = parameter.getNumber();
-        values.push_back(number != nullptr ? std::optional{number->value}
-                                           : std::nullopt);
-      }
+      const auto parameterAt = [&](size_t index) -> std::optional<double> {
+        const auto* number = parameters[index].getNumber();
+        return number != nullptr ? std::optional{number->value} : std::nullopt;
+      };
+      const auto base =
+          mlir::qc::getStandardGateDescriptor(mapping.gate).operationSymbol;
+      const auto family = controlledFamilyName(base, mapping.controls);
       const auto compatible = [&](const auto& operation) {
+        if (operation.canonicalName() == family) {
+          return true;
+        }
         const auto* candidate = versionGate(operation);
         return candidate != nullptr &&
                (candidate->translation == mapping ||
@@ -2527,31 +2537,25 @@ public:
                  candidate->translation ==
                      StandardGateMapping{mapping.gate, 0}));
       };
-      const auto& descriptor =
-          mlir::qc::getStandardGateDescriptor(mapping.gate);
-      auto selected =
-          target_->findOperation(descriptor.operationSymbol, qubits.size(),
-                                 values, sites, mapping.controls, compatible);
-      if (selected.capability == nullptr && gate != nullptr &&
-          (mapping.controls != 0 ||
-           llvm::StringRef(gate->name) != descriptor.operationSymbol)) {
-        selected = target_->findOperation(gate->name, qubits.size(), values,
-                                          sites, 0, compatible);
+      const auto selected = findNativeGate(
+          *target_, base, gate != nullptr ? llvm::StringRef(gate->name) : "",
+          sites, parameters.size(), parameterAt, mapping.controls, compatible);
+      if (!selected.genericControls) {
+        capability = selected.capability;
       }
-      if (selected.capability != nullptr && !selected.genericControls) {
-        const auto& operation = *selected.capability;
-        gate = versionGate(operation);
-        if (const auto* named = versionGate(operation.name());
-            named != nullptr && named->translation == mapping) {
-          gate = named;
-        }
-        nativeName = operation.name().str();
-        alias = operation.nativeAlias();
-      } else if (selected.capability == nullptr &&
-                 target_->hasDeviceConstraints()) {
+      if (selected.capability == nullptr && target_->hasDeviceConstraints()) {
         throw std::runtime_error(
             "target operation cannot be emitted as native Qiskit");
       }
+    }
+    if (capability != nullptr) {
+      gate = versionGate(*capability);
+      if (const auto* named = versionGate(capability->name());
+          named != nullptr && named->translation == mapping) {
+        gate = named;
+      }
+      nativeName = capability->name().str();
+      alias = capability->nativeAlias();
     }
     const auto extraControls = gate == nullptr ? mapping.controls : 0;
     if (extraControls != 0) {
@@ -2685,21 +2689,29 @@ public:
         values.push_back(number != nullptr ? std::optional{number->value}
                                            : std::nullopt);
       }
-      const auto selected = target_->findOperation(
+      const auto* selected = target_->findNativeCall(
           gate->second.nativeName, qubits.size(), values, sites);
-      if (selected.capability == nullptr) {
+      if (selected == nullptr) {
         throw std::runtime_error("external gate is not native for the target");
       }
-      if (const auto* standard = versionGate(*selected.capability)) {
-        addGate(standard->translation, qubits, parameters);
+      const auto& capability = *selected;
+      const auto alias = capability.nativeAlias();
+      if (const auto* standard = versionGate(capability);
+          !alias && standard != nullptr &&
+          qk_gate_num_qubits(standard->native) == qubits.size() &&
+          qk_gate_num_params(standard->native) == parameters.size()) {
+        addGate(standard->translation, qubits, parameters, &capability);
         return;
       }
       nb::list actualParameters;
       for (const auto& parameter : parameters) {
         actualParameters.append(pythonParameter(parameter));
       }
-      auto operation = circuitModule.attr("Gate")(
-          selected.capability->name().str(), qubits.size(), actualParameters);
+      auto operation =
+          alias
+              ? nativeGate(capability.name(), standardGates(), actualParameters)
+              : circuitModule.attr("Gate")(capability.name().str(),
+                                           qubits.size(), actualParameters);
       pythonCircuit_.attr("append")(operation, pythonQubits(qubits));
       return;
     }
