@@ -20,7 +20,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
-#include <cstdint>
+#include <limits>
 #include <string_view>
 #include <system_error>
 
@@ -38,7 +38,7 @@ llvm::Error normalizeQAEProblem(QAEProblem& problem) {
       states.front().size() > QAEProblem::MAX_QUBITS) {
     return llvm::createStringError(
         std::errc::invalid_argument,
-        "good_states must contain bitstrings of width 1 through 63");
+        "good_states must contain bitstrings of width 1 through 1023");
   }
   const auto width = states.front().size();
   for (const auto& state : states) {
@@ -48,7 +48,8 @@ llvm::Error normalizeQAEProblem(QAEProblem& problem) {
   }
   std::ranges::sort(states);
   if (std::ranges::adjacent_find(states) != states.end() ||
-      states.size() == (uint64_t{1} << width)) {
+      (width < std::numeric_limits<size_t>::digits &&
+       states.size() == (size_t{1} << width))) {
     return llvm::createStringError(
         std::errc::invalid_argument,
         "good_states must be distinct and leave at least one bad state");
@@ -63,15 +64,15 @@ double amplifiedOutcomeProbability(const QAEProblem& problem, size_t iterations,
   const auto theta =
       std::asin(std::sqrt(reflected ? 1. - amplitude : amplitude));
   const auto good = std::ranges::binary_search(problem.goodStates, outcome);
-  const auto count =
-      good ? problem.goodStates.size()
-           : (uint64_t{1} << outcome.size()) - problem.goodStates.size();
+  const auto count = good ? static_cast<double>(problem.goodStates.size())
+                          : std::ldexp(1., static_cast<int>(outcome.size())) -
+                                static_cast<double>(problem.goodStates.size());
   const auto angle = ((2. * static_cast<double>(iterations)) + 1.) * theta;
   const auto mass =
       amplitude == 0.5
           ? 0.5
           : std::pow(good != reflected ? std::sin(angle) : std::cos(angle), 2);
-  return mass / static_cast<double>(count);
+  return mass / count;
 }
 
 size_t countGoodShots(const QAEProblem& problem, const Counts& counts) {

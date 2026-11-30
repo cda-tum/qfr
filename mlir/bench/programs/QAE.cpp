@@ -54,15 +54,15 @@ static SmallVector<PreparationRotation>
 preparationRotations(const QAEProblem& problem) {
   const auto& states = problem.goodStates;
   const auto width = states.front().size();
-  const auto space = uint64_t{1} << width;
+  const auto space = std::ldexp(1., static_cast<int>(width));
   const auto goodWeight = std::sqrt(problem.amplitude) /
                           std::sqrt(static_cast<double>(states.size()));
   const auto badWeight = std::sqrt(1. - problem.amplitude) /
-                         std::sqrt(static_cast<double>(space - states.size()));
+                         std::sqrt(space - static_cast<double>(states.size()));
   SmallVector<PreparationRotation> rotations;
   for (size_t depth = 0; depth < width; ++depth) {
     const auto target = width - 1 - depth;
-    const auto childSize = uint64_t{1} << target;
+    const auto childSize = std::ldexp(1., static_cast<int>(target));
     if (depth != 0) {
       rotations.push_back({target, {}, std::numbers::pi / 2.});
     }
@@ -74,13 +74,12 @@ preparationRotations(const QAEProblem& problem) {
           });
       const auto middle = std::partition_point(
           first, last, [&](const auto& state) { return state[depth] == '0'; });
-      const auto weight = [&](uint64_t good) {
-        return std::hypot(std::sqrt(static_cast<double>(good)) * goodWeight,
-                          std::sqrt(static_cast<double>(childSize - good)) *
-                              badWeight);
+      const auto weight = [&](double good) {
+        return std::hypot(std::sqrt(good) * goodWeight,
+                          std::sqrt(childSize - good) * badWeight);
       };
-      const auto left = weight(static_cast<uint64_t>(middle - first));
-      const auto right = weight(static_cast<uint64_t>(last - middle));
+      const auto left = weight(static_cast<double>(middle - first));
+      const auto right = weight(static_cast<double>(last - middle));
       if (depth == 0) {
         rotations.push_back({target, {}, 2. * std::atan2(right, left)});
       } else if (left != right) {

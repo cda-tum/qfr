@@ -483,7 +483,7 @@ possible input.
 
 Three families estimate the probability of measuring a good state. Give
 `qae.Problem` the distinct good bitstrings and their total probability. Each
-bitstring has the same width, from 1 through 63 bits. At least one state must
+bitstring has the same width, from 1 through 1023 bits. At least one state must
 remain outside the good set. Preparation is uniform within each group.
 
 [Canonical QAE](https://arxiv.org/abs/quant-ph/0005055) uses one extra qubit per

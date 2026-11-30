@@ -12,6 +12,8 @@
 #include "bench/MLQAE.hpp"
 #include "bench/QAE.hpp"
 #include "bench/QAEProblem.hpp"
+#include "mqt/Dialect/MQT/IR/MQTDialect.h"
+#include "mqt/Dialect/QCO/Utils/DDFunctionality.h"
 #include "mqt/bench/Generate.h"
 
 #include "TestUtils.h"
@@ -20,6 +22,8 @@
 
 #include "llvm/Support/Error.h"
 #include "llvm/Support/LogicalResult.h"
+
+#include <string>
 
 namespace mqt::bench {
 
@@ -32,6 +36,15 @@ TEST(GenerateProgramTest, SamplesQAEStateBeforeAndAfterAmplification) {
       llvm::cantFail(IQAE::create({.problem = problem})));
   test::expectSamplingMatchesReference(
       llvm::cantFail(MLQAE::create({.problem = problem, .roundIndex = 0})));
+  const std::string wideState(100, '1');
+  auto wide = test::generateQCO(llvm::cantFail(IQAE::create({
+      .problem = {.goodStates = {wideState}, .amplitude = 0.6},
+  })));
+  ASSERT_TRUE(mlir::succeeded(wide));
+  auto counts =
+      mlir::qco::sample(mlir::mqt::getEntryPoint(wide->module()), 2048, 17);
+  ASSERT_TRUE(mlir::succeeded(counts));
+  EXPECT_NEAR(static_cast<double>((*counts)[wideState]) / 2048., 0.6, 0.08);
 }
 
 TEST(GenerateProgramTest, PreservesQAEGroverPowersInJeff) {

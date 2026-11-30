@@ -117,6 +117,15 @@ TEST(QAE, RejectsInvalidProblemsAndRoundParameters) {
                     std::errc::invalid_argument);
 }
 
+TEST(QAE, ScoresSparseWideStates) {
+  const std::string good(QAEProblem::MAX_QUBITS, '1');
+  const auto round = llvm::cantFail(
+      IQAE::create({.problem = {.goodStates = {good}, .amplitude = 0.25}}));
+  EXPECT_DOUBLE_EQ(round.probability(good), 0.25);
+  EXPECT_DOUBLE_EQ(round.probability(std::string(good.size(), '0')),
+                   std::ldexp(0.75, -static_cast<int>(good.size())));
+}
+
 TEST(QAE, EstimatesFromMeasurementCounts) {
   const auto phase =
       llvm::cantFail(QAE::create({.problem = problem(), .precision = 3}));

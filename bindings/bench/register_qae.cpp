@@ -40,7 +40,7 @@ void registerQAE(const nb::module_& m) {
           "good_states", &bench::QAEProblem::goodStates,
           R"pb(The distinct big-endian bitstrings that count as good outcomes.
 
-Each bitstring has the same width, from 1 through 63 bits. At least one
+Each bitstring has the same width, from 1 through 1023 bits. At least one
 basis state must remain outside the good set.)pb")
       .def_ro("amplitude", &bench::QAEProblem::amplitude,
               "The total probability of the good states before amplification, "

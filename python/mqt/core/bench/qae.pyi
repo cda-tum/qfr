@@ -21,7 +21,7 @@ class Problem:
     def good_states(self) -> list[str]:
         """The distinct big-endian bitstrings that count as good outcomes.
 
-        Each bitstring has the same width, from 1 through 63 bits. At least one
+        Each bitstring has the same width, from 1 through 1023 bits. At least one
         basis state must remain outside the good set.
         """
 
