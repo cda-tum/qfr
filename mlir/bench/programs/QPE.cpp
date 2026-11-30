@@ -155,31 +155,6 @@ iterativeQPE(qc::QCProgramBuilder& builder, const QPE& benchmark) {
   return {result};
 }
 
-void detail::measureEigenphase(
-    qc::QCProgramBuilder& builder, int64_t precision, Value result,
-    Value initialPower, const function_ref<Value(Value, Value)>& applyPower) {
-  auto query = builder.allocQubitRegisterStorage(precision, "query");
-  builder.scfFor(0, precision, 1, [&](Value index) {
-    builder.h(builder.loadQubit(query, index));
-  });
-  auto zero = builder.indexConstant(0);
-  auto one = builder.indexConstant(1);
-  auto upper = builder.indexConstant(precision);
-  auto last = builder.indexConstant(precision - 1);
-  auto loop =
-      scf::ForOp::create(builder, zero, upper, one, ValueRange{initialPower});
-  {
-    OpBuilder::InsertionGuard guard(builder);
-    builder.setInsertionPointToStart(loop.getBody());
-    auto index = arith::SubIOp::create(builder, last, loop.getInductionVar());
-    auto control = builder.loadQubit(query, index);
-    auto next = applyPower(control, loop.getRegionIterArg(0));
-    scf::YieldOp::create(builder, ValueRange{next});
-  }
-  qft(builder, query, precision, true);
-  builder.measureQubitRegister(query, result, precision);
-}
-
 [[nodiscard]] static SmallVector<Value>
 standardQPE(qc::QCProgramBuilder& builder, const QPE& benchmark) {
   const auto precision = static_cast<int64_t>(benchmark.options().precision);

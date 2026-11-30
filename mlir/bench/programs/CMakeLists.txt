@@ -25,6 +25,7 @@ add_library(
     QFTAdder.cpp
     QFTUtils.cpp
     QPE.cpp
+    QPEUtils.cpp
     RepeatUntilSuccess.cpp
     Shor.cpp
     Teleportation.cpp
