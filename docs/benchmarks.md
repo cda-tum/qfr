@@ -505,7 +505,9 @@ rounds. Round zero applies one Grover iteration, and each subsequent round
 doubles that number. You can submit the circuits in parallel. Pair each round
 with its counts and pass the pairs to the fit in any order. The deepest circuit
 and the classical likelihood search both grow exponentially with the number of
-rounds.
+rounds. With all 31 rounds and a mix of good and bad outcomes, the fit searches
+more than two billion intervals. For a cheaper fit on saved counts, select the
+pairs with round indices from zero through a smaller final index.
 
 A short schedule can leave the probability ambiguous even with unlimited shots.
 For example, $\sin^2(\pi/30)$ and $\sin^2(11\pi/30)$ give identical measurement
