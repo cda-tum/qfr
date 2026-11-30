@@ -25,7 +25,6 @@
 #include "mlir/IR/DialectRegistry.h"
 #include "mlir/IR/MLIRContext.h"
 #include "mlir/Parser/Parser.h"
-#include "mlir/Pass/PassManager.h"
 #include "mlir/Support/LogicalResult.h"
 
 #include <string>
@@ -57,7 +56,8 @@ measure q[2] -> b[0]; measure q[2] -> a[0];
 )",
                                                  &context);
   ASSERT_TRUE(program);
-  auto emitted = mlir::qc::translateQCToOpenQASM2(std::move(program));
+  auto emitted =
+      mlir::qc::emitOpenQASM(*program, mlir::ProgramFormat::OpenQASM2);
   ASSERT_TRUE(mlir::succeeded(emitted));
   EXPECT_TRUE(emitted->starts_with("OPENQASM 2.0;"));
   EXPECT_NE(emitted->find("qreg q[3];"), std::string::npos);
@@ -67,12 +67,29 @@ measure q[2] -> b[0]; measure q[2] -> a[0];
   EXPECT_TRUE(mlir::qc::translateOpenQASMToQC(*emitted, &context));
 }
 
+TEST_F(OpenQASM2EmissionTest, DiscardsThePhaseOfAnImplicitEntryPoint) {
+  auto program = mlir::parseSourceString<mlir::ModuleOp>(R"(
+    module {
+      func.func @main() {
+        %angle = arith.constant 0.42 : f64
+        qc.gphase(%angle)
+        return
+      }
+    })",
+                                                         &context);
+  ASSERT_TRUE(program);
+  auto source = mlir::qc::translateQCToOpenQASM2(std::move(program));
+  ASSERT_TRUE(mlir::succeeded(source));
+  EXPECT_EQ(source->find("gphase"), std::string::npos);
+}
+
 TEST_F(OpenQASM2EmissionTest, PreservesOpaqueSignature) {
   auto program = mlir::qc::translateOpenQASMToQC(
       "OPENQASM 2.0; opaque hop(theta) a,b; qreg q[2]; hop(0.125) q[1],q[0];",
       &context);
   ASSERT_TRUE(program);
-  auto emitted = mlir::qc::translateQCToOpenQASM2(std::move(program));
+  auto emitted =
+      mlir::qc::emitOpenQASM(*program, mlir::ProgramFormat::OpenQASM2);
   ASSERT_TRUE(mlir::succeeded(emitted));
   EXPECT_NE(emitted->find("opaque hop(p0) q0, q1;"), std::string::npos);
   EXPECT_NE(emitted->find("hop(0.125) q[1], q[0];"), std::string::npos);
@@ -83,7 +100,8 @@ TEST_F(OpenQASM2EmissionTest, AppliesVersion2SpellingToNames) {
   auto program = mlir::qc::translateOpenQASMToQC(
       "OPENQASM 3; qubit qα; reset qα;", &context);
   ASSERT_TRUE(program);
-  const auto source = mlir::qc::translateQCToOpenQASM2(std::move(program));
+  const auto source =
+      mlir::qc::emitOpenQASM(*program, mlir::ProgramFormat::OpenQASM2);
   ASSERT_TRUE(mlir::succeeded(source));
   EXPECT_EQ(source->find("qα"), std::string::npos);
   EXPECT_TRUE(mlir::qc::translateOpenQASMToQC(*source, &context));
@@ -91,7 +109,8 @@ TEST_F(OpenQASM2EmissionTest, AppliesVersion2SpellingToNames) {
   auto reg = mlir::qc::translateOpenQASMToQC(
       "OPENQASM 3; qubit[2] qα; reset qα;", &context);
   ASSERT_TRUE(reg);
-  EXPECT_TRUE(mlir::failed(mlir::qc::translateQCToOpenQASM2(std::move(reg))));
+  EXPECT_TRUE(mlir::failed(
+      mlir::qc::emitOpenQASM(*reg, mlir::ProgramFormat::OpenQASM2)));
   auto gate = mlir::parseSourceString<mlir::ModuleOp>(R"(
     module {
       func.func private @pulse(!qc.qubit) attributes {mqt.source_name = "pulseα"}
@@ -99,7 +118,8 @@ TEST_F(OpenQASM2EmissionTest, AppliesVersion2SpellingToNames) {
     })",
                                                       &context);
   ASSERT_TRUE(gate);
-  EXPECT_TRUE(mlir::failed(mlir::qc::translateQCToOpenQASM2(std::move(gate))));
+  EXPECT_TRUE(mlir::failed(
+      mlir::qc::emitOpenQASM(*gate, mlir::ProgramFormat::OpenQASM2)));
 }
 
 TEST_F(OpenQASM2EmissionTest,
@@ -111,8 +131,8 @@ TEST_F(OpenQASM2EmissionTest,
        }) {
     auto program = mlir::qc::translateOpenQASMToQC(source, &context);
     ASSERT_TRUE(program);
-    EXPECT_TRUE(
-        mlir::failed(mlir::qc::translateQCToOpenQASM2(std::move(program))));
+    EXPECT_TRUE(mlir::failed(
+        mlir::qc::emitOpenQASM(*program, mlir::ProgramFormat::OpenQASM2)));
   }
 }
 
@@ -127,7 +147,8 @@ if(c==2) x q;
 )",
                                                  &context);
   ASSERT_TRUE(program);
-  auto emitted = mlir::qc::translateQCToOpenQASM2(std::move(program));
+  auto emitted =
+      mlir::qc::emitOpenQASM(*program, mlir::ProgramFormat::OpenQASM2);
   ASSERT_TRUE(mlir::succeeded(emitted));
   EXPECT_NE(emitted->find("if (c == 0) measure q -> c;"), std::string::npos);
   EXPECT_NE(emitted->find("if (c == 2) reset q[0];"), std::string::npos);
@@ -151,10 +172,6 @@ measure r -> c;
 )",
                                                  &context);
   ASSERT_TRUE(program);
-  mlir::PassManager manager(&context);
-  manager.addPass(
-      mlir::qc::createPrepareOpenQASMExportPass(/*openqasm2=*/true));
-  ASSERT_TRUE(mlir::succeeded(manager.run(*program)));
   auto emitted = mlir::qc::translateQCToOpenQASM2(std::move(program));
   ASSERT_TRUE(mlir::succeeded(emitted));
   EXPECT_TRUE(mlir::qc::translateOpenQASMToQC(*emitted, &context));
@@ -166,7 +183,8 @@ TEST_F(OpenQASM2EmissionTest, PreservesUnsignedWideCondition) {
                                       "if(c==18446744073709551616) reset q;",
                                       &context);
   ASSERT_TRUE(program);
-  auto emitted = mlir::qc::translateQCToOpenQASM2(std::move(program));
+  auto emitted =
+      mlir::qc::emitOpenQASM(*program, mlir::ProgramFormat::OpenQASM2);
   ASSERT_TRUE(mlir::succeeded(emitted));
   EXPECT_NE(emitted->find("if (c == 18446744073709551616) reset q[0];"),
             std::string::npos);
@@ -198,8 +216,8 @@ module {
                                           diagnostics += diagnostic.str();
                                           return mlir::success();
                                         });
-  EXPECT_TRUE(
-      mlir::failed(mlir::qc::translateQCToOpenQASM2(std::move(program))));
+  EXPECT_TRUE(mlir::failed(
+      mlir::qc::emitOpenQASM(*program, mlir::ProgramFormat::OpenQASM2)));
   EXPECT_NE(diagnostics.find("stale register value"), std::string::npos);
 }
 
@@ -220,8 +238,8 @@ module {
 )",
                                                          &context);
   ASSERT_TRUE(program);
-  EXPECT_TRUE(
-      mlir::failed(mlir::qc::translateQCToOpenQASM2(std::move(program))));
+  EXPECT_TRUE(mlir::failed(
+      mlir::qc::emitOpenQASM(*program, mlir::ProgramFormat::OpenQASM2)));
 }
 
 } // namespace

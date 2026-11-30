@@ -73,6 +73,14 @@ void MQTDialect::initialize() {
 #define GET_ATTRDEF_CLASSES
 #include "mqt/Dialect/MQT/IR/MQTAttributes.cpp.inc"
 
+func::FuncOp mlir::mqt::getEntryPointOrSingleFunction(ModuleOp moduleOp) {
+  if (auto entry = getEntryPoint(moduleOp)) {
+    return entry;
+  }
+  auto functions = moduleOp.getOps<func::FuncOp>();
+  return llvm::hasSingleElement(functions) ? *functions.begin() : nullptr;
+}
+
 LogicalResult mlir::mqt::verifyQuantumAllocations(ModuleOp moduleOp) {
   auto entryPoint = getEntryPoint(moduleOp);
   Block* entryBlock = entryPoint && !entryPoint.isExternal()

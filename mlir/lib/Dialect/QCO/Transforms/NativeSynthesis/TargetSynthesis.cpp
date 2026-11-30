@@ -1780,10 +1780,17 @@ std::unique_ptr<Pass> createFuseTwoQubitGates(const CompilerTarget& target) {
 }
 
 void populateTargetNativeSynthesisPipeline(OpPassManager& pm) {
+  populateTargetNativeSynthesisPipeline(pm, /*preserveRegionValues=*/false);
+}
+
+void populateTargetNativeSynthesisPipeline(OpPassManager& pm,
+                                           bool preserveRegionValues) {
   pm.addPass(createCanonicalizerPass());
   // Reuse unchanged classical reads before native synthesis splits their uses.
   pm.addPass(createCSEPass());
-  pm.addPass(mqt::createRemoveDeadValues());
+  if (!preserveRegionValues) {
+    pm.addPass(mqt::createRemoveDeadValues());
+  }
   pm.addPass(createTargetNativeSynthesis());
   pm.addPass(createCSEPass());
   pm.addPass(createVerifyTargetConformance());

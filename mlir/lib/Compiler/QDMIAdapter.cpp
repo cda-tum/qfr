@@ -20,6 +20,7 @@
 #include "mqt/Dialect/QIR/QIRDefinitions.h"
 #include "mqt/Dialect/QIR/Utils/QIRUtils.h"
 #include "mqt/Support/Passes.h"
+#include "mqt/Target/OpenQASM/TranslateQCToOpenQASM.h"
 #include "qdmi/QDMI.hpp"
 
 #include "ActionTrace.h"
@@ -28,6 +29,7 @@
 #include "TerminalReadout.h"
 
 #include "mlir/IR/PatternMatch.h"
+#include "mlir/Pass/PassManager.h"
 #include "mlir/Support/LLVM.h"
 
 #include "llvm/ADT/ArrayRef.h"
@@ -1089,11 +1091,24 @@ CompiledProgram::serializeAttached(QCProgram program,
   if (!format) {
     return format.takeError();
   }
+  const auto output = environment.payloadSpecification().compilerOutput();
+  const bool openQASM =
+      output == ProgramFormat::OpenQASM2 || output == ProgramFormat::OpenQASM3;
   const auto context = program.context();
   CompilerDiagnostics diagnostics(context.get());
   // Native cleanup preserves physical site IDs and their recorded layout.
-  if (failed(runWithPassManager(program.module(), populateQCCleanupPipeline,
-                                "failed to clean up native QC", options,
+  const auto prepare = [&](OpPassManager& pm) {
+    if (!openQASM) {
+      populateQCCleanupPipeline(pm);
+      return;
+    }
+    if (output == ProgramFormat::OpenQASM3) {
+      pm.addPass(mqt::createSimplifyClassicalControl());
+    }
+    populateCompiledOpenQASMExportPipeline(pm, *output, *context);
+  };
+  if (failed(runWithPassManager(program.module(), prepare,
+                                "failed to prepare native QC", options,
                                 true))) {
     return diagnostics.takeError(
         std::make_error_code(std::errc::invalid_argument));
@@ -1140,17 +1155,20 @@ CompiledProgram::serializeAttached(QCProgram program,
     return CompiledProgram(environment, std::move(*payload), *format,
                            std::move(layout), resultWidth);
   }
-  // qdmiFormatForPayload accepted the format, so the compiler emits it.
-  auto exported = exportQCProgram(
-      std::move(program), *environment.payloadSpecification().compilerOutput(),
-      options);
-  if (failed(exported)) {
-    return diagnostics.takeError(
-        std::make_error_code(std::errc::invalid_argument));
-  }
   Expected<std::string> payload = [&]() -> Expected<std::string> {
-    if (auto* qasm = std::get_if<OpenQASMProgram>(&*exported)) {
-      return std::move(*qasm).intoSource();
+    if (openQASM) {
+      auto source = qc::emitOpenQASM(program.module(), *output);
+      if (succeeded(source)) {
+        return std::move(*source);
+      }
+      return diagnostics.takeError(
+          std::make_error_code(std::errc::invalid_argument));
+    }
+    // qdmiFormatForPayload accepted the format, so the compiler emits it.
+    auto exported = exportQCProgram(std::move(program), *output, options);
+    if (failed(exported)) {
+      return diagnostics.takeError(
+          std::make_error_code(std::errc::invalid_argument));
     }
     if (auto* json = std::get_if<IQMJSONProgram>(&*exported)) {
       return std::move(*json).intoSource();

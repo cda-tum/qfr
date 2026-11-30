@@ -136,6 +136,16 @@ void populateDefaultQCOOptimizationPipeline(OpPassManager& pm) {
   pm.addPass(mqt::createRemoveUnusedQubits());
 }
 
+void populateOpenQASM2PreparationPipeline(OpPassManager& pm,
+                                          mqt::PayloadSpecAttr payload) {
+  qco::UnrollLoopsForPayloadOptions options;
+  llvm::raw_string_ostream stream(options.payloadSpec);
+  stream << payload;
+  pm.addPass(qco::createUnrollLoopsForPayload(options));
+  pm.addPass(mqt::createUnrollModifiers());
+  pm.addPass(mqt::createLowerQuantumModifiers());
+}
+
 void populateQIRPreparationPipeline(OpPassManager& pm,
                                     mqt::PayloadSpecAttr payload) {
   pm.addPass(createInlinerPass({}, [](OpPassManager&) {}));
@@ -320,14 +330,18 @@ LogicalResult runWithCompilationOptions(PassManager& pm, ModuleOp moduleOp,
   return pm.run(moduleOp);
 }
 
-void populateQCStructuralCleanupPipeline(OpPassManager& pm) {
-  pm.addPass(mqt::createNormalizeGlobalPhases());
+void populateQCResourceCleanupPipeline(OpPassManager& pm) {
   pm.addPass(createCanonicalizerPass(GreedyRewriteConfig{}
                                          .enableCSEBetweenIterations()
                                          .setUseTopDownTraversal()));
   pm.addPass(mqt::createRemoveUnusedQubits());
   pm.addPass(qc::createShrinkQubitRegistersPass());
   pm.addPass(createSymbolDCEPass());
+}
+
+void populateQCStructuralCleanupPipeline(OpPassManager& pm) {
+  pm.addPass(mqt::createNormalizeGlobalPhases());
+  populateQCResourceCleanupPipeline(pm);
 }
 
 void populateQCExportPipeline(OpPassManager& pm) {

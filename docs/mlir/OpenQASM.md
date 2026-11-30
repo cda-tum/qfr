@@ -334,27 +334,23 @@ remains a one-element qubit register.
 
 ## Export OpenQASM
 
-The exporter prints validated QC and SCF operations. It writes to the requested
-stream only after preparing the complete source.
-
-The translator does not rewrite its input. Calls must target gate definitions or
-receiver-defined gates. The `mqt-prepare-openqasm-export` pass inlines other
-functions and folds array views into their accesses; the compiler API below runs
-it for you. To use the translation API with an owned MLIR module, prepare the
-module first:
+Use `translateQCToOpenQASM3` or `translateQCToOpenQASM2` to prepare and
+translate an owned QC module. Both functions consume the module. When building a
+compiler pipeline, add preparation to your pass manager and use `emitOpenQASM`
+to read the prepared module. You can emit it repeatedly, and the stream receives
+output only after emission succeeds.
 
 ```cpp
 #include "mqt/Target/OpenQASM/TranslateQCToOpenQASM.h"
+#include "mlir/Pass/PassManager.h"
 
+auto format = mlir::ProgramFormat::OpenQASM3;
 mlir::PassManager pm(moduleOp->getContext());
-pm.addPass(mlir::qc::createPrepareOpenQASMExportPass(/*openqasm2=*/false));
+mlir::populateOpenQASMExportPipeline(pm, format, *moduleOp->getContext());
 if (mlir::failed(pm.run(*moduleOp))) {
-  // An MLIR diagnostic describes the failure.
+  return mlir::failure();
 }
-auto source = mlir::qc::translateQCToOpenQASM3(std::move(moduleOp));
-if (mlir::failed(source)) {
-  // An MLIR diagnostic describes the unsupported operation.
-}
+return mlir::qc::emitOpenQASM(*moduleOp, format, output);
 ```
 
 The compiler API consumes its input and returns an owned textual program. Copy
@@ -392,15 +388,12 @@ mqt-core compile input.qasm --emit=openqasm3
 mqt-core compile input.qasm --emit=openqasm3 -o optimized.qasm
 ```
 
-The compiler-pipeline path performs target compilation when requested, runs the
-QCO optimization pipeline, converts back to QC, and then exports and removes
-idle qubits. Calling {py:meth}`~mqt.core.mlir.QCProgram.to_openqasm3` or
-{code}`mlir::QCProgram::intoOpenQASM3` runs only the shared export preparation:
-it promotes eligible classical storage to SSA values, inlines helper functions,
-and folds array views, preserving qubits and registers. Both paths consume the
-input, including on failure. In Python, set `copy=True` to preserve it. The
-low-level translation API also consumes its module; only the output stream is
-unchanged on failure.
+The compiler pipeline optimizes QCO or compiles it for the requested target,
+converts it back to QC, and removes idle resources before emission. Direct
+export preserves qubits and registers. Both paths promote eligible classical
+storage, inline functions that cannot be represented as gates, and fold array
+views into their accesses. In Python, pass `copy=True` to direct export when the
+input program is needed again.
 
 Use `to_openqasm2()`, `OutputFormat.OPENQASM2`, or `--emit=openqasm2` for
 OpenQASM 2 output. Defined gates are inlined; receiver-defined gates use
@@ -417,15 +410,15 @@ lower indices. A conditional measurement that overwrites its selector must fit a
 single output statement, including a complete emitted `qreg` for a
 whole-register measurement.
 
-Both export paths lower bounded constant loops and quantum modifiers using the
-existing compiler passes. Export diagnoses unsupported remaining gates and
-modifiers. Other runtime control flow and classical assignments cannot be
-represented. A conditional block can contain multiple statements only while the
-condition register remains unchanged; its final statement may overwrite that
-register. OpenQASM 2 export discards program-wide global phase after
-normalization while preserving relative phase under controls. The exported U
-decomposition uses `u1`, `ry`, and `u1` to avoid differing `U` phase conventions
-across consumers.
+OpenQASM 2 preparation inlines helpers before unrolling bounded loops, so a
+constant argument at the call site can supply a loop bound. It also lowers
+quantum modifiers. Export diagnoses unsupported remaining gates and modifiers.
+Other runtime control flow and classical assignments cannot be represented. A
+conditional block can contain multiple statements only while the condition
+register remains unchanged; its final statement may overwrite that register.
+OpenQASM 2 export discards program-wide global phase after normalization while
+preserving relative phase under controls. The exported U decomposition uses
+`u1`, `ry`, and `u1` to avoid differing `U` phase conventions across consumers.
 
 The remaining output details below describe OpenQASM 3.
 

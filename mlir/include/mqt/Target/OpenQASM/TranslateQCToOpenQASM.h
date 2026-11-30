@@ -10,6 +10,8 @@
 
 #pragma once
 
+#include "mqt/Compiler/ProgramFormat.h"
+
 #include "mlir/IR/OwningOpRef.h"
 #include "mlir/Support/LLVM.h"
 
@@ -21,8 +23,16 @@ class raw_ostream;
 } // namespace llvm
 
 namespace mlir {
+class MLIRContext;
 class ModuleOp;
+class OpPassManager;
 class Pass;
+
+/// Add resource-preserving preparation for OpenQASM 2 or 3 to a caller's
+/// pipeline. Supply the selected OpenQASM format and the input module's
+/// context.
+void populateOpenQASMExportPipeline(OpPassManager& pm, ProgramFormat output,
+                                    MLIRContext& context);
 
 namespace qc {
 
@@ -38,40 +48,33 @@ createPrepareOpenQASMExportPass(bool openqasm2);
 /// Register `mqt-prepare-openqasm-export` for textual pipelines.
 void registerPrepareOpenQASMExportPass();
 
-/// Consume a verified QC module and translate it to portable OpenQASM.
+/// Write OpenQASM 2 or 3 from a prepared QC module.
 ///
-/// An attached `mqt.target_env` selects native gate names and payload limits.
-/// If the target drops global phases, translation discards the entry-point
-/// phase and omits native alias phase corrections there.
-///
-/// Only builds with assertions verify the module again; programs and pass
-/// pipelines already guarantee valid IR.
-///
-/// Calls must target gate definitions or external gates;
-/// createPrepareOpenQASMExportPass inlines other functions. Gate definitions
-/// and supported structured control flow are preserved. Static sites use
-/// physical references. The module is consumed even on failure. Translation is
-/// buffered: the output stream is unchanged if the module cannot be
-/// translated.
+/// Emission borrows the module. An attached `mqt.target_env` selects native
+/// gate names, alias phase corrections, and payload limits. The output stream
+/// receives text only after emission succeeds.
+[[nodiscard]] LogicalResult emitOpenQASM(ModuleOp moduleOp,
+                                         ProgramFormat format,
+                                         llvm::raw_ostream& output);
+
+/// Return the source for a prepared QC module.
+[[nodiscard]] FailureOr<std::string> emitOpenQASM(ModuleOp moduleOp,
+                                                  ProgramFormat format);
+
+/// Consume a QC module, prepare it for OpenQASM 3, and write the source.
 LogicalResult translateQCToOpenQASM3(OwningOpRef<ModuleOp> moduleOp,
                                      llvm::raw_ostream& output);
 
-/// Consume a QC module and translate it to an owned OpenQASM source string.
+/// Consume a QC module and return the OpenQASM 3 source.
 FailureOr<std::string> translateQCToOpenQASM3(OwningOpRef<ModuleOp> moduleOp);
 
-/// Consume a verified QC module and emit OpenQASM 2 with bound parameters.
-///
-/// Prepare the module with `createPrepareOpenQASMExportPass(true)` and lower
-/// loops and modifiers first. Measurements must write output registers.
-/// Register-equality conditions are supported; other control flow, classical
-/// assignments, and residual modifiers are rejected. Translation does not
-/// compile or change device qubit indices.
+/// Consume a QC module and return OpenQASM 2 with bound parameters.
 FailureOr<std::string> translateQCToOpenQASM2(OwningOpRef<ModuleOp> moduleOp);
-FailureOr<std::string> translateQCToOpenQASM2(ModuleOp) = delete;
 
 // OwningOpRef implicitly accepts borrowed handles; reject accidental ownership.
 LogicalResult translateQCToOpenQASM3(ModuleOp, llvm::raw_ostream&) = delete;
 FailureOr<std::string> translateQCToOpenQASM3(ModuleOp) = delete;
+FailureOr<std::string> translateQCToOpenQASM2(ModuleOp) = delete;
 
 } // namespace qc
 } // namespace mlir

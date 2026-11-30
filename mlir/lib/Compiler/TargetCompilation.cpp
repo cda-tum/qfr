@@ -15,6 +15,7 @@
 #include "mqt/Compiler/TargetEnvironment.h"
 #include "mqt/Dialect/MQT/IR/MQTAttributes.h"
 #include "mqt/Dialect/MQT/IR/MQTDialect.h"
+#include "mqt/Dialect/MQT/IR/PayloadVersion.h"
 #include "mqt/Dialect/MQT/IR/QubitLayout.h"
 #include "mqt/Dialect/MQT/Transforms/Passes.h"
 #include "mqt/Dialect/QCO/IR/QCOOps.h"
@@ -24,6 +25,7 @@
 #include "mqt/Dialect/QTensor/IR/QTensorOps.h"
 #include "mqt/Dialect/QTensor/Transforms/Passes.h"
 #include "mqt/Support/Passes.h"
+#include "mqt/Target/OpenQASM/TranslateQCToOpenQASM.h"
 
 #include "ResonatorRouting.h"
 
@@ -321,6 +323,12 @@ static void populateTargetPreparationCleanup(OpPassManager& pm) {
   populateQCOCleanupPipeline(pm, /*removeUnusedValues=*/false);
 }
 
+static void populateTargetPayloadSynthesisPipeline(OpPassManager& pm,
+                                                   StringRef payloadFormat) {
+  qco::populateTargetNativeSynthesisPipeline(
+      pm, /*preserveRegionValues=*/payloadFormat == mqt::OPENQASM_FORMAT_ID);
+}
+
 namespace {
 
 enum class TargetSource : uint8_t { Explicit, Attached };
@@ -535,7 +543,12 @@ protected:
     const auto environment =
         moduleOp->getAttrOfType<mqt::TargetEnvAttr>(mqt::TargetEnvAttr::name);
     OpPassManager pm(ModuleOp::getOperationName());
-    qco::populateTargetNativeSynthesisPipeline(pm);
+    const auto format = environment ? environment.getPayloadSpecification()
+                                          .getFormat()
+                                          .getId()
+                                          .getValue()
+                                    : StringRef();
+    populateTargetPayloadSynthesisPipeline(pm, format);
     if (failed(runPipeline(pm, moduleOp))) {
       signalPassFailure();
       return;
@@ -624,7 +637,8 @@ static void populateTargetCompilationPipeline(
   case CompilerTarget::Connectivity::Kind::AllToAll:
     break;
   }
-  qco::populateTargetNativeSynthesisPipeline(pm);
+  populateTargetPayloadSynthesisPipeline(
+      pm, environment.payloadSpecification().format().id);
 }
 
 static void populateTargetSynthesisPipeline(
@@ -646,7 +660,8 @@ static void populateTargetSynthesisPipeline(
     pm.addPass(qco::createFuseSingleQubitUnitaryRuns(target));
   }
   pm.addPass(mqt::createUnrollModifiers());
-  qco::populateTargetNativeSynthesisPipeline(pm);
+  populateTargetPayloadSynthesisPipeline(
+      pm, environment.payloadSpecification().format().id);
 }
 
 void populateTargetCompilationPipeline(OpPassManager& pm,
@@ -704,7 +719,7 @@ public:
             2, CompilerTarget::Connectivity::fromCouplings({{0, 1}}),
             CompilerTarget::NativeOperations::unrestricted())),
         llvm::cantFail(
-            PayloadSpecification::forProgramFormat(ProgramFormat::OpenQASM3)));
+            PayloadSpecification::forProgramFormat(ProgramFormat::QIRBase)));
     OpPassManager pm(ModuleOp::getOperationName());
     populateTargetCompilationPipeline(pm, environment);
     populateTargetSynthesisPipeline(pm, environment);
@@ -785,6 +800,7 @@ void registerTargetCompilationPasses() {
     PassRegistration<FinalizeStagedTargetCompilationPass>();
     PassRegistration<CompileForTargetPass>();
     registerPass(createLowerResonatorCZPass);
+    qc::registerPrepareOpenQASMExportPass();
     return true;
   }();
   static_cast<void>(REGISTERED);

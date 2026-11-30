@@ -442,7 +442,11 @@ struct NormalizeGlobalPhases final
 
 protected:
   void runOnOperation() override {
-    if (failed(normalizeGlobalPhases(getOperation()))) {
+    IRRewriter rewriter(&getContext());
+    auto moduleOp = getOperation();
+    auto entry =
+        dropEntryPhase ? getEntryPointOrSingleFunction(moduleOp) : nullptr;
+    if (failed(GlobalPhaseNormalizer(rewriter, entry).run(moduleOp))) {
       signalPassFailure();
     }
   }

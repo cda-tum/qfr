@@ -113,6 +113,9 @@ runPassPipeline(mlir::ModuleOp moduleOp, mlir::StringRef pipeline,
 /// dead-value removal.
 void populateQCCleanupPipeline(mlir::OpPassManager& pm);
 
+/// Canonicalize QC and remove unused qubits and symbols.
+void populateQCResourceCleanupPipeline(mlir::OpPassManager& pm);
+
 /// Normalize phases, canonicalize QC, and remove unused qubits and symbols.
 void populateQCStructuralCleanupPipeline(mlir::OpPassManager& pm);
 
@@ -122,6 +125,10 @@ void populateQCStructuralCleanupPipeline(mlir::OpPassManager& pm);
 /// Source formats cannot represent the poison backedge values introduced by
 /// RemoveDeadValues, even when those edges are unreachable.
 void populateQCExportPipeline(mlir::OpPassManager& pm);
+
+/// Lower bounded loops and quantum modifiers for flat OpenQASM 2 output.
+void populateOpenQASM2PreparationPipeline(mlir::OpPassManager& pm,
+                                          mlir::mqt::PayloadSpecAttr payload);
 
 /// Populate a QCO-oriented cleanup pipeline on the given pass manager.
 ///

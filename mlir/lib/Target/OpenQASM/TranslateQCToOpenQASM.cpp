@@ -18,9 +18,7 @@
 #include "mqt/Dialect/MQT/IR/MQTAttributes.h"
 #include "mqt/Dialect/MQT/IR/MQTDialect.h"
 #include "mqt/Dialect/MQT/IR/PayloadVersion.h"
-#include "mqt/Dialect/MQT/Transforms/GlobalPhaseNormalization.h"
 #include "mqt/Dialect/MQT/Transforms/LegalizePayloadControlFlow.h"
-#include "mqt/Dialect/MQT/Transforms/Passes.h"
 #include "mqt/Dialect/MQT/Utils/ConstantFolding.h"
 #include "mqt/Dialect/MQT/Utils/DelayUnit.h"
 #include "mqt/Dialect/MQT/Utils/Modifiers.h"
@@ -34,22 +32,17 @@
 #include "mqt/Target/OpenQASM/Frontend.h"
 #include "mqt/Target/OpenQASM/GateCatalog.h"
 
+#include "OpenQASMFunctions.h"
+
 #include "mlir/Analysis/CallGraph.h"
 #include "mlir/Analysis/DataFlow/ConstantPropagationAnalysis.h"
 #include "mlir/Analysis/DataFlow/DeadCodeAnalysis.h"
 #include "mlir/Analysis/DataFlow/IntegerRangeAnalysis.h"
 #include "mlir/Analysis/DataFlowFramework.h"
-#include "mlir/Conversion/AffineToStandard/AffineToStandard.h"
-#include "mlir/Dialect/Affine/IR/AffineOps.h"
-#include "mlir/Dialect/Affine/Transforms/Transforms.h"
 #include "mlir/Dialect/Arith/IR/Arith.h"
 #include "mlir/Dialect/Bufferization/IR/Bufferization.h"
-#include "mlir/Dialect/Func/Extensions/InlinerExtension.h"
 #include "mlir/Dialect/Func/IR/FuncOps.h"
-#include "mlir/Dialect/LLVMIR/Transforms/InlinerInterfaceImpl.h"
 #include "mlir/Dialect/MemRef/IR/MemRef.h"
-#include "mlir/Dialect/MemRef/Transforms/ComposeSubView.h"
-#include "mlir/Dialect/MemRef/Transforms/Transforms.h"
 #include "mlir/Dialect/SCF/IR/SCF.h"
 #include "mlir/Dialect/Tensor/IR/Tensor.h"
 #include "mlir/Dialect/UB/IR/UBOps.h"
@@ -59,29 +52,20 @@
 #include "mlir/IR/BuiltinOps.h"
 #include "mlir/IR/BuiltinTypes.h"
 #include "mlir/IR/Diagnostics.h"
-#include "mlir/IR/DialectRegistry.h"
 #include "mlir/IR/Dominance.h"
 #include "mlir/IR/Location.h"
 #include "mlir/IR/Operation.h"
-#include "mlir/IR/PatternMatch.h"
 #include "mlir/IR/SymbolTable.h"
 #include "mlir/IR/Value.h"
 #include "mlir/IR/Verifier.h"
 #include "mlir/IR/Visitors.h"
+#include "mlir/Interfaces/CallInterfaces.h"
 #include "mlir/Interfaces/InferIntRangeInterface.h"
 #include "mlir/Interfaces/SideEffectInterfaces.h"
 #include "mlir/Interfaces/ValueBoundsOpInterface.h"
-#include "mlir/Interfaces/ViewLikeInterface.h"
-#include "mlir/Pass/Pass.h"
-#include "mlir/Pass/PassManager.h"
-#include "mlir/Pass/PassRegistry.h"
 #include "mlir/Support/IndentedOstream.h"
 #include "mlir/Support/LLVM.h"
 #include "mlir/Support/WalkResult.h"
-#include "mlir/Transforms/DialectConversion.h"
-#include "mlir/Transforms/GreedyPatternRewriteDriver.h"
-#include "mlir/Transforms/Inliner.h"
-#include "mlir/Transforms/RegionUtils.h"
 
 #include "llvm/ADT/APInt.h"
 #include "llvm/ADT/DenseMap.h"
@@ -97,6 +81,7 @@
 #include "llvm/ADT/StringMap.h"
 #include "llvm/ADT/StringSet.h"
 #include "llvm/ADT/StringSwitch.h"
+#include "llvm/Support/MathExtras.h"
 #include "llvm/Support/SaveAndRestore.h"
 #include "llvm/Support/raw_ostream.h"
 
@@ -168,6 +153,25 @@ struct GateCall {
   return getConstantIntValue(value);
 }
 
+[[nodiscard]] static LogicalResult fail(Operation* operation,
+                                        const Twine& message) {
+  operation->emitError() << "OpenQASM emission error: " << message
+                         << " (operation " << operation->getName() << ")";
+  return failure();
+}
+
+FailureOr<func::FuncOp> detail::findEntryFunction(ModuleOp moduleOp) {
+  auto entry = mqt::getEntryPointOrSingleFunction(moduleOp);
+  if (!entry) {
+    return fail(moduleOp,
+                "expected one mqt.entry_point in a multi-function module");
+  }
+  if (entry.isExternal() || entry.getBody().getBlocks().size() != 1) {
+    return fail(entry, "expected one defined function with one entry block");
+  }
+  return entry;
+}
+
 namespace {
 
 class OpenQASMEmitter {
@@ -211,81 +215,10 @@ public:
                 .wasInterrupted();
   }
 
-  /// Return the gate definitions reachable from @p entry, callees first.
-  ///
-  /// Other called functions must be inlined. OpenQASM 2 output has no gate
-  /// definitions.
-  [[nodiscard]] static FailureOr<SmallVector<func::FuncOp>>
-  findGateFunctions(const CallGraph& callGraph, func::FuncOp entry,
-                    bool version2) {
-    SmallVector<func::FuncOp> result;
-    DenseSet<CallGraphNode*> gates;
-    for (auto component =
-             llvm::scc_iterator<CallGraphNode*,
-                                llvm::GraphTraits<const CallGraphNode*>>::
-                 begin(callGraph.lookupNode(&entry.getBody()));
-         !component.isAtEnd(); ++component) {
-      auto* node = component->front();
-      if (node->isExternal()) {
-        continue;
-      }
-      auto* current = node->getCallableRegion()->getParentOp();
-      if (component.hasCycle()) {
-        return fail(current, "recursive gate function calls are not supported");
-      }
-      if (current == entry) {
-        continue;
-      }
-      auto gate = dyn_cast<func::FuncOp>(current);
-      if (!gate) {
-        return fail(current, "gate calls must target func.func definitions");
-      }
-      if (!version2 && gate.isPrivate() && !gate.isExternal() &&
-          gate.getBody().hasOneBlock() && hasGateSignature(gate) &&
-          hasGateBody(gate) &&
-          llvm::all_of(*node, [&](const CallGraphNode::Edge& edge) {
-            return gates.contains(edge.getTarget());
-          })) {
-        gates.insert(node);
-        result.push_back(gate);
-      }
-    }
-    return result;
-  }
-
-  /// Return the function that OpenQASM translation exports as the program.
-  [[nodiscard]] static FailureOr<func::FuncOp>
-  findEntryFunction(ModuleOp moduleOp) {
-    auto entry = mqt::getEntryPoint(moduleOp);
-    if (entry == nullptr) {
-      auto functions = moduleOp.getOps<func::FuncOp>();
-      if (!llvm::hasSingleElement(functions)) {
-        return fail(moduleOp,
-                    "expected one mqt.entry_point in a multi-function module");
-      }
-      entry = *functions.begin();
-    }
-    if (entry.isExternal() || entry.getBody().getBlocks().size() != 1) {
-      return fail(entry, "expected one defined function with one entry block");
-    }
-    return entry;
-  }
-
   [[nodiscard]] LogicalResult emit(llvm::raw_ostream& sourceStream) {
     assert(succeeded(verify(moduleOp)) && "OpenQASM export requires valid IR");
     if (failed(preflight())) {
       return failure();
-    }
-    if (version2_) {
-      IRRewriter rewriter(moduleOp.getContext());
-      if (failed(mqt::normalizeAndDropEntryPhase(moduleOp, rewriter))) {
-        return failure();
-      }
-    } else if (dropGlobalPhases_) {
-      IRRewriter rewriter(moduleOp.getContext());
-      mqt::dropGlobalPhases(moduleOp, rewriter);
-      // A discarded phase can leave an otherwise unexportable calculation.
-      eliminateTriviallyDeadOps(rewriter, function.getBody());
     }
     if (failed(collectProgramShape())) {
       return failure();
@@ -574,6 +507,10 @@ private:
   /// contract. Keep temporary storage when a sequence cannot be proven
   /// complete.
   void collectArrayAssignments() {
+    auto allocations = function.getBody().front().getOps<memref::AllocaOp>();
+    if (allocations.empty()) {
+      return;
+    }
     const auto slice = [](Value value) {
       if (auto view = value.getDefiningOp<memref::SubViewOp>()) {
         return HyperrectangularSlice(view);
@@ -621,10 +558,20 @@ private:
         const auto extent = getConstantIntValue(size);
         const auto end = getConstantIntValue(limit);
         if (start && extent && end) {
-          return *start + *extent == *end;
+          int64_t sum = 0;
+          return !llvm::AddOverflow(*start, *extent, sum) && sum == *end;
         }
         if (start == 0) {
           return isEqualConstantIntOrValue(size, limit);
+        }
+        auto limitValue = dyn_cast_if_present<Value>(limit);
+        auto sum =
+            limitValue ? limitValue.getDefiningOp<arith::AddIOp>() : nullptr;
+        if (sum && ((isEqualConstantIntOrValue(sum.getLhs(), offset) &&
+                     isEqualConstantIntOrValue(sum.getRhs(), size)) ||
+                    (isEqualConstantIntOrValue(sum.getRhs(), offset) &&
+                     isEqualConstantIntOrValue(sum.getLhs(), size)))) {
+          return true;
         }
         auto value = dyn_cast_if_present<Value>(size);
         auto rest = value ? value.getDefiningOp<arith::SubIOp>() : nullptr;
@@ -681,7 +628,7 @@ private:
       return copies;
     };
     DenseSet<Value> neededSources;
-    for (auto alloc : function.getBody().front().getOps<memref::AllocaOp>()) {
+    for (auto alloc : allocations) {
       if (neededSources.contains(alloc)) {
         continue;
       }
@@ -760,13 +707,6 @@ private:
     });
   }
 
-  [[nodiscard]] static LogicalResult fail(Operation* operation,
-                                          const Twine& message) {
-    operation->emitError() << "OpenQASM emission error: " << message
-                           << " (operation " << operation->getName() << ")";
-    return failure();
-  }
-
   [[nodiscard]] static FailureOr<std::string>
   failExpression(Value value, const Twine& message) {
     emitError(value.getLoc()) << "OpenQASM emission error: " << message
@@ -811,18 +751,10 @@ private:
     return uniqueName("c", nextBit);
   }
 
-  [[nodiscard]] func::FuncOp resolveGateCallee(Operation* operation) {
-    FlatSymbolRefAttr callee;
-    if (auto call = dyn_cast<qc::CallOp>(operation)) {
-      callee = call.getCalleeAttr();
-    } else if (auto call = dyn_cast<func::CallOp>(operation)) {
-      callee = call.getCalleeAttr();
-    } else {
-      return nullptr;
-    }
-    auto target =
-        symbolTables_.lookupNearestSymbolFrom<func::FuncOp>(operation, callee);
-    return target != nullptr && gateNames_.contains(target) ? target : nullptr;
+  [[nodiscard]] func::FuncOp resolveCallee(Operation* operation) {
+    return dyn_cast_or_null<func::FuncOp>(
+        cast<CallOpInterface>(operation).resolveCallableInTable(
+            &symbolTables_));
   }
 
   [[nodiscard]] LogicalResult preflight() {
@@ -848,14 +780,16 @@ private:
         supportsDispatch = payload.supportsUnrestrictedMultiwayBranching();
       }
     }
-    auto entry = findEntryFunction(moduleOp);
+    auto entry = detail::findEntryFunction(moduleOp);
     if (failed(entry)) {
       return failure();
     }
     function = *entry;
     // External QC gate signatures denote operations supplied by the receiver.
+    bool hasOtherDefinition = false;
     for (auto declaration : moduleOp.getOps<func::FuncOp>()) {
       if (!declaration.isExternal()) {
+        hasOtherDefinition |= declaration != function;
         continue;
       }
       if (!declaration.isPrivate() || !hasGateSignature(declaration)) {
@@ -894,11 +828,14 @@ private:
       gateNames_.try_emplace(declaration, name.str());
       usedNames.insert(name);
     }
-    auto gates = findGateFunctions(CallGraph(moduleOp), function, version2_);
-    if (failed(gates)) {
-      return failure();
+    if (hasOtherDefinition) {
+      auto gates =
+          detail::findGateFunctions(CallGraph(moduleOp), function, version2_);
+      if (failed(gates)) {
+        return failure();
+      }
+      gateFunctions_ = std::move(gates->definitions);
     }
-    gateFunctions_ = std::move(*gates);
     for (const auto [index, argument] :
          llvm::enumerate(function.getArguments())) {
       const auto name = function.getArgAttrOfType<StringAttr>(
@@ -912,26 +849,7 @@ private:
       }
       valueNames.try_emplace(argument, name.str());
     }
-    const auto checkRegions = [&](func::FuncOp current) {
-      return current.walk([&](Operation* operation) {
-        for (Region& region : operation->getRegions()) {
-          if (!region.empty() && region.getBlocks().size() != 1) {
-            std::ignore =
-                fail(operation, "multi-block regions are not supported");
-            return WalkResult::interrupt();
-          }
-        }
-        return WalkResult::advance();
-      });
-    };
-    if (checkRegions(function).wasInterrupted()) {
-      return failure();
-    }
-
     for (auto current : gateFunctions_) {
-      if (checkRegions(current).wasInterrupted()) {
-        return failure();
-      }
       const auto requested = current.getName();
       const bool preserveName =
           isValidIdentifier(requested) &&
@@ -941,23 +859,37 @@ private:
                                           ? requested.str()
                                           : uniqueName("gate", nextHelper));
     }
-    const auto hasInvalidCall = [&](func::FuncOp current) {
+    const auto hasUnsupportedBody = [&](func::FuncOp current) {
       return current
           .walk([&](Operation* operation) {
-            if (isa<func::CallOp, qc::CallOp>(operation) &&
-                resolveGateCallee(operation) == nullptr) {
-              std::ignore =
-                  fail(operation, "call does not target an exportable gate "
-                                  "function; prepare the module with "
-                                  "mqt-prepare-openqasm-export");
-              return WalkResult::interrupt();
+            for (Region& region : operation->getRegions()) {
+              if (!region.empty() && !region.hasOneBlock()) {
+                std::ignore =
+                    fail(operation, "multi-block regions are not supported");
+                return WalkResult::interrupt();
+              }
+            }
+            if (isa<func::CallOp, qc::CallOp>(operation)) {
+              auto callee = resolveCallee(operation);
+              if (callee == current) {
+                std::ignore = fail(current, "recursive gate function calls "
+                                            "are not supported");
+                return WalkResult::interrupt();
+              }
+              if (!gateNames_.contains(callee)) {
+                std::ignore =
+                    fail(operation, "call does not target an exportable gate "
+                                    "function; prepare the module with "
+                                    "mqt-prepare-openqasm-export");
+                return WalkResult::interrupt();
+              }
             }
             return WalkResult::advance();
           })
           .wasInterrupted();
     };
-    if (hasInvalidCall(function) ||
-        llvm::any_of(gateFunctions_, hasInvalidCall)) {
+    if (hasUnsupportedBody(function) ||
+        llvm::any_of(gateFunctions_, hasUnsupportedBody)) {
       return failure();
     }
     for (Operation& operation : moduleOp.getBody()->getOperations()) {
@@ -3142,8 +3074,8 @@ private:
 
   [[nodiscard]] FailureOr<GateCall> emitFunctionCall(Operation* operation,
                                                      ValueRange operands) {
-    auto callee = resolveGateCallee(operation);
-    if (callee == nullptr) {
+    auto callee = resolveCallee(operation);
+    if (!gateNames_.contains(callee)) {
       return fail(operation, "call does not match an exportable gate function");
     }
 
@@ -3840,136 +3772,63 @@ private:
   }
 };
 
-class PrepareOpenQASMExportPass final
-    : public PassWrapper<PrepareOpenQASMExportPass, OperationPass<ModuleOp>> {
-public:
-  MLIR_DEFINE_EXPLICIT_INTERNAL_INLINE_TYPE_ID(PrepareOpenQASMExportPass)
-
-  PrepareOpenQASMExportPass() = default;
-  PrepareOpenQASMExportPass(const PrepareOpenQASMExportPass& other)
-      : PassWrapper(other) {}
-  explicit PrepareOpenQASMExportPass(bool openqasm2) { openqasm2_ = openqasm2; }
-
-  [[nodiscard]] StringRef getArgument() const override {
-    return "mqt-prepare-openqasm-export";
-  }
-  [[nodiscard]] StringRef getDescription() const override {
-    return "Inline helper functions and fold array views for OpenQASM export";
-  }
-
-  void getDependentDialects(DialectRegistry& registry) const override {
-    registry.insert<affine::AffineDialect, arith::ArithDialect,
-                    memref::MemRefDialect, scf::SCFDialect>();
-    func::registerInlinerExtension(registry);
-    LLVM::registerInlinerInterface(registry);
-  }
-
-protected:
-  void runOnOperation() override {
-    if (failed(inlineHelpers()) || failed(foldArrayViews())) {
-      signalPassFailure();
-    }
-  }
-
-private:
-  /// Inline every called function that cannot become a gate definition.
-  [[nodiscard]] LogicalResult inlineHelpers() {
-    auto moduleOp = getOperation();
-    // Skip building the call graph when no other function exists.
-    if (llvm::hasSingleElement(moduleOp.getOps<func::FuncOp>())) {
-      return success();
-    }
-    auto entry = OpenQASMEmitter::findEntryFunction(moduleOp);
-    if (failed(entry)) {
-      return failure();
-    }
-    auto& callGraph = getAnalysis<CallGraph>();
-    auto found =
-        OpenQASMEmitter::findGateFunctions(callGraph, *entry, openqasm2_);
-    if (failed(found)) {
-      return failure();
-    }
-    const DenseSet<Operation*> gates(found->begin(), found->end());
-    const InlinerConfig config;
-    Inliner inliner(
-        moduleOp, callGraph, *this, getAnalysisManager(),
-        [](Pass& pass, OpPassManager& pipeline, Operation* operation) {
-          return cast<PrepareOpenQASMExportPass>(pass).runPipeline(pipeline,
-                                                                   operation);
-        },
-        config,
-        [&](const Inliner::ResolvedCall& call) {
-          return !gates.contains(
-              call.targetNode->getCallableRegion()->getParentOp());
-        });
-    return inliner.doInlining();
-  }
-
-  /// Rewrite array accesses through views to the underlying allocations.
-  [[nodiscard]] LogicalResult foldArrayViews() {
-    auto moduleOp = getOperation();
-    const bool hasViews =
-        moduleOp
-            .walk([](Operation* op) {
-              return isa<ViewLikeOpInterface, memref::DimOp, memref::RankOp>(op)
-                         ? WalkResult::interrupt()
-                         : WalkResult::advance();
-            })
-            .wasInterrupted();
-    if (!hasViews) {
-      return success();
-    }
-    RewritePatternSet patterns(&getContext());
-    memref::populateComposeSubViewPatterns(patterns, &getContext());
-    memref::populateFoldMemRefAliasOpPatterns(patterns);
-    if (failed(applyPatternsGreedily(moduleOp, std::move(patterns)))) {
-      return moduleOp.emitError("array view folding did not converge");
-    }
-    // Lower the introduced affine index arithmetic like lower-affine, whose
-    // vector patterns cannot apply here and whose dependencies load vector.
-    RewritePatternSet lowering(&getContext());
-    populateAffineToStdConversionPatterns(lowering);
-    affine::populateAffineExpandIndexOpsPatterns(lowering);
-    ConversionTarget target(getContext());
-    target.addLegalDialect<arith::ArithDialect, memref::MemRefDialect,
-                           scf::SCFDialect>();
-    return applyPartialConversion(moduleOp, target, std::move(lowering));
-  }
-
-  Option<bool> openqasm2_{
-      *this, "openqasm2",
-      llvm::cl::desc("Inline all defined functions for OpenQASM 2"),
-      llvm::cl::init(false)};
-};
-
 } // namespace
 
-std::unique_ptr<Pass> createPrepareOpenQASMExportPass(bool openqasm2) {
-  return std::make_unique<PrepareOpenQASMExportPass>(openqasm2);
-}
-
-void registerPrepareOpenQASMExportPass() {
-  PassRegistration<PrepareOpenQASMExportPass>();
-}
-
-LogicalResult translateQCToOpenQASM3(OwningOpRef<ModuleOp> moduleOp,
-                                     llvm::raw_ostream& output) {
-  return OpenQASMEmitter(*moduleOp).emit(output);
-}
-
-FailureOr<std::string> translateQCToOpenQASM3(OwningOpRef<ModuleOp> moduleOp) {
-  std::string source;
-  llvm::raw_string_ostream stream(source);
-  if (failed(translateQCToOpenQASM3(std::move(moduleOp), stream))) {
-    return failure();
+FailureOr<detail::GateFunctions>
+detail::findGateFunctions(const CallGraph& callGraph, func::FuncOp entry,
+                          bool version2) {
+  GateFunctions result;
+  DenseSet<CallGraphNode*> gates;
+  for (auto component =
+           llvm::scc_iterator<CallGraphNode*,
+                              llvm::GraphTraits<const CallGraphNode*>>::
+               begin(callGraph.lookupNode(&entry.getBody()));
+       !component.isAtEnd(); ++component) {
+    auto* node = component->front();
+    if (node->isExternal()) {
+      continue;
+    }
+    auto* current = node->getCallableRegion()->getParentOp();
+    if (component.hasCycle()) {
+      return fail(current, "recursive gate function calls are not supported");
+    }
+    if (current == entry) {
+      continue;
+    }
+    auto gate = dyn_cast<func::FuncOp>(current);
+    if (!gate) {
+      return fail(current, "gate calls must target func.func definitions");
+    }
+    if (!version2 && gate.isPrivate() && !gate.isExternal() &&
+        gate.getBody().hasOneBlock() &&
+        OpenQASMEmitter::hasGateSignature(gate) &&
+        OpenQASMEmitter::hasGateBody(gate) &&
+        llvm::all_of(*node, [&](const CallGraphNode::Edge& edge) {
+          return gates.contains(edge.getTarget());
+        })) {
+      gates.insert(node);
+      result.definitions.push_back(gate);
+    } else {
+      result.needsInlining = true;
+    }
   }
-  return source;
+  return result;
 }
 
-FailureOr<std::string> translateQCToOpenQASM2(OwningOpRef<ModuleOp> moduleOp) {
+LogicalResult emitOpenQASM(ModuleOp moduleOp, ProgramFormat format,
+                           llvm::raw_ostream& output) {
+  if (format != ProgramFormat::OpenQASM2 &&
+      format != ProgramFormat::OpenQASM3) {
+    return moduleOp.emitError("expected an OpenQASM output format");
+  }
+  return OpenQASMEmitter(moduleOp, format == ProgramFormat::OpenQASM2)
+      .emit(output);
+}
+
+FailureOr<std::string> emitOpenQASM(ModuleOp moduleOp, ProgramFormat format) {
   std::string source;
   llvm::raw_string_ostream stream(source);
-  if (failed(OpenQASMEmitter(*moduleOp, true).emit(stream))) {
+  if (failed(emitOpenQASM(moduleOp, format, stream))) {
     return failure();
   }
   return source;

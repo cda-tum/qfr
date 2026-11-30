@@ -22,7 +22,6 @@
 #include "mqt/Dialect/MQT/IR/PayloadVersion.h"
 #include "mqt/Dialect/QCO/Utils/LinearityUtils.h"
 #include "mqt/Support/Passes.h"
-#include "mqt/Target/OpenQASM/TranslateQCToOpenQASM.h"
 #include "qdmi/QDMI.hpp"
 
 #include "NativeCommands.h"
@@ -319,7 +318,6 @@ int mqtCoreRunCompiler(int argc, char** argv, MQTQPYWriter qpyWriter) {
   registerJeffToQCO();
   registerQCOToJeff();
   registerQCToQIR();
-  qc::registerPrepareOpenQASMExportPass();
   registerAsmPrinterCLOptions();
   registerMLIRContextCLOptions();
   registerPassManagerCLOptions();

@@ -407,29 +407,26 @@ static QIRProfile qirProfile(ProgramFormat output) {
                                               : QIRProfile::Base;
 }
 
+void populateCompiledOpenQASMExportPipeline(OpPassManager& pm,
+                                            ProgramFormat output,
+                                            MLIRContext& context) {
+  populateOpenQASMExportPipeline(pm, output, context);
+  // OpenQASM 2 preparation also normalizes the global phase.
+  if (output == ProgramFormat::OpenQASM2) {
+    populateQCResourceCleanupPipeline(pm);
+  } else {
+    populateQCStructuralCleanupPipeline(pm);
+  }
+}
+
 /// Prepare compiled QC for the selected output format.
 static void populateExportPipeline(OpPassManager& pm, ProgramFormat output,
                                    MLIRContext& context) {
   switch (output) {
   case ProgramFormat::OpenQASM3:
-    pm.addPass(mqt::createPromoteClassicalMemory());
-    pm.addPass(qc::createPrepareOpenQASMExportPass(/*openqasm2=*/false));
+  case ProgramFormat::OpenQASM2:
+    populateOpenQASMExportPipeline(pm, output, context);
     return;
-  case ProgramFormat::OpenQASM2: {
-    // OpenQASM 2 has no loops or modifiers.
-    qco::UnrollLoopsForPayloadOptions unroll;
-    llvm::raw_string_ostream(unroll.payloadSpec)
-        << llvm::cantFail(
-               PayloadSpecification::forProgramFormat(ProgramFormat::OpenQASM2))
-               .materialize(context);
-    pm.addPass(mqt::createSimplifyClassicalControl());
-    pm.addPass(mqt::createPromoteClassicalMemory());
-    pm.addPass(qco::createUnrollLoopsForPayload(unroll));
-    pm.addPass(mqt::createUnrollModifiers());
-    pm.addPass(mqt::createLowerQuantumModifiers());
-    pm.addPass(qc::createPrepareOpenQASMExportPass(/*openqasm2=*/true));
-    return;
-  }
   case ProgramFormat::QIRBase:
   case ProgramFormat::QIRAdaptive:
   case ProgramFormat::IQMJSON: {
@@ -463,9 +460,7 @@ static FailureOr<CompilerProgram> finishExport(ProgramAccess::Storage storage,
     return CompilerProgram(QCProgram(std::move(storage)));
   case ProgramFormat::OpenQASM2:
   case ProgramFormat::OpenQASM3: {
-    auto source = output == ProgramFormat::OpenQASM2
-                      ? qc::translateQCToOpenQASM2(std::move(storage.mod))
-                      : qc::translateQCToOpenQASM3(std::move(storage.mod));
+    auto source = qc::emitOpenQASM(*storage.mod, output);
     if (failed(source)) {
       return failure();
     }
@@ -507,12 +502,16 @@ FailureOr<CompilerProgram> exportQCProgram(QCProgram qc, ProgramFormat output,
 ///
 /// A custom pipeline replaces the default optimizations. Its output is
 /// verified because it may not preserve QCO linearity.
+/// Source exporters require defined values on every syntactic loop edge.
 static void populateQCOOptimizationPipeline(OpPassManager& pm,
                                             std::string_view qcoPipeline,
-                                            bool inlineCalls) {
-  if (inlineCalls) {
+                                            ProgramFormat output) {
+  if (output == ProgramFormat::QIRBase ||
+      output == ProgramFormat::QIRAdaptive) {
     pm.addPass(createInlinerPass({}, [](OpPassManager&) {}));
   }
+  const bool preserveRegionValues =
+      output == ProgramFormat::OpenQASM2 || output == ProgramFormat::OpenQASM3;
   // Optimizations need promoted classical values, not compact storage.
   populateQCOCleanupPipeline(pm, /*removeUnusedValues=*/false);
   if (qcoPipeline == "mqt-qco-default") {
@@ -520,13 +519,18 @@ static void populateQCOOptimizationPipeline(OpPassManager& pm,
     populateDefaultQCOOptimizationPipeline(pm);
     pm.addPass(qtensor::createShrinkQTensorToFitPass());
     pm.addPass(createSymbolDCEPass());
-    pm.addPass(mqt::createRemoveDeadValues());
+    if (!preserveRegionValues) {
+      pm.addPass(mqt::createRemoveDeadValues());
+    }
     return;
   }
   // The pipeline was validated before compilation started.
   llvm::cantFail(parseModulePassPipeline(qcoPipeline, pm));
   pm.addPass(qco::createVerifyQCOProgram());
-  populateQCOCleanupPipeline(pm);
+  populateQCOCleanupPipeline(pm, /*removeUnusedValues=*/!preserveRegionValues);
+  if (preserveRegionValues) {
+    pm.addPass(qtensor::createShrinkQTensorToFitPass());
+  }
 }
 
 /// Compile a program in one pass manager run.
@@ -543,8 +547,8 @@ runDefaultPipelineImpl(CompilerInput program, ProgramFormat output,
   }
   const bool fromQC = std::holds_alternative<QCProgram>(program);
   const bool fromJeff = std::holds_alternative<JeffProgram>(program);
-  const bool qirOutput =
-      output == ProgramFormat::QIRBase || output == ProgramFormat::QIRAdaptive;
+  const bool openQASMOutput =
+      output == ProgramFormat::OpenQASM2 || output == ProgramFormat::OpenQASM3;
   auto storage = std::visit(
       // Every program branch forwards the consumed value.
       // NOLINTNEXTLINE(cppcoreguidelines-missing-std-forward)
@@ -578,8 +582,7 @@ runDefaultPipelineImpl(CompilerInput program, ProgramFormat output,
     if (environment != nullptr) {
       pm.addPass(createCompileForTargetPass(options.mapping));
     } else {
-      populateQCOOptimizationPipeline(pm, qcoPipeline,
-                                      /*inlineCalls=*/qirOutput);
+      populateQCOOptimizationPipeline(pm, qcoPipeline, output);
     }
     if (output == ProgramFormat::QCOOptimized) {
       return;
@@ -590,11 +593,11 @@ runDefaultPipelineImpl(CompilerInput program, ProgramFormat output,
       return;
     }
     populateQCOToQCPipeline(pm);
-    populateExportPipeline(pm, output, *moduleOp.getContext());
-    if (output == ProgramFormat::OpenQASM2 ||
-        output == ProgramFormat::OpenQASM3) {
-      // Export preserves resources; remove those that compilation left idle.
-      populateQCStructuralCleanupPipeline(pm);
+    if (openQASMOutput) {
+      populateCompiledOpenQASMExportPipeline(pm, output,
+                                             *moduleOp.getContext());
+    } else {
+      populateExportPipeline(pm, output, *moduleOp.getContext());
     }
   };
   // Target compilation composes input layouts. The QIR and `jeff` conversions

@@ -118,6 +118,8 @@ def NormalizeGlobalPhases : Pass<"normalize-global-phases", "mlir::ModuleOp"> {
   let dependentDialects = ["mlir::arith::ArithDialect",
                            "mlir::math::MathDialect", "mlir::qc::QCDialect",
                            "mlir::qco::QCODialect"];
+  let options = [Option<"dropEntryPhase", "drop-entry-phase", "bool", "false",
+                        "Discard the global phase of the program entry point">];
   let summary = "Normalize scoped QC and QCO global phases";
   let description = [{
     Combines direct `qc.gphase` and `qco.gphase` operations into at most one
@@ -135,8 +137,8 @@ def NormalizeGlobalPhases : Pass<"normalize-global-phases", "mlir::ModuleOp"> {
     The pass balances the symbolic terms and reduces their sum with
     `2 * atan(tan(angle / 2))` before adding the constant offset.
     Function, CFG, structured-control-flow, and unknown region boundaries are
-    preserved. The pass does not scan an enclosing module from individual
-    rewrite patterns.
+    preserved. With `drop-entry-phase`, the phase of the marked entry point
+    is discarded. A module with a single function may omit the marker.
   }];
 }
 

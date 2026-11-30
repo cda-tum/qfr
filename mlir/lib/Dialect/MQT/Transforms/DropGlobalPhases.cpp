@@ -22,11 +22,7 @@ namespace mlir::mqt {
 #define GEN_PASS_DEF_DROPGLOBALPHASES
 #include "mqt/Dialect/MQT/Transforms/Passes.h.inc"
 
-void dropGlobalPhases(ModuleOp moduleOp, RewriterBase& rewriter) {
-  auto entryPoint = getEntryPoint(moduleOp);
-  if (!entryPoint) {
-    return;
-  }
+void dropGlobalPhases(func::FuncOp entryPoint, RewriterBase& rewriter) {
   entryPoint.walk([&](Operation* op) {
     if (isa<qc::GPhaseOp, qco::GPhaseOp>(op) &&
         !op->getParentOfType<qc::CtrlOp, qc::InvOp, qc::PowOp, qco::CtrlOp,
@@ -34,6 +30,12 @@ void dropGlobalPhases(ModuleOp moduleOp, RewriterBase& rewriter) {
       rewriter.eraseOp(op);
     }
   });
+}
+
+void dropGlobalPhases(ModuleOp moduleOp, RewriterBase& rewriter) {
+  if (auto entry = getEntryPoint(moduleOp)) {
+    dropGlobalPhases(entry, rewriter);
+  }
 }
 
 void dropGlobalPhases(ModuleOp moduleOp) {

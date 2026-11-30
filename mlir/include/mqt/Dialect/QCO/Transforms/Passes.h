@@ -66,4 +66,8 @@ createDecomposeMultiControlled(const CompilerTarget& target,
 /// Requires a valid target environment and placed qubits.
 void populateTargetNativeSynthesisPipeline(OpPassManager& pm);
 
+/// Synthesize native QCO while preserving defined values on region edges.
+void populateTargetNativeSynthesisPipeline(OpPassManager& pm,
+                                           bool preserveRegionValues);
+
 } // namespace mlir::qco
