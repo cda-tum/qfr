@@ -221,11 +221,7 @@ struct FallibleMemberAdapter<Method> {
 [[nodiscard]] static mlir::func::FuncOp
 entryFunc(const mlir::QCOProgram& program) {
   requireValid(program);
-  auto func = mlir::mqt::getEntryPoint(program.module());
-  if (!func) {
-    throw nb::value_error("QCO program has no func.func entry point");
-  }
-  return func;
+  return mlir::mqt::getEntryPoint(program.module());
 }
 
 [[nodiscard]] static std::mt19937_64 makeRng(const uint64_t seed) {

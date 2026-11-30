@@ -3069,10 +3069,6 @@ exportCircuitImpl(mlir::QCProgram program, const mlir::CompilerTarget* target,
                   const TargetUse use) {
   auto moduleOp = program.module();
   auto function = mlir::mqt::getEntryPoint(moduleOp);
-  if (!function) {
-    throw std::runtime_error(
-        "QC to Qiskit export requires an mqt.entry_point function");
-  }
   std::optional<mlir::mqt::QubitLayout> layout;
   if (const auto attr = moduleOp->getAttr(mlir::mqt::kLayoutAttr)) {
     auto parsed = mlir::mqt::QubitLayout::fromAttr(
