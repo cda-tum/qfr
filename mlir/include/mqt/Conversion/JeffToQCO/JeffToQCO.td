@@ -12,15 +12,21 @@ def JeffToQCO : Pass<"jeff-to-qco", "mlir::ModuleOp"> {
   let summary = "Convert `jeff` operations to QCO operations";
 
   let description = [{
-    Convert `jeff` programs to QCO, preserving functions, calls, and results.
+    This pass converts all operations from the `jeff` dialect to their equivalent operations in the QCO dialect.
+    It ensures that the returned module is a valid QCO module.
+
+    Note that this pass is still in development as QCO and `jeff` do not have full feature parity yet.
+
+    Known limitations:
+
+    - Only specific `CustomOp`s are currently supported
+    - Only specific `PPROp`s are currently supported
+    - The entry function must have a single block ending in `func.return`
+    - Mutable classical-register arguments in helper functions are not supported
+    - Live old or duplicate array operands across mutating control-flow regions require numeric literals or zero arrays
+
     Only the entry point remains public. Calls use `func.call`, since `jeff`
     does not declare unitarity.
-
-    The entry function must be a single block ending in `func.return`.
-    Helpers cannot take mutable classical registers. Custom gates and
-    Pauli-product rotations need a supported QCO mapping. Live or repeated
-    array operands across mutating control flow must be numeric literals or
-    zero arrays.
 
     Positive-width Boolean arrays become CBit registers. Other static arrays
     use stack memrefs, except that programs with other array arguments or
