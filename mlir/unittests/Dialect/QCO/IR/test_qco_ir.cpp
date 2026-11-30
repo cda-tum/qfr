@@ -2195,7 +2195,7 @@ TEST_F(QCOTest, CanonicalizesRedundantClassicalIfResults) {
       func.func @main(%condition: i1, %shared: i64) -> (i64, i64, i64)
           attributes {mqt.entry_point} {
         %q0 = qco.alloc : !qco.qubit
-        %same, %first, %duplicate, %unused, %q1 =
+        %same, %first, %duplicate, %extent, %q1 =
             qco.if %condition args(%arg0 = %q0)
                 -> (i64, i64, i64, index, !qco.qubit) {
           %value = arith.constant 1 : i64
@@ -2210,6 +2210,8 @@ TEST_F(QCOTest, CanonicalizesRedundantClassicalIfResults) {
           qco.yield %shared, %value, %value, %size, %q2
               : i64, i64, i64, index, !qco.qubit
         }
+        %idle = qtensor.alloc(%extent) : tensor<?x!qco.qubit>
+        qtensor.dealloc %idle : tensor<?x!qco.qubit>
         qco.sink %q1 : !qco.qubit
         return %same, %first, %duplicate : i64, i64, i64
       }
@@ -2225,17 +2227,19 @@ TEST_F(QCOTest, CanonicalizesRedundantClassicalIfResults) {
   IfOp ifOp;
   moduleOp->walk([&](IfOp candidate) { ifOp = candidate; });
   ASSERT_TRUE(ifOp);
-  ASSERT_EQ(ifOp.getClassicalResults().size(), 1);
+  ASSERT_EQ(ifOp.getClassicalResults().size(), 2);
   ASSERT_EQ(ifOp.getLinearResults().size(), 1);
   EXPECT_EQ(ifOp.getProperties().getResultSegmentSizes(),
-            ArrayRef<int32_t>({1, 1}));
+            ArrayRef<int32_t>({2, 1}));
   for (YieldOp yield : {ifOp.thenYield(), ifOp.elseYield()}) {
-    ASSERT_EQ(yield.getTargets().size(), 2);
-    EXPECT_EQ(yield.getTargets().front().getType(),
-              ifOp.getClassicalResults().front().getType());
+    ASSERT_EQ(yield.getTargets().size(), 3);
+    EXPECT_EQ(yield.getTargets().drop_back().getTypes(),
+              ifOp.getClassicalResults().getTypes());
     EXPECT_EQ(yield.getTargets().back().getType(),
               ifOp.getLinearResults().front().getType());
   }
+  // Unused-qubit removal follows canonicalization and leaves the extent idle.
+  EXPECT_TRUE(ifOp.getClassicalResults().back().use_empty());
 
   auto main = moduleOp->lookupSymbol<func::FuncOp>("main");
   ASSERT_TRUE(main);
