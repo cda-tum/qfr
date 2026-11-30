@@ -29,7 +29,6 @@
 #include "mqt/Dialect/QC/IR/QCOps.h"
 #include "mqt/Dialect/QC/Translation/MeasurementStores.h"
 #include "mqt/Dialect/QC/Translation/QubitReferences.h"
-#include "mqt/Dialect/QCO/Transforms/Passes.h"
 #include "mqt/Support/IntegerExpressions.h"
 #include "mqt/Target/OpenQASM/Frontend.h"
 #include "mqt/Target/OpenQASM/GateCatalog.h"
@@ -79,14 +78,12 @@
 #include "mlir/Interfaces/ViewLikeInterface.h"
 #include "mlir/Pass/Pass.h"
 #include "mlir/Pass/PassManager.h"
-#include "mlir/Pass/PassRegistry.h"
 #include "mlir/Support/IndentedOstream.h"
 #include "mlir/Support/LLVM.h"
 #include "mlir/Support/WalkResult.h"
 #include "mlir/Transforms/DialectConversion.h"
 #include "mlir/Transforms/GreedyPatternRewriteDriver.h"
 #include "mlir/Transforms/Inliner.h"
-#include "mlir/Transforms/RegionUtils.h"
 
 #include "llvm/ADT/APInt.h"
 #include "llvm/ADT/DenseMap.h"
@@ -103,7 +100,6 @@
 #include "llvm/ADT/StringMap.h"
 #include "llvm/ADT/StringSet.h"
 #include "llvm/ADT/StringSwitch.h"
-#include "llvm/Support/CommandLine.h"
 #include "llvm/Support/Error.h"
 #include "llvm/Support/SaveAndRestore.h"
 #include "llvm/Support/raw_ostream.h"
@@ -189,8 +185,8 @@ static FailureOr<func::FuncOp> findEntryFunction(ModuleOp moduleOp) {
   if (!entry) {
     return fail(moduleOp, "expected an 'mqt.entry_point' function");
   }
-  if (entry.isExternal() || entry.getBody().getBlocks().size() != 1) {
-    return fail(entry, "expected one defined function with one entry block");
+  if (!entry.getBody().hasOneBlock()) {
+    return fail(entry, "expected an entry function with one block");
   }
   return entry;
 }
@@ -851,10 +847,8 @@ private:
     }
     function = *entry;
     // External QC gate signatures denote operations supplied by the receiver.
-    bool hasOtherDefinition = false;
     for (auto declaration : moduleOp.getOps<func::FuncOp>()) {
       if (!declaration.isExternal()) {
-        hasOtherDefinition |= declaration != function;
         continue;
       }
       if (!declaration.isPrivate() || !hasGateSignature(declaration)) {
@@ -893,13 +887,11 @@ private:
       gateNames_.try_emplace(declaration, name.str());
       usedNames.insert(name);
     }
-    if (hasOtherDefinition) {
-      auto gates = findGateFunctions(CallGraph(moduleOp), function, version2_);
-      if (failed(gates)) {
-        return failure();
-      }
-      gateFunctions_ = std::move(gates->definitions);
+    auto gates = findGateFunctions(CallGraph(moduleOp), function, version2_);
+    if (failed(gates)) {
+      return failure();
     }
+    gateFunctions_ = std::move(gates->definitions);
     for (const auto [index, argument] :
          llvm::enumerate(function.getArguments())) {
       const auto name = function.getArgAttrOfType<StringAttr>(
@@ -934,17 +926,10 @@ private:
               }
             }
             if (isa<func::CallOp, qc::CallOp>(operation)) {
-              auto callee = resolveCallee(operation);
-              if (callee == current) {
-                std::ignore = fail(current, "recursive gate function calls "
-                                            "are not supported");
-                return WalkResult::interrupt();
-              }
-              if (!gateNames_.contains(callee)) {
+              if (!gateNames_.contains(resolveCallee(operation))) {
                 std::ignore =
                     fail(operation, "call does not target an exportable gate "
-                                    "function; prepare the module with "
-                                    "mqt-prepare-openqasm-export");
+                                    "function; inline it before emission");
                 return WalkResult::interrupt();
               }
             }
@@ -3841,10 +3826,7 @@ class PrepareOpenQASMExportPass final
 public:
   MLIR_DEFINE_EXPLICIT_INTERNAL_INLINE_TYPE_ID(PrepareOpenQASMExportPass)
 
-  PrepareOpenQASMExportPass() = default;
-  PrepareOpenQASMExportPass(const PrepareOpenQASMExportPass& other)
-      : PassWrapper(other) {}
-  explicit PrepareOpenQASMExportPass(bool openqasm2) { openqasm2_ = openqasm2; }
+  explicit PrepareOpenQASMExportPass(bool openqasm2) : openqasm2_(openqasm2) {}
 
   [[nodiscard]] StringRef getArgument() const override {
     return "mqt-prepare-openqasm-export";
@@ -3861,7 +3843,6 @@ public:
     LLVM::registerInlinerInterface(registry);
     if (!openqasm2_) {
       mqt::createPromoteClassicalMemory()->getDependentDialects(registry);
-      mqt::createNormalizeGlobalPhases()->getDependentDialects(registry);
     }
   }
 
@@ -3872,38 +3853,12 @@ protected:
       signalPassFailure();
       return;
     }
-    auto moduleOp = getOperation();
     if (!openqasm2_ && *attemptedInlining) {
       // Inlining can expose storage uses across the former call boundary.
       OpPassManager pipeline(ModuleOp::getOperationName());
       pipeline.addPass(mqt::createPromoteClassicalMemory());
-      if (failed(runPipeline(pipeline, moduleOp))) {
+      if (failed(runPipeline(pipeline, getOperation()))) {
         signalPassFailure();
-        return;
-      }
-    }
-    if (openqasm2_ || !moduleOp->hasAttr(mqt::TargetEnvAttr::name)) {
-      return;
-    }
-    auto& environment = getAnalysis<TargetEnvironmentAnalysis>();
-    if (!environment) {
-      moduleOp.emitError(environment.error());
-      signalPassFailure();
-      return;
-    }
-    if (environment.environment().dropsGlobalPhases()) {
-      // Expose phases inside inverse modifiers before discarding them.
-      OpPassManager pipeline(ModuleOp::getOperationName());
-      pipeline.addPass(
-          mqt::createNormalizeGlobalPhases({.dropEntryPhase = true}));
-      if (failed(runPipeline(pipeline, moduleOp))) {
-        signalPassFailure();
-        return;
-      }
-      if (auto entry = mqt::getEntryPoint(moduleOp)) {
-        // A discarded phase can leave an otherwise unexportable calculation.
-        IRRewriter rewriter(&getContext());
-        eliminateTriviallyDeadOps(rewriter, entry.getBody());
       }
     }
   }
@@ -3913,12 +3868,6 @@ private:
   /// Return whether the inliner ran.
   [[nodiscard]] FailureOr<bool> inlineHelpers() {
     auto moduleOp = getOperation();
-    auto functions = moduleOp.getOps<func::FuncOp>();
-    if (!llvm::hasNItemsOrMore(
-            functions.begin(), functions.end(), 2,
-            [](func::FuncOp op) { return !op.isExternal(); })) {
-      return false;
-    }
     auto entry = findEntryFunction(moduleOp);
     if (failed(entry)) {
       return failure();
@@ -3980,10 +3929,8 @@ private:
     return applyPartialConversion(moduleOp, target, std::move(lowering));
   }
 
-  Option<bool> openqasm2_{
-      *this, "openqasm2",
-      llvm::cl::desc("Inline all defined functions for OpenQASM 2"),
-      llvm::cl::init(false)};
+  // OpenQASM 2 export inlines every defined function.
+  bool openqasm2_;
 };
 
 } // namespace
@@ -4007,41 +3954,8 @@ FailureOr<std::string> emitOpenQASM(ModuleOp moduleOp, ProgramFormat format) {
   return source;
 }
 
-void registerPrepareOpenQASMExportPass() {
-  PassRegistration<PrepareOpenQASMExportPass>();
+std::unique_ptr<Pass> createPrepareOpenQASMExportPass(bool openqasm2) {
+  return std::make_unique<PrepareOpenQASMExportPass>(openqasm2);
 }
 
 } // namespace mlir::qc
-
-namespace mlir {
-
-void populateOpenQASMExportPipeline(OpPassManager& pm, ProgramFormat output,
-                                    MLIRContext& context) {
-  switch (output) {
-  case ProgramFormat::OpenQASM3:
-    pm.addPass(mqt::createPromoteClassicalMemory());
-    pm.addPass(
-        std::make_unique<qc::PrepareOpenQASMExportPass>(/*openqasm2=*/false));
-    return;
-  case ProgramFormat::OpenQASM2: {
-    // OpenQASM 2 has no loops or modifiers.
-    context.getOrLoadDialect<mqt::MQTDialect>();
-    // Constant call arguments can supply loop bounds.
-    pm.addPass(
-        std::make_unique<qc::PrepareOpenQASMExportPass>(/*openqasm2=*/true));
-    qco::UnrollLoopsForPayloadOptions options;
-    llvm::raw_string_ostream(options.payloadSpec)
-        << llvm::cantFail(PayloadSpecification::forProgramFormat(output))
-               .materialize(context);
-    pm.addPass(qco::createUnrollLoopsForPayload(options));
-    pm.addPass(mqt::createUnrollModifiers());
-    pm.addPass(mqt::createLowerQuantumModifiers());
-    pm.addPass(mqt::createNormalizeGlobalPhases({.dropEntryPhase = true}));
-    return;
-  }
-  default:
-    llvm_unreachable("expected an OpenQASM output format");
-  }
-}
-
-} // namespace mlir

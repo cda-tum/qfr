@@ -14,6 +14,7 @@
 #include "mqt/Conversion/QCToQCO/QCToQCO.h"
 #include "mqt/Dialect/CBit/IR/CBitDialect.h"
 #include "mqt/Dialect/MQT/IR/MQTDialect.h"
+#include "mqt/Dialect/MQT/Transforms/Passes.h"
 #include "mqt/Dialect/QC/Builder/QCProgramBuilder.h"
 #include "mqt/Dialect/QC/IR/QCDialect.h"
 #include "mqt/Dialect/QC/IR/QCOps.h"
@@ -76,8 +77,8 @@ static DialectRegistry emissionDialects() {
 
 static void prepareForOpenQASM(ModuleOp moduleOp) {
   PassManager manager(moduleOp.getContext());
-  populateOpenQASMExportPipeline(manager, ProgramFormat::OpenQASM3,
-                                 *moduleOp.getContext());
+  manager.addPass(mlir::mqt::createPromoteClassicalMemory());
+  manager.addPass(qc::createPrepareOpenQASMExportPass(/*openqasm2=*/false));
   ASSERT_TRUE(succeeded(manager.run(moduleOp)));
 }
 

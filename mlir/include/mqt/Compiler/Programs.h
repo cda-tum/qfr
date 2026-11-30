@@ -302,16 +302,19 @@ public:
 
   /// Emit OpenQASM 3, preserving program qubits and reusable gate definitions.
   ///
-  /// An attached `mqt.target_env` selects native gate names, payload limits,
-  /// and whether to discard the entry-point phase. Export consumes this program
-  /// even on failure. Call copy() first to keep the original.
+  /// Declared qubits and registers remain, unlike in compiled or
+  /// QDMI-serialized output, which removes unused ones. An attached
+  /// `mqt.target_env` selects native gate names, payload limits, and whether
+  /// to discard the entry-point phase. Export consumes this program even on
+  /// failure. Call copy() first to keep the original.
   [[nodiscard]] FailureOr<OpenQASMProgram> intoOpenQASM3() &&;
 
   /// Emit OpenQASM 2, preserving program qubits and physical site indices.
   ///
-  /// Preparation inlines defined functions, unrolls bounded loops, lowers
-  /// modifiers, and discards program-wide phase. Export consumes this program
-  /// even on failure. Call copy() first to keep the original.
+  /// Declared qubits and registers remain, as for OpenQASM 3. Preparation
+  /// inlines defined functions, unrolls bounded loops, lowers modifiers, and
+  /// discards program-wide phase. Export consumes this program even on
+  /// failure. Call copy() first to keep the original.
   [[nodiscard]] FailureOr<OpenQASMProgram> intoOpenQASM2() &&;
 
   /// Consume this program and convert it to QCO.

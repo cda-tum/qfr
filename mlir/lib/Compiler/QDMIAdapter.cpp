@@ -18,7 +18,6 @@
 #include "mqt/Dialect/QIR/QIRDefinitions.h"
 #include "mqt/Dialect/QIR/Utils/QIRUtils.h"
 #include "mqt/Support/Passes.h"
-#include "mqt/Target/OpenQASM/TranslateQCToOpenQASM.h"
 #include "qdmi/QDMI.hpp"
 
 #include "ActionTrace.h"
@@ -1093,10 +1092,14 @@ CompiledProgram::serializeAttached(QCProgram program,
       output == ProgramFormat::OpenQASM2 || output == ProgramFormat::OpenQASM3;
   const auto context = program.context();
   CompilerDiagnostics diagnostics(context.get());
+  rootAtEntryPoint(program.module());
   // Native cleanup preserves physical site IDs and their recorded layout.
   const auto prepare = [&](OpPassManager& pm) {
+    if (output) {
+      populateExportPreparationPipeline(pm, *output, &environment, *context);
+    }
     if (openQASM) {
-      populateOpenQASMExportPipeline(pm, *output, *context);
+      // OpenQASM preparation owns memory promotion and phase handling.
       populateQCStructuralCleanupPipeline(pm);
     } else {
       populateQCCleanupPipeline(pm);
@@ -1110,11 +1113,6 @@ CompiledProgram::serializeAttached(QCProgram program,
         std::make_error_code(std::errc::invalid_argument));
   }
   auto entry = mqt::getEntryPoint(program.module());
-  if (!entry) {
-    return createStringError(
-        std::errc::invalid_argument,
-        "native QC requires an 'mqt.entry_point' function");
-  }
   std::optional<size_t> resultWidth = 0;
   for (auto type : entry.getResultTypes()) {
     if (auto reg = dyn_cast<cbit::RegisterType>(type)) {
@@ -1144,19 +1142,14 @@ CompiledProgram::serializeAttached(QCProgram program,
       }
       return exporter(std::move(program));
     }
-    if (openQASM) {
-      auto source = qc::emitOpenQASM(program.module(), *output);
-      if (succeeded(source)) {
-        return std::move(*source);
-      }
-      return diagnostics.takeError(
-          std::make_error_code(std::errc::invalid_argument));
-    }
     // qdmiFormatForPayload accepted the format, so the compiler emits it.
-    auto exported = exportQCProgram(std::move(program), *output, options);
+    auto exported = finishQCExport(std::move(program), *output, options);
     if (failed(exported)) {
       return diagnostics.takeError(
           std::make_error_code(std::errc::invalid_argument));
+    }
+    if (auto* source = std::get_if<OpenQASMProgram>(&*exported)) {
+      return std::move(*source).intoSource();
     }
     if (auto* json = std::get_if<IQMJSONProgram>(&*exported)) {
       return std::move(*json).intoSource();

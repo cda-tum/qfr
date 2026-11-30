@@ -24,7 +24,6 @@
 #include "mqt/Dialect/QTensor/IR/QTensorOps.h"
 #include "mqt/Dialect/QTensor/Transforms/Passes.h"
 #include "mqt/Support/Passes.h"
-#include "mqt/Target/OpenQASM/TranslateQCToOpenQASM.h"
 
 #include "ResonatorRouting.h"
 
@@ -705,7 +704,7 @@ public:
             2, CompilerTarget::Connectivity::fromCouplings({{0, 1}}),
             CompilerTarget::NativeOperations::unrestricted())),
         llvm::cantFail(
-            PayloadSpecification::forProgramFormat(ProgramFormat::QIRBase)));
+            PayloadSpecification::forProgramFormat(ProgramFormat::OpenQASM3)));
     OpPassManager pm(ModuleOp::getOperationName());
     populateTargetCompilationPipeline(pm, environment);
     populateTargetSynthesisPipeline(pm, environment);
@@ -786,7 +785,6 @@ void registerTargetCompilationPasses() {
     PassRegistration<FinalizeStagedTargetCompilationPass>();
     PassRegistration<CompileForTargetPass>();
     registerPass(createLowerResonatorCZPass);
-    qc::registerPrepareOpenQASMExportPass();
     return true;
   }();
   static_cast<void>(REGISTERED);

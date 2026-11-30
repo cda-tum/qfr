@@ -334,10 +334,10 @@ remains a one-element qubit register.
 
 ## Export OpenQASM
 
-Export a QC program directly to preserve its qubit layout and output registers.
-To optimize the circuit or compile it for a target before export, select an
-OpenQASM output format in the compiler. Compilation can remove idle qubits and
-shrink registers.
+Export a QC program directly to preserve its declared qubits and output
+registers. To optimize the circuit or compile it for a target before export,
+select an OpenQASM output format in the compiler. Compilation and QDMI
+serialization remove idle qubits and shrink registers.
 
 ```python
 from mqt.core.mlir import OutputFormat, QCProgram, compile_program
@@ -363,25 +363,31 @@ mqt-core compile input.qasm --emit=openqasm3 -o optimized.qasm
 ```
 
 In C++, `QCProgram::intoOpenQASM3` and `intoOpenQASM2` consume the program. Call
-`qc.copy().intoOpenQASM3()` if you need `qc` again. To integrate export into an
-MLIR pipeline, add preparation to your pass manager and emit the prepared
-module. The emitter borrows the module, so you can emit it again. It writes to
+`qc.copy().intoOpenQASM3()` if you need `qc` again. Export starts from the
+function marked `mqt.entry_point`; functions it does not reach are not exported.
+
+To emit OpenQASM 3 from your own MLIR pipeline, add the preparation pass to your
+pass manager and emit the prepared module. The pass inlines helpers that cannot
+become gate definitions and folds array views. It does not discard global
+phases. The emitter borrows the module, so you can emit it again. It writes to
 the stream only after the complete program has been translated.
 
 ```cpp
+#include "mqt/Dialect/MQT/Transforms/Passes.h"
 #include "mqt/Target/OpenQASM/TranslateQCToOpenQASM.h"
 #include "mlir/IR/BuiltinOps.h"
 #include "mlir/Pass/PassManager.h"
 
 mlir::LogicalResult writeOpenQASM3(mlir::ModuleOp moduleOp,
                                    llvm::raw_ostream& output) {
-  auto format = mlir::ProgramFormat::OpenQASM3;
   mlir::PassManager pm(moduleOp.getContext());
-  mlir::populateOpenQASMExportPipeline(pm, format, *moduleOp.getContext());
+  pm.addPass(mlir::mqt::createPromoteClassicalMemory());
+  pm.addPass(mlir::qc::createPrepareOpenQASMExportPass(/*openqasm2=*/false));
   if (mlir::failed(pm.run(moduleOp))) {
     return mlir::failure();
   }
-  return mlir::qc::emitOpenQASM(moduleOp, format, output);
+  return mlir::qc::emitOpenQASM(moduleOp, mlir::ProgramFormat::OpenQASM3,
+                                output);
 }
 ```
 

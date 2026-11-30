@@ -68,7 +68,6 @@ add_mlir_library(
   MLIRUBDialect
   MLIRQCDialect
   MLIRQCProgramBuilder
-  MLIRQCOTransforms
   MLIRValueBoundsOpInterface
   MLIRQCTranslationSupport)
 

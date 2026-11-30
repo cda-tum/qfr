@@ -10,6 +10,7 @@
 
 #include "mqt/Dialect/CBit/IR/CBitDialect.h"
 #include "mqt/Dialect/MQT/IR/MQTDialect.h"
+#include "mqt/Dialect/MQT/Transforms/Passes.h"
 #include "mqt/Dialect/QC/IR/QCDialect.h"
 #include "mqt/Target/OpenQASM/TranslateOpenQASMToQC.h"
 #include "mqt/Target/OpenQASM/TranslateQCToOpenQASM.h"
@@ -158,8 +159,10 @@ measure r -> c;
                                                  &context);
   ASSERT_TRUE(program);
   mlir::PassManager manager(&context);
-  mlir::populateOpenQASMExportPipeline(manager, mlir::ProgramFormat::OpenQASM2,
-                                       context);
+  manager.addPass(
+      mlir::qc::createPrepareOpenQASMExportPass(/*openqasm2=*/true));
+  manager.addPass(
+      mlir::mqt::createNormalizeGlobalPhases({.dropEntryPhase = true}));
   ASSERT_TRUE(mlir::succeeded(manager.run(*program)));
   auto emitted =
       mlir::qc::emitOpenQASM(*program, mlir::ProgramFormat::OpenQASM2);

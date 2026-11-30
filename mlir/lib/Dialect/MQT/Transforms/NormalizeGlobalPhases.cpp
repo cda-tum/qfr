@@ -32,6 +32,7 @@
 #include "mlir/IR/Value.h"
 #include "mlir/Support/LLVM.h"
 #include "mlir/Support/LogicalResult.h"
+#include "mlir/Transforms/RegionUtils.h"
 
 #include "llvm/ADT/DenseMap.h"
 #include "llvm/ADT/STLExtras.h"
@@ -238,6 +239,10 @@ private:
                                      op == entryToDrop_ ? op : nullptr);
       for (auto& nested : op->getRegions()) {
         isolated.normalizeRegion(nested);
+        if (isolated.discarded_) {
+          // A discarded angle can leave an otherwise unexportable calculation.
+          eliminateTriviallyDeadOps(rewriter, nested);
+        }
       }
     } else {
       for (auto& nested : op->getRegions()) {
@@ -362,6 +367,7 @@ private:
       if (isa<qc::GPhaseOp, qco::GPhaseOp>(op)) {
         if (discard) {
           rewriter.eraseOp(&op);
+          discarded_ = true;
           continue;
         }
         auto angle = op.getOperand(0);
@@ -382,7 +388,11 @@ private:
           (next == block.begin() || &*std::prev(next) != current)) {
         insertionPoint = next;
       }
-      if (!phase || discard) {
+      if (!phase) {
+        continue;
+      }
+      if (discard) {
+        discarded_ = true;
         continue;
       }
       insertionPoint = next;
@@ -432,6 +442,7 @@ private:
 
   RewriterBase& rewriter;
   Operation* entryToDrop_;
+  bool discarded_ = false;
   // Scalar values retain their meaning; each isolated scope owns its cache.
   DenseMap<Value, Attribute> constants_;
 };

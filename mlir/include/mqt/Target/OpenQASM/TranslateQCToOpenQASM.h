@@ -14,6 +14,7 @@
 
 #include "mlir/Support/LLVM.h"
 
+#include <memory>
 #include <string>
 
 namespace llvm {
@@ -21,20 +22,16 @@ class raw_ostream;
 } // namespace llvm
 
 namespace mlir {
-class MLIRContext;
 class ModuleOp;
-class OpPassManager;
-
-/// Add resource-preserving preparation for OpenQASM 2 or 3 to a caller's
-/// pipeline. Supply the selected OpenQASM format and the input module's
-/// context.
-void populateOpenQASMExportPipeline(OpPassManager& pm, ProgramFormat output,
-                                    MLIRContext& context);
+class Pass;
 
 namespace qc {
 
-/// Register `mqt-prepare-openqasm-export` for textual pipelines.
-void registerPrepareOpenQASMExportPass();
+/// Create the pass that inlines helper functions and folds array views for
+/// OpenQASM export. OpenQASM 3 keeps reusable gate definitions; OpenQASM 2
+/// inlines every defined function.
+[[nodiscard]] std::unique_ptr<Pass>
+createPrepareOpenQASMExportPass(bool openqasm2);
 
 /// Write OpenQASM 2 or 3 from a prepared QC module.
 ///
