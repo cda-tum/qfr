@@ -276,7 +276,6 @@ TEST(OpenQASMTranslationMatrixTest, PreservesOpenQASMGatePhaseConventions) {
   }
 
   const auto controlledQASM3 = controlledMatrix(qasm3U);
-  const auto controlledQASM2 = controlledMatrix(qasm2U);
   const auto phasedNative =
       nativeU * std::exp(std::complex<double>{0.0, gamma});
   struct TwoQubitCase {
@@ -317,7 +316,13 @@ TEST(OpenQASMTranslationMatrixTest, PreservesOpenQASMGatePhaseConventions) {
       {
           .source = "OPENQASM 3.1; include \"qelib1.inc\"; qubit[2] q; "
                     "cu3(0.37, -0.29, 0.83) q[0], q[1];",
-          .expected = controlledQASM2,
+          .expected = controlledMatrix(nativeU),
+      },
+      {
+          // A relative phase on the control would turn this into X on q[0].
+          .source = "OPENQASM 2.0; include \"qelib1.inc\"; qreg q[2]; "
+                    "h q[0]; cu3(0, pi, pi) q[0], q[1]; h q[0];",
+          .expected = qco::Matrix4x4::identity(),
       },
   });
   for (const auto& test : twoQubitCases) {

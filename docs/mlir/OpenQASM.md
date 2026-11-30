@@ -563,9 +563,11 @@ the custom definition normally.
 The compatibility spelling `u(theta, phi, lambda)` has the exact QC and Qiskit
 U-gate matrix. OpenQASM 3's `stdgates.inc` defines the four-parameter
 `cu(theta, phi, lambda, gamma)` with the same relative phase as Qiskit's
-`CUGate`. A receiver that advertises `cu3` in OpenQASM 3 can use it for a
-controlled Qiskit U3. In OpenQASM 2, the `cu3` definition in `qelib1.inc` uses
-the legacy U matrix. Its phase is observable under a control.
+`CUGate`. The `qelib1.inc` gate `cu3(theta, phi, lambda)` is exactly U under one
+control, like Qiskit's `CU3Gate`, in both OpenQASM versions. A device that
+advertises `cu3` receives it under that name. The standardized `U`, `u2`, and
+`u3` spellings retain their OpenQASM phase conventions; use `u3` for the legacy
+OpenQASM 2 U matrix.
 
 The `_mqt_` prefix is reserved for generated composite-modifier gates,
 temporaries, and collision-safe identifiers. Existing classical-register

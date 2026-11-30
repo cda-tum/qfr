@@ -1136,13 +1136,11 @@ private:
               opBuilder, loc, catalog->gate,
               alias->expandParameters<Value>(native, constant), bodyQubits);
         }
-        // OpenQASM 3 receivers can use CU3 as the native controlled QC U.
-        const bool nativeCU3 = catalog->name == "cu3" && !program.openQASM2 &&
-                               !program.qelib1Included;
+        // `u` and the `qelib1.inc` CU3 decomposition apply the exact QC U.
         if (catalog->gate == qc::StandardGate::BuiltinU ||
             catalog->gate == qc::StandardGate::U2 ||
             (catalog->gate == qc::StandardGate::U && catalog->name != "u" &&
-             !nativeCU3)) {
+             catalog->name != "cu3")) {
           Value phase;
           if (catalog->gate == qc::StandardGate::BuiltinU &&
               !program.openQASM2) {
