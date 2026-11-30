@@ -49,11 +49,4 @@ public:
 private:
   DenseMap<Value, Value> callResults_;
 };
-
-/// Check that extracted tensor slots are restored at calls and region exits.
-///
-/// Slot identity and disjoint extractions are program preconditions; known
-/// violations and positional region correspondence are checked separately.
-/// Returns false at nesting depth 64 or greater to bound recursive stack use.
-[[nodiscard]] bool hasCompleteTensorLifetime(Value tensor, unsigned depth = 0);
 } // namespace mlir::qco

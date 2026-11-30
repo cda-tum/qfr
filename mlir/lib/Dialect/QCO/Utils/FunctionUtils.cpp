@@ -45,8 +45,9 @@ OperandRange mlir::qco::getYieldedValues(Block& block) {
   return block.getTerminator()->getOperands();
 }
 
-FailureOr<unsigned> mlir::qco::getCallArgumentForResult(func::CallOp call,
-                                                        unsigned result) {
+// Argument continued by a synthetic trailing result of an ordinary call.
+static FailureOr<unsigned> getCallArgumentForResult(func::CallOp call,
+                                                    unsigned result) {
   if (!SymbolTable::lookupNearestSymbolFrom<func::FuncOp>(
           call, call.getCalleeAttr())) {
     return failure();

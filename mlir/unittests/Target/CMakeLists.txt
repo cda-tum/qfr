@@ -16,7 +16,6 @@ add_executable(
   OpenQASM/test_openqasm_parser.cpp
   OpenQASM/test_openqasm_semantics.cpp
   OpenQASM/test_openqasm_translation.cpp)
-target_include_directories(${target_name} PRIVATE OpenQASM)
 target_link_libraries(
   ${target_name}
   PRIVATE

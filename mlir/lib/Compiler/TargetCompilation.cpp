@@ -223,18 +223,6 @@ createRoutingTarget(ModuleOp moduleOp, const CompilerTarget& physical) {
   return *routing;
 }
 
-llvm::Expected<TargetEnvironment>
-createTargetCompilationEnvironment(ModuleOp moduleOp,
-                                   const TargetEnvironment& environment) {
-  auto routing = createRoutingTarget(moduleOp, environment.target());
-  if (!routing) {
-    return routing.takeError();
-  }
-  return *routing
-             ? TargetEnvironment(**routing, environment.payloadSpecification())
-             : environment;
-}
-
 // Keep the physical target and payload on the module while passes route.
 static llvm::Expected<TargetEnvironment>
 attachRoutingTarget(ModuleOp moduleOp, const TargetEnvironment& physical,

@@ -29,7 +29,9 @@
 
 namespace mlir::qco {
 
-bool hasPotentialClassicalAliases(Block& block) {
+// Direct allocations own distinct storage; other CBit or MemRef handles may
+// alias them.
+static bool hasPotentialClassicalAliases(Block& block) {
   for (Operation& op : block) {
     const auto effects = getEffectsRecursively(&op);
     if (effects && any_of(*effects, [](const auto& effect) {
