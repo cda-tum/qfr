@@ -926,6 +926,16 @@ Expected<Job> requireJob(Expected<std::optional<Job>> job) {
   }
   return std::move(**job);
 }
+
+Expected<std::optional<Job>>
+submitPreparedJob(Expected<std::optional<Job>> job) {
+  if (job && *job) {
+    if (auto error = (*job)->submit()) {
+      return error;
+    }
+  }
+  return job;
+}
 } // namespace
 
 Expected<Job> Device::submitJob(const std::string& program,
@@ -964,6 +974,13 @@ Expected<std::optional<Job>>
 Device::trySubmitJob(const std::span<const std::string> programs,
                      const QDMI_Program_Format format,
                      const JobParameters& parameters) const {
+  return submitPreparedJob(tryPrepareJob(programs, format, parameters));
+}
+
+Expected<std::optional<Job>>
+Device::tryPrepareJob(const std::span<const std::string> programs,
+                      const QDMI_Program_Format format,
+                      const JobParameters& parameters) const {
   if (isBinaryProgramFormat(format)) {
     return qdmi::makeError(
         QDMI_ERROR_INVALIDARGUMENT,
@@ -981,7 +998,7 @@ Device::trySubmitJob(const std::span<const std::string> programs,
     sizes.push_back(bytes->size());
     pointers.push_back(bytes->data());
   }
-  return submitJobImpl(format, sizes, pointers, parameters);
+  return tryPrepareJobImpl(format, sizes, pointers, parameters);
 }
 
 Expected<Job>
@@ -995,6 +1012,12 @@ Expected<std::optional<Job>>
 Device::trySubmitJob(const std::span<const std::span<const std::byte>> programs,
                      const QDMI_Program_Format format,
                      const JobParameters& parameters) const {
+  return submitPreparedJob(tryPrepareJob(programs, format, parameters));
+}
+
+Expected<std::optional<Job>> Device::tryPrepareJob(
+    const std::span<const std::span<const std::byte>> programs,
+    const QDMI_Program_Format format, const JobParameters& parameters) const {
   std::vector<size_t> sizes;
   std::vector<const void*> pointers;
   sizes.reserve(programs.size());
@@ -1003,7 +1026,7 @@ Device::trySubmitJob(const std::span<const std::span<const std::byte>> programs,
     sizes.push_back(program.size());
     pointers.push_back(program.data());
   }
-  return submitJobImpl(format, sizes, pointers, parameters);
+  return tryPrepareJobImpl(format, sizes, pointers, parameters);
 }
 
 Expected<Job> Device::createJob(const JobParameters& parameters) const {
@@ -1041,10 +1064,10 @@ Expected<Job> Device::createJob(const JobParameters& parameters) const {
 }
 
 Expected<std::optional<Job>>
-Device::submitJobImpl(const QDMI_Program_Format format,
-                      const std::span<const size_t> sizes,
-                      const std::span<const void* const> programs,
-                      const JobParameters& parameters) const {
+Device::tryPrepareJobImpl(const QDMI_Program_Format format,
+                          const std::span<const size_t> sizes,
+                          const std::span<const void* const> programs,
+                          const JobParameters& parameters) const {
   auto job = createJob(parameters);
   if (!job) {
     return job.takeError();
@@ -1065,9 +1088,6 @@ Device::submitJobImpl(const QDMI_Program_Format format,
             "Setting number of shots")) {
       return error;
     }
-  }
-  if (auto error = qdmi::checkError(api().job_submit(*job), "Submitting job")) {
-    return error;
   }
   return std::optional<Job>{std::move(*job)};
 }
@@ -1128,6 +1148,10 @@ Error Device::setCustomJobParam(QDMI_Job job, const QDMI_Job_Parameter param,
   }
   return qdmi::checkError(api().job_set_parameter(job, param, size, data),
                           "Setting custom parameter");
+}
+
+Error Job::submit() const {
+  return qdmi::checkError(api().job_submit(job_.get()), "Submitting job");
 }
 
 Expected<QDMI_Job_Status> Job::check() const {
