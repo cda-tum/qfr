@@ -506,7 +506,7 @@ StringRef CompilerTarget::OperationCapability::canonicalName() const noexcept {
 
 std::optional<NativeGateAlias>
 CompilerTarget::OperationCapability::nativeAlias() const {
-  auto alias = nativeGateAlias(name_);
+  auto alias = nativeGateAlias(canonicalOperationName(name_));
   return alias && alias->canonicalName == canonicalName_ ? alias : std::nullopt;
 }
 
@@ -1690,27 +1690,24 @@ const CompilerTarget::OperationCapability* CompilerTarget::findNativeCall(
     StringRef name, size_t arity, ArrayRef<std::optional<double>> parameters,
     std::optional<ArrayRef<SiteId>> sites,
     function_ref<bool(const OperationCapability&)> filter) const {
+  // An exact reported name takes precedence over compiler-name matching.
   const auto reported = storage_->reportedCapabilities.find(name);
-  if (reported == storage_->reportedCapabilities.end()) {
-    return findOperation(name, arity, parameters, sites, 0, filter).capability;
-  }
+  const auto candidates = reported != storage_->reportedCapabilities.end()
+                              ? ArrayRef(reported->second)
+                              : storage_->canonicalCandidates(name);
   return storage_->findCapability(
-      reported->second, arity, std::nullopt, sites, false,
+      candidates, arity, std::nullopt, sites, false,
       [&](const OperationCapability& operation) {
         if ((!sites && !storage_->coversAllSites(operation)) ||
             (filter && !filter(operation))) {
           return false;
         }
-        auto values = parameters;
-        SmallVector<std::optional<double>> expanded;
-        if (const auto alias = operation.nativeAlias()) {
-          if (arity != alias->numQubits ||
-              values.size() != alias->numNativeParameters()) {
-            return false;
-          }
-          expanded = alias->expandParameters<std::optional<double>>(
-              values, [](double value) { return std::optional(value); });
-          values = expanded;
+        // A native alias call passes only the open parameters.
+        SmallVector<std::optional<double>> values(parameters);
+        if (const auto alias = operation.nativeAlias();
+            alias && values.size() == alias->numNativeParameters()) {
+          values = alias->expandParameters<std::optional<double>>(
+              parameters, [](double value) { return std::optional(value); });
         }
         return values.size() == operation.numParameters() &&
                matchesParameters(operation,

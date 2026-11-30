@@ -74,31 +74,30 @@ inline constexpr std::array<std::optional<double>, 2> SQRT_ISWAP_PARAMETERS{
 /// Return the standard-gate definition of a recognized native gate name.
 ///
 /// GPI and GPI2 are fixed-angle R gates, and `sqrt_iswap` is XX+YY(-π/2, 0).
-/// Ignore whitespace around the name and ASCII letter case.
 [[nodiscard]] inline std::optional<NativeGateAlias>
 nativeGateAlias(llvm::StringRef name) {
-  return llvm::StringSwitch<std::optional<NativeGateAlias>>(name.trim())
-      .CaseLower("gpi",
-                 NativeGateAlias{
-                     .canonicalName = "r",
-                     .numQubits = 1,
-                     .parameters = detail::GPI_PARAMETERS,
-                     .globalPhase = std::numbers::pi / 2.,
-                 })
-      .CaseLower("gpi2",
-                 NativeGateAlias{
-                     .canonicalName = "r",
-                     .numQubits = 1,
-                     .parameters = detail::GPI2_PARAMETERS,
-                     .globalPhase = 0.,
-                 })
-      .CaseLower("sqrt_iswap",
-                 NativeGateAlias{
-                     .canonicalName = "xx_plus_yy",
-                     .numQubits = 2,
-                     .parameters = detail::SQRT_ISWAP_PARAMETERS,
-                     .globalPhase = 0.,
-                 })
+  return llvm::StringSwitch<std::optional<NativeGateAlias>>(name)
+      .Case("gpi",
+            NativeGateAlias{
+                .canonicalName = "r",
+                .numQubits = 1,
+                .parameters = detail::GPI_PARAMETERS,
+                .globalPhase = std::numbers::pi / 2.,
+            })
+      .Case("gpi2",
+            NativeGateAlias{
+                .canonicalName = "r",
+                .numQubits = 1,
+                .parameters = detail::GPI2_PARAMETERS,
+                .globalPhase = 0.,
+            })
+      .Case("sqrt_iswap",
+            NativeGateAlias{
+                .canonicalName = "xx_plus_yy",
+                .numQubits = 2,
+                .parameters = detail::SQRT_ISWAP_PARAMETERS,
+                .globalPhase = 0.,
+            })
       .Default(std::nullopt);
 }
 
