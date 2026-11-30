@@ -63,8 +63,11 @@ Round zero applies one Grover iteration. Each subsequent round doubles it.)pb");
   benchmark.def_static(
       "estimate",
       [](bench::QAEProblem problem, const std::vector<bench::Counts>& batches) {
-        return unwrapBenchmark(
-            bench::MLQAE::estimate(std::move(problem), batches));
+        auto estimate = [&] {
+          const nb::gil_scoped_release release;
+          return bench::MLQAE::estimate(std::move(problem), batches);
+        }();
+        return unwrapBenchmark(std::move(estimate));
       },
       "problem"_a, "batches"_a,
       R"pb(Estimate the good-state probability from all rounds together.
