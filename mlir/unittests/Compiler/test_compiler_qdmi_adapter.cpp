@@ -224,6 +224,10 @@ TEST(CompilerQDMIAdapterTest, InfersDDSIMTargetFacts) {
         << name.str();
   }
   EXPECT_TRUE(target.supportsOperation("gphase", 0, 1));
+  for (const auto* name : {"gpi", "gpi2"}) {
+    EXPECT_NE(target.findNativeCall(name, 1, {0.0}, std::nullopt), nullptr);
+  }
+  EXPECT_NE(target.findNativeCall("sqrt_iswap", 2, {}, std::nullopt), nullptr);
   EXPECT_EQ(target.supportsOperation("h", 1, 0), true);
   EXPECT_EQ(target.supportsOperation("cx", 2, 0), true);
   EXPECT_EQ(target.supportsOperation("cswap", 3, 0), true);
@@ -1394,6 +1398,73 @@ TEST(CompilerQDMIAdapterTest, ExecutesNativeAliasPayloadsOnDDSIM) {
   }
 }
 
+TEST(CompilerQDMIAdapterTest, NativeOpenQASM2RoundTripsOnDDSIM) {
+  const auto device = openTwoQubitDdsimDevice();
+  constexpr auto format = QDMI_PROGRAM_FORMAT_QASM2;
+  constexpr size_t shots = 5;
+  const auto submit = [&](const std::string& payload) {
+    auto job =
+        llvm::cantFail(device.submitJob(payload, format, {.shots = shots}));
+    EXPECT_TRUE(llvm::cantFail(job.wait()));
+    return job;
+  };
+  for (const auto& [gates, expected] : {
+           std::pair{"h q[0]; x q[1]; cp(pi/2) q[1], q[0]; "
+                     "cp(pi/2) q[1], q[0]; x q[1]; h q[0];",
+                     "01"},
+           // Undo the relative phase of controlled Rx(pi).
+           std::pair{"h q[0]; crx(pi) q[0], q[1]; "
+                     "barrier q; cx q[0], q[1]; s q[0]; h q[0];",
+                     "00"},
+       }) {
+    SCOPED_TRACE(gates);
+    auto source = mlir::OpenQASMProgram(
+        std::string{"OPENQASM 3; include \"stdgates.inc\"; qubit[2] q; "
+                    "bit[2] c; "} +
+        gates + " c = measure q;");
+    auto compiled = mlir::compileProgram(source, device, format);
+    MQT_ASSERT_SUCCESS(compiled);
+    const auto job = submit(compiled->payload());
+    ASSERT_EQ(llvm::cantFail(job.check()), QDMI_JOB_STATUS_DONE);
+    EXPECT_EQ(
+        llvm::cantFail(mlir::decodeCounts(llvm::cantFail(job.getCounts()), 2,
+                                          shots, compiled->resultLayout())),
+        (std::map<std::string, size_t>{{expected, shots}}));
+  }
+
+  // The declared CS must resolve independently of the shadowed base name.
+  const auto controlledS =
+      submit("OPENQASM 2.0; opaque s(theta) a; opaque cs a,b; "
+             "qreg q[2]; creg c[2]; x q[0]; h q[1]; cs q[0],q[1]; "
+             "sdg q[1]; h q[1]; measure q -> c;");
+  ASSERT_EQ(llvm::cantFail(controlledS.check()), QDMI_JOB_STATUS_DONE);
+  EXPECT_EQ(llvm::cantFail(controlledS.getCounts()),
+            (std::map<std::string, size_t>{{"01", shots}}));
+
+  // Prepare |01> with the pulses, then interfere sqrt_iSWAP's +i amplitude.
+  const auto native =
+      submit("OPENQASM 2.0; opaque i a; opaque gpi(t) a; opaque gpi2(t) a; "
+             "opaque sqrt_iswap a,b; qreg q[2]; creg c[2]; "
+             "h q[0]; gpi(pi/4) q[0]; i q[0]; s q[0]; h q[0]; "
+             "gpi2(pi/2) q[1]; h q[1]; sqrt_iswap q[0],q[1]; "
+             "sdg q[1]; cx q[0],q[1]; h q[0]; measure q -> c;");
+  ASSERT_EQ(llvm::cantFail(native.check()), QDMI_JOB_STATUS_DONE);
+  EXPECT_EQ(llvm::cantFail(native.getCounts()),
+            (std::map<std::string, size_t>{{"10", shots}}));
+
+  // A known but unadvertised name and a wrong signature must both fail.
+  for (const auto* gate : {
+           "opaque iswapdg a,b; iswapdg q[0],q[1];",
+           "opaque cp(t) a; cp(pi) q[0];",
+       }) {
+    SCOPED_TRACE(gate);
+    const auto job =
+        submit(std::string{"OPENQASM 2.0; qreg q[2]; creg c[2]; "} + gate +
+               " measure q -> c;");
+    EXPECT_EQ(llvm::cantFail(job.check()), QDMI_JOB_STATUS_FAILED);
+  }
+}
+
 TEST(CompilerQDMIAdapterTest, NativeAliasDevicesUseTheirOwnSignatures) {
   const auto target = llvm::cantFail(
       mlir::compilerTargetFromDevice(openScDevice("native-alias-sc.json")));
@@ -1427,6 +1498,7 @@ TEST(CompilerQDMIAdapterTest, NativeAliasDevicesUseTheirOwnSignatures) {
   })mlir";
   const auto device = openTwoQubitDdsimDevice();
   for (const auto format : {
+           QDMI_PROGRAM_FORMAT_QASM2,
            QDMI_PROGRAM_FORMAT_QASM3,
            QDMI_PROGRAM_FORMAT_QIRBASESTRING,
            QDMI_PROGRAM_FORMAT_QIRADAPTIVESTRING,
@@ -1448,7 +1520,10 @@ TEST(CompilerQDMIAdapterTest, NativeAliasDevicesUseTheirOwnSignatures) {
     MQT_ASSERT_SUCCESS(external);
     for (const auto* compiled : {&*synthesized, &*external}) {
       const auto& payload = compiled->payload();
-      if (format == QDMI_PROGRAM_FORMAT_QASM3) {
+      if (format == QDMI_PROGRAM_FORMAT_QASM2) {
+        EXPECT_NE(payload.find("opaque gpi(p0) q0;"), std::string::npos);
+        EXPECT_NE(payload.find("opaque sqrt_iswap q0, q1;"), std::string::npos);
+      } else if (format == QDMI_PROGRAM_FORMAT_QASM3) {
         EXPECT_NE(payload.find("gpi("), std::string::npos);
         EXPECT_NE(payload.find("sqrt_iswap $"), std::string::npos);
       } else {
@@ -1467,17 +1542,6 @@ TEST(CompilerQDMIAdapterTest, NativeAliasDevicesUseTheirOwnSignatures) {
                 std::vector<std::string>(8, "11"));
     }
   }
-  // OpenQASM 2 declares native gates as opaque gates.
-  auto qasm2 = mlir::CompiledProgram::compile(
-      mlir::OpenQASMProgram("OPENQASM 3; include \"stdgates.inc\"; "
-                            "qubit[2] q; x q[0]; cx q[0], q[1];"),
-      mlir::TargetEnvironment(
-          target, llvm::cantFail(mlir::payloadSpecificationForProgramFormat(
-                      QDMI_PROGRAM_FORMAT_QASM2))));
-  MQT_ASSERT_SUCCESS(qasm2);
-  EXPECT_NE(qasm2->payload().find("opaque gpi(p0) q0;"), std::string::npos);
-  EXPECT_NE(qasm2->payload().find("opaque sqrt_iswap q0, q1;"),
-            std::string::npos);
 }
 
 TEST(CompilerQDMIAdapterTest, NativeAliasQIRPreservesGlobalPhase) {

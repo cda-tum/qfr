@@ -293,7 +293,7 @@ TEST(OperationProperties, ArbitraryPositiveControlsMetadata) {
       "mcp",      "u1",         "cu1",         "u3",         "cu3",
       "cswap",    "measure",    "reset",       "barrier",    "if_else",
       "for_loop", "while_loop", "switch_case", "break_loop", "continue_loop",
-      "store",
+      "store",    "gpi",        "gpi2",        "sqrt_iswap",
   };
 
   const qdmi_test::SessionGuard s{};
