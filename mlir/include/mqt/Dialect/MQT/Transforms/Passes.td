@@ -131,23 +131,6 @@ def NormalizeGlobalPhases : Pass<"normalize-global-phases", "mlir::ModuleOp"> {
   }];
 }
 
-def DropGlobalPhases : Pass<"drop-global-phases", "mlir::ModuleOp"> {
-  let summary = "Discard final-program QC and QCO global phases";
-  let description = [{
-    Erases direct global phases in the function marked `mqt.entry_point`,
-    including its classical execution paths. Phases in helper functions and
-    quantum modifier bodies are retained: they can become observable relative
-    phases under coherent control or non-integer powers. Modules without an
-    entry point are unchanged.
-
-    This pass preserves measurement probabilities, not exact statevectors or
-    unitaries. Run it only when the final program's global phase is irrelevant.
-    It does not remove angle producers; subsequent dead-code elimination may
-    remove unused pure computations. Normalize modifiers separately to expose
-    further disposable phases while retaining relative phases.
-  }];
-}
-
 def UnrollModifiers : Pass<"unroll-modifiers", "mlir::ModuleOp"> {
   let dependentDialects = ["mlir::qc::QCDialect", "mlir::qco::QCODialect"];
   let summary = "Unroll multi-operation modifiers into single-operation ones";

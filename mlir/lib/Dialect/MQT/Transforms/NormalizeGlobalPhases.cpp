@@ -473,6 +473,11 @@ LogicalResult normalizeGlobalPhases(ModuleOp moduleOp, RewriterBase& rewriter) {
   return GlobalPhaseNormalizer(rewriter, nullptr).run(moduleOp);
 }
 
+LogicalResult normalizeAndDropEntryPhase(ModuleOp moduleOp) {
+  IRRewriter rewriter(moduleOp.getContext());
+  return normalizeAndDropEntryPhase(moduleOp, rewriter);
+}
+
 LogicalResult normalizeAndDropEntryPhase(ModuleOp moduleOp,
                                          RewriterBase& rewriter) {
   return GlobalPhaseNormalizer(rewriter, getEntryPoint(moduleOp)).run(moduleOp);

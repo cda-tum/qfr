@@ -97,7 +97,6 @@ void registerMQTCompilerPasses() {
     mqt::registerRemoveUnusedQubits();
     mqt::registerSimplifyQuantum();
     mqt::registerLowerQuantumModifiers();
-    mqt::registerDropGlobalPhases();
     mqt::registerNormalizeGlobalPhases();
     mqt::registerLegalizeControlFlow();
     mqt::registerPromoteClassicalMemory();

@@ -1171,14 +1171,17 @@ TEST_F(GlobalPhaseNormalizationTest, DropsOnlyFinalProgramPhases) {
     if (convertToQCO) {
       pm.addPass(createQCToQCO());
     }
-    pm.addPass(mlir::mqt::createDropGlobalPhases());
+    pm.addPass(
+        mlir::mqt::createNormalizeGlobalPhases({.dropEntryPhase = true}));
     ASSERT_TRUE(succeeded(pm.run(*moduleOp)));
     ASSERT_TRUE(succeeded(verify(*moduleOp)));
+    // The helper and power phases remain; the controlled phase becomes a
+    // relative phase on its control.
     unsigned remaining = 0;
     moduleOp->walk([&](Operation* op) {
       remaining += isa<qc::GPhaseOp, qco::GPhaseOp>(op);
     });
-    EXPECT_EQ(remaining, 4);
+    EXPECT_EQ(remaining, 2);
   }
 }
 
