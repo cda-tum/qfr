@@ -497,36 +497,24 @@ def test_native_serialization_rejects_invalid_native_placements_before_submittin
     assert len(submissions) == 1
 
 
-@pytest.mark.parametrize("program_format", [ProgramFormat.QASM2, ProgramFormat.QASM3, ProgramFormat.QPY])
-def test_native_serialization_rejects_excess_native_width(
-    monkeypatch: pytest.MonkeyPatch, program_format: ProgramFormat
-) -> None:
-    """Native serialization cannot address qubits beyond the device width."""
-    device = MockQDMIDevice(num_qubits=2, operations=["measure", "x"])
-    monkeypatch.setattr(device, "supported_program_formats", lambda: [program_format])
-    submissions = _record_submissions(device)
-    backend = QDMIBackend(device)  # ty: ignore[invalid-argument-type] Device boundary double.
-    circuit = QuantumCircuit(3)
-    circuit.measure_all()
-    with pytest.raises(CircuitValidationError, match="native device has 2"):
-        backend.run(circuit, shots=2)
-    assert not submissions
-
-
 def test_native_sparse_site_addresses(monkeypatch: pytest.MonkeyPatch) -> None:
-    """A disabled site does not shift physical wires or shrink their address range."""
+    """Keep physical addresses and allow idle wires outside the device."""
     device = MockQDMIDevice(num_qubits=2, operations=["measure", "x"])
     sites = [MockQDMIDevice.MockSite(0), MockQDMIDevice.MockSite(2)]
     monkeypatch.setattr(device, "sites", lambda: sites)
     monkeypatch.setattr(device.operations()[0], "sites", lambda: sites)
     submissions = _record_submissions(device)
     backend = QDMIBackend(device)  # ty: ignore[invalid-argument-type] Device boundary double.
-    circuit = QuantumCircuit(3, 1)
+    circuit = QuantumCircuit(7, 1)
     circuit.measure(2, 0)
     assert backend.target.num_qubits == 3
     backend.run(circuit, shots=1)
     circuit.measure(1, 0)
-    with pytest.raises(UnsupportedOperationError, match=r"native device qubits \(1\)\. Use backend\.compile"):
+    with pytest.raises(UnsupportedOperationError, match=r"qubits \(1\).*backend\.compile"):
+        backend.run(circuit, shots=1)
+    circuit.data.pop()
+    circuit.barrier(6)
+    with pytest.raises(UnsupportedOperationError, match=r"(?i)barrier.*6"):
         backend.run(circuit, shots=1)
     assert len(submissions) == 1
 

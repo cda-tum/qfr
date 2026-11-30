@@ -31,7 +31,6 @@
 #include "llvm/ADT/STLFunctionalExtras.h"
 #include "llvm/ADT/SmallBitVector.h"
 #include "llvm/ADT/SmallVector.h"
-#include "llvm/ADT/StringMap.h"
 #include "llvm/ADT/StringRef.h"
 #include "llvm/Support/CheckedArithmetic.h"
 #include "llvm/Support/Error.h"
@@ -575,6 +574,13 @@ struct CompilerTarget::Storage {
       function_ref<std::optional<double>(size_t)> parameterAt = nullptr,
       function_ref<bool(const OperationCapability&)> capabilityFilter =
           nullptr) const;
+  [[nodiscard]] ArrayRef<size_t> canonicalCandidates(StringRef name) const;
+  [[nodiscard]] const OperationCapability*
+  findCapability(ArrayRef<size_t> candidates, size_t arity,
+                 std::optional<size_t> numParameters,
+                 std::optional<ArrayRef<SiteId>> orderedSites,
+                 bool variadicOnly,
+                 function_ref<bool(const OperationCapability&)> accepts) const;
   [[nodiscard]] bool supportsGate(
       GateKind gate,
       std::optional<ArrayRef<SiteId>> orderedSites = std::nullopt,
@@ -599,10 +605,9 @@ struct CompilerTarget::Storage {
   size_t maximumDegree = 0;
   NativeOperations::Kind nativeOperationsKind;
   SmallVector<OperationCapability> operations;
-  // Keep map entries compact when a name has only one capability.
-  llvm::StringMap<SmallVector<size_t, 1>> capabilities;
-  // Both names borrow the immutable strings owned by operations.
-  llvm::DenseMap<StringRef, SmallVector<StringRef, 1>> reportedNames;
+  // Keys borrow the immutable strings owned by operations.
+  llvm::DenseMap<StringRef, SmallVector<size_t, 1>> capabilities;
+  llvm::DenseMap<StringRef, SmallVector<size_t, 1>> reportedCapabilities;
   // Empty sets mean unrestricted placements or full one-qubit coverage.
   // Nonempty keys borrow immutable site tuples owned by operations.
   std::vector<llvm::DenseSet<ArrayRef<SiteId>>> operationSites;
@@ -761,10 +766,7 @@ llvm::Error CompilerTarget::Storage::initialize(bool deviceConstraints) {
         }
       }
       capabilities[operation.canonicalName()].emplace_back(index);
-      auto& canonicalNames = reportedNames[operation.name()];
-      if (!llvm::is_contained(canonicalNames, operation.canonicalName())) {
-        canonicalNames.push_back(operation.canonicalName());
-      }
+      reportedCapabilities[operation.name()].emplace_back(index);
     }
   }
 
@@ -901,34 +903,56 @@ bool CompilerTarget::Storage::supportsOperation(
     std::optional<ArrayRef<SiteId>> orderedSites, bool variadicOnly,
     function_ref<std::optional<double>(size_t)> parameterAt,
     function_ref<bool(const OperationCapability&)> capabilityFilter) const {
-  if (operationName.empty() || (!sites.empty() && arity > sites.size()) ||
-      (orderedSites && orderedSites->size() != arity)) {
-    return false;
-  }
   if (nativeOperationsKind == NativeOperations::Kind::Unrestricted) {
     return !operationName.trim().empty() &&
-           (!orderedSites || permitsPlacement(*orderedSites));
-  }
-  auto found = capabilities.find(operationName);
-  if (found == capabilities.end()) {
-    found = capabilities.find(canonicalOperationName(operationName));
-  }
-  if (found == capabilities.end()) {
-    return false;
-  }
-  return llvm::any_of(found->second, [&](const auto index) {
-    const auto& operation = operations[index];
-    return (!variadicOnly || operation.arity().kind() ==
-                                 OperationCapability::Arity::Kind::Variadic) &&
-           operation.arity().accepts(arity) &&
-           (!numParameters || operation.numParameters() == *numParameters) &&
+           (sites.empty() || arity <= sites.size()) &&
            (!orderedSites ||
-            (operationSites[index].empty()
-                 ? permitsPlacement(*orderedSites)
-                 : operationSites[index].contains(*orderedSites))) &&
-           (capabilityFilter ? capabilityFilter(operation)
-                             : matchesParameters(operation, parameterAt));
-  });
+            (orderedSites->size() == arity && permitsPlacement(*orderedSites)));
+  }
+  return findCapability(
+             canonicalCandidates(operationName), arity, numParameters,
+             orderedSites, variadicOnly, [&](const auto& operation) {
+               return capabilityFilter
+                          ? capabilityFilter(operation)
+                          : matchesParameters(operation, parameterAt);
+             }) != nullptr;
+}
+
+ArrayRef<size_t>
+CompilerTarget::Storage::canonicalCandidates(StringRef name) const {
+  auto found = capabilities.find(name);
+  if (found == capabilities.end()) {
+    found = capabilities.find(canonicalOperationName(name));
+  }
+  return found != capabilities.end() ? ArrayRef(found->second)
+                                     : ArrayRef<size_t>{};
+}
+
+const CompilerTarget::OperationCapability*
+CompilerTarget::Storage::findCapability(
+    ArrayRef<size_t> candidates, size_t arity,
+    std::optional<size_t> numParameters,
+    std::optional<ArrayRef<SiteId>> orderedSites, bool variadicOnly,
+    function_ref<bool(const OperationCapability&)> accepts) const {
+  if ((!sites.empty() && arity > sites.size()) ||
+      (orderedSites && orderedSites->size() != arity)) {
+    return nullptr;
+  }
+  for (const auto index : candidates) {
+    const auto& operation = operations[index];
+    if ((!variadicOnly || operation.arity().kind() ==
+                              OperationCapability::Arity::Kind::Variadic) &&
+        operation.arity().accepts(arity) &&
+        (!numParameters || operation.numParameters() == *numParameters) &&
+        (!orderedSites ||
+         (operationSites[index].empty()
+              ? permitsPlacement(*orderedSites)
+              : operationSites[index].contains(*orderedSites))) &&
+        accepts(operation)) {
+      return &operation;
+    }
+  }
+  return nullptr;
 }
 
 static bool
@@ -1631,37 +1655,14 @@ CompilerTarget::OperationMatch CompilerTarget::findOperation(
     function_ref<std::optional<double>(size_t)> parameterAt,
     std::optional<ArrayRef<SiteId>> sites, size_t numControls,
     function_ref<bool(const OperationCapability&)> filter) const {
-  if (const auto alias = nativeGateAlias(name);
-      alias && numControls == 0 && arity == alias->numQubits &&
-      numParameters == alias->numNativeParameters()) {
-    SmallVector<std::optional<double>> native;
-    for (size_t index = 0; index < numParameters; ++index) {
-      native.push_back(parameterAt(index));
-    }
-    const auto parameters = alias->expandParameters<std::optional<double>>(
-        native, [](double value) { return std::optional(value); });
-    // The caller passes native operands, so only the same spelling fits.
-    return findOperation(alias->canonicalName, arity, parameters, sites, 0,
-                         [&](const OperationCapability& capability) {
-                           return capability.name().trim().equals_insensitive(
-                                      name.trim()) &&
-                                  (!filter || filter(capability));
-                         });
-  }
   const auto select = [&](StringRef spelling, bool variadicOnly) {
-    const OperationCapability* selected = nullptr;
-    const bool supported = storage_->supportsOperation(
-        spelling, arity, numParameters, sites, variadicOnly, nullptr,
-        [&](const OperationCapability& operation) {
-          if ((!sites && !storage_->coversAllSites(operation)) ||
-              !matchesParameters(operation, parameterAt) ||
-              (filter && !filter(operation))) {
-            return false;
-          }
-          selected = &operation;
-          return true;
+    return storage_->findCapability(
+        storage_->canonicalCandidates(spelling), arity, numParameters, sites,
+        variadicOnly, [&](const OperationCapability& operation) {
+          return (sites || storage_->coversAllSites(operation)) &&
+                 matchesParameters(operation, parameterAt) &&
+                 (!filter || filter(operation));
         });
-    return supported ? selected : nullptr;
   };
   if (numControls != 0 && numControls <= 2) {
     if (const auto* operation =
@@ -1685,30 +1686,38 @@ const CompilerTarget::OperationCapability* CompilerTarget::findNativeCall(
     StringRef name, size_t arity, ArrayRef<std::optional<double>> parameters,
     std::optional<ArrayRef<SiteId>> sites,
     function_ref<bool(const OperationCapability&)> filter) const {
-  const auto reported = storage_->reportedNames.find(name);
-  if (reported == storage_->reportedNames.end()) {
+  const auto reported = storage_->reportedCapabilities.find(name);
+  const bool exact = reported != storage_->reportedCapabilities.end();
+  const auto alias = nativeGateAlias(name);
+  const bool expand = alias && arity == alias->numQubits &&
+                      parameters.size() == alias->numNativeParameters();
+  if (!exact && !expand) {
     return findOperation(name, arity, parameters, sites, 0, filter).capability;
   }
-  const auto matches = [&](const OperationCapability& candidate) {
-    return candidate.name() == name && (!filter || filter(candidate));
-  };
-  const auto alias = nativeGateAlias(name);
-  for (const auto canonicalName : reported->second) {
-    auto spelling = canonicalName;
-    if (alias && canonicalName == alias->canonicalName) {
-      if (arity != alias->numQubits ||
-          parameters.size() != alias->numNativeParameters()) {
-        continue;
-      }
-      spelling = name;
-    }
-    if (const auto* match =
-            findOperation(spelling, arity, parameters, sites, 0, matches)
-                .capability) {
-      return match;
-    }
-  }
-  return nullptr;
+  const auto candidates =
+      exact ? ArrayRef(reported->second)
+            : storage_->canonicalCandidates(alias->canonicalName);
+  const auto expanded =
+      expand
+          ? alias->expandParameters<std::optional<double>>(
+                parameters, [](double value) { return std::optional(value); })
+          : SmallVector<std::optional<double>>{};
+  return storage_->findCapability(
+      candidates, arity,
+      alias ? std::nullopt : std::optional(parameters.size()), sites, false,
+      [&](const OperationCapability& operation) {
+        const bool isAlias =
+            alias && operation.canonicalName() == alias->canonicalName;
+        const auto values = isAlias ? ArrayRef(expanded) : parameters;
+        return (exact ||
+                operation.name().trim().equals_insensitive(name.trim())) &&
+               (!isAlias || expand) &&
+               operation.numParameters() == values.size() &&
+               (sites || storage_->coversAllSites(operation)) &&
+               matchesParameters(operation,
+                                 [&](size_t i) { return values[i]; }) &&
+               (!filter || filter(operation));
+      });
 }
 
 bool CompilerTarget::supports(::mlir::Operation* operation) const {

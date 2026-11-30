@@ -541,11 +541,9 @@ public:
     bool genericControls = false;
   };
 
-  /// Select an executable spelling accepted by the optional format filter.
+  /// Select a capability for a compiler operation and its operands.
   ///
-  /// The name is a compiler operation name or a reported spelling. A native
-  /// alias name with its native parameters matches only capabilities of the
-  /// same spelling. Prefer named controlled operations, then variadic base
+  /// Prefer named controlled operations, then variadic base
   /// operations. Unknown sites require support at every legal ordered
   /// placement. The capability is null for unsupported operations and
   /// unrestricted native-operation sets.
@@ -566,7 +564,9 @@ public:
                     nullptr) const;
 
   /// Resolve a receiver-defined call by its exact reported name when present.
-  /// Otherwise use the same canonical matching as findOperation.
+  /// A recognized native alias takes the parameters left open by its
+  /// definition. If no exact name exists, match native aliases
+  /// case-insensitively and use canonical matching for other names.
   [[nodiscard]] const OperationCapability*
   findNativeCall(llvm::StringRef name, size_t arity,
                  llvm::ArrayRef<std::optional<double>> parameters,

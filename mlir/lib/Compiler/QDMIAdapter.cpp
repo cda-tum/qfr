@@ -911,15 +911,9 @@ snapshotTargetEnvironment(const qdmi::Device& device,
 
 Expected<TargetEnvironment>
 targetEnvironmentFromDevice(const qdmi::Device& device,
-                            std::optional<QDMI_Program_Format> format) {
-  return snapshotTargetEnvironment(device, format, /*includeCalibration=*/true,
-                                   /*requireSerializer=*/true);
-}
-
-Expected<TargetEnvironment>
-nativeEnvironmentFromDevice(const qdmi::Device& device,
-                            std::optional<QDMI_Program_Format> format) {
-  return snapshotTargetEnvironment(device, format, /*includeCalibration=*/false,
+                            std::optional<QDMI_Program_Format> format,
+                            bool includeCalibration) {
+  return snapshotTargetEnvironment(device, format, includeCalibration,
                                    /*requireSerializer=*/true);
 }
 
@@ -1148,7 +1142,8 @@ CompiledProgram::serializeAttached(QCProgram program,
 Expected<CompiledProgram>
 CompiledProgram::serialize(QCProgram program, const qdmi::Device& device,
                            std::optional<QDMI_Program_Format> format) {
-  auto environment = nativeEnvironmentFromDevice(device, format);
+  auto environment = targetEnvironmentFromDevice(device, format,
+                                                 /*includeCalibration=*/false);
   if (!environment) {
     return environment.takeError();
   }

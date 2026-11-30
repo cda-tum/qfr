@@ -81,14 +81,18 @@ Discovery opens fresh sessions without explicit authentication parameters.
 ordered placements, parameter constraints, and calibration. Qubit indices remain
 physical site IDs. Only sites with single-qubit gates and measurement are
 placeable; disabled sites leave holes. Durations and coherence times use the
-snapshot's timing unit and scale factor.
+snapshot's timing unit and scale factor when they can be expressed in seconds.
 
 MQT Core resolves device aliases. Fixed parameter variants retain separate
-Target names, and unrecognized native operations become opaque Qiskit gates.
-Control flow and classical assignment follow the selected execution format's
-capabilities. Use `backend.validate_circuit(circuit)` to check the projected
-instruction set. Pass `native=True` to check physical placements and parameter
-values as well. All-to-all devices do not materialize a coupling map.
+target names. An unrecognized fixed-arity operation becomes an opaque Qiskit
+gate. A variadic operation with no Qiskit representation remains available to
+native circuits through `run`. Control flow and classical assignment follow the
+selected execution format's capabilities. Use Qiskit's
+`backend.target.instruction_supported(...)` to query a transpiler instruction.
+To prepare a native circuit without submitting a job, call
+`serialize_program(circuit, target=backend.device)`. It checks the device
+operations and returns the payload and readout layout that `backend.run`
+accepts.
 
 Devices with computational resonators expose single-qubit gates and measurement
 in the Qiskit target. Use `backend.run(backend.compile(qc))` for circuits with

@@ -912,7 +912,8 @@ payloadForOutput(OutputFormat output) {
   if (!nb::isinstance<mlir::TargetEnvironment>(target)) {
     const auto device = resolveDevice(target);
     const nb::gil_scoped_release release;
-    snapshot = unwrap(mlir::nativeEnvironmentFromDevice(device));
+    snapshot = unwrap(mlir::targetEnvironmentFromDevice(
+        device, std::nullopt, /*includeCalibration=*/false));
   }
   const auto& environment =
       snapshot ? *snapshot : nb::cast<const mlir::TargetEnvironment&>(target);
