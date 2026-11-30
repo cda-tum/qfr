@@ -16,7 +16,6 @@
 #include "mqt/Dialect/MQT/IR/MQTDialect.h"
 #include "mqt/Dialect/QCO/IR/QCODialect.h"
 #include "mqt/Dialect/QCO/IR/QCOOps.h"
-#include "mqt/Dialect/QCO/Utils/LinearityUtils.h"
 #include "mqt/Dialect/QTensor/IR/QTensorDialect.h"
 #include "mqt/Dialect/QTensor/IR/QTensorOps.h"
 
@@ -55,6 +54,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <map>
+#include <optional>
 #include <utility>
 
 namespace mlir {
@@ -63,77 +63,6 @@ using namespace qco;
 
 #define GEN_PASS_DEF_JEFFTOQCO
 #include "mqt/Conversion/JeffToQCO/JeffToQCO.h.inc"
-
-/// Restore scalar static sites from the marked register's constant accesses.
-static LogicalResult restoreStaticQubits(ModuleOp moduleOp) {
-  SmallVector<qtensor::AllocOp> allocations;
-  moduleOp.walk([&](qtensor::AllocOp op) {
-    if (op->hasAttr("mqt.static_qubits")) {
-      allocations.push_back(op);
-    }
-  });
-  if (!allocations.empty() && failed(qco::verifyLinearity(moduleOp))) {
-    return failure();
-  }
-  for (auto allocation : allocations) {
-    auto entryPoint = mqt::getEntryPoint(moduleOp);
-    if (!entryPoint ||
-        allocation->getBlock() != &entryPoint.getBody().front()) {
-      return allocation.emitError(
-          "static qubit register requires the program entry block");
-    }
-    OpBuilder builder(allocation);
-    std::map<int64_t, Value> slots;
-    auto tensor = allocation.getResult();
-    while (true) {
-      auto* user = *tensor.user_begin();
-      if (user->getBlock() != allocation->getBlock()) {
-        return user->emitError(
-            "static qubit register accesses require the program entry block");
-      }
-      if (isa<qtensor::DeallocOp>(user)) {
-        builder.setInsertionPoint(user);
-        for (auto& slot : slots) {
-          if (slot.second) {
-            SinkOp::create(builder, user->getLoc(), slot.second);
-          }
-        }
-        user->erase();
-        break;
-      }
-      Value index;
-      if (auto extract = dyn_cast<qtensor::ExtractOp>(user)) {
-        index = extract.getIndex();
-      } else if (auto insert = dyn_cast<qtensor::InsertOp>(user)) {
-        index = insert.getIndex();
-      } else {
-        return user->emitError("static qubit register requires constant-index "
-                               "extraction, reinsertion, and deallocation");
-      }
-      auto offset = getConstantIntValue(index);
-      if (!offset || *offset < 0 ||
-          *offset >= allocation.getType().getDimSize(0)) {
-        return user->emitError(
-            "static qubit register requires in-bounds constant indices");
-      }
-      if (auto extract = dyn_cast<qtensor::ExtractOp>(user)) {
-        auto [slot, firstAccess] = slots.try_emplace(*offset);
-        if (firstAccess) {
-          slot->second = StaticOp::create(builder, extract.getLoc(), *offset);
-        }
-        extract.getResult().replaceAllUsesWith(slot->second);
-        slot->second = {};
-        extract.getOutTensor().replaceAllUsesWith(extract.getTensor());
-      } else if (auto insert = dyn_cast<qtensor::InsertOp>(user)) {
-        slots[*offset] = insert.getScalar();
-        insert.getResult().replaceAllUsesWith(insert.getDest());
-      }
-      user->erase();
-    }
-    allocation.erase();
-  }
-  return success();
-}
 
 /// Restore input names from jeff text metadata.
 static LogicalResult deserializeInputNames(func::FuncOp function) {
@@ -471,6 +400,102 @@ static Value forwardedRegister(Value value, Block& block, ValueRange inputs,
              : Value{};
 }
 
+/// Lower a marked register without creating an intermediate QTensor.
+static LogicalResult lowerStaticRegister(jeff::QuregAllocOp op,
+                                         ConversionPatternRewriter& rewriter) {
+  auto function = op->getParentOfType<func::FuncOp>();
+  if (!function || !mqt::isEntryPoint(function) ||
+      op->getBlock() != &function.getBody().front()) {
+    return op.emitError(
+        "static qubit register requires the program entry block");
+  }
+  struct Access {
+    Operation* operation;
+    int64_t index;
+  };
+  SmallVector<Access> accesses;
+  Value reg = op.getQreg();
+  while (true) {
+    if (!reg.hasOneUse()) {
+      return op.emitError(
+          "static qubit register requires one use per register value");
+    }
+    auto* user = *reg.user_begin();
+    if (user->getBlock() != op->getBlock()) {
+      return user->emitError(
+          "static qubit register accesses require the program entry block");
+    }
+    if (isa<jeff::QuregFreeZeroOp>(user)) {
+      accesses.push_back({.operation = user, .index = 0});
+      break;
+    }
+    Value index;
+    if (auto extract = dyn_cast<jeff::QuregExtractIndexOp>(user)) {
+      index = extract.getIndex();
+      reg = extract.getOutQreg();
+    } else if (auto insert = dyn_cast<jeff::QuregInsertIndexOp>(user)) {
+      index = insert.getIndex();
+      reg = insert.getOutQreg();
+    } else {
+      return user->emitError("static qubit register requires constant-index "
+                             "extraction, reinsertion, and deallocation");
+    }
+    auto convertedIndex = rewriter.getRemappedValue(index);
+    auto offset =
+        convertedIndex ? getConstantIntValue(convertedIndex) : std::nullopt;
+    if (!offset) {
+      if (auto literal = index.getDefiningOp<jeff::IntConst32Op>()) {
+        offset = literal.getValAttr().getInt();
+      }
+    }
+    if (!offset || *offset < 0 || *offset >= op.getType().getLength()) {
+      return user->emitError(
+          "static qubit register requires in-bounds constant indices");
+    }
+    accesses.push_back({.operation = user, .index = *offset});
+  }
+
+  std::map<int64_t, Value> slots;
+  for (auto [operation, index] : accesses) {
+    if (auto extract = dyn_cast<jeff::QuregExtractIndexOp>(operation)) {
+      auto [slot, firstAccess] = slots.try_emplace(index);
+      if (firstAccess) {
+        rewriter.setInsertionPoint(op);
+        slot->second = StaticOp::create(rewriter, extract.getLoc(), index);
+      }
+      if (!slot->second) {
+        return extract.emitError(
+            "cannot extract a register slot that is already extracted");
+      }
+      rewriter.replaceOp(extract, {extract.getInQreg(), slot->second});
+      slot->second = {};
+    } else if (auto insert = dyn_cast<jeff::QuregInsertIndexOp>(operation)) {
+      auto slot = slots.find(index);
+      if (slot == slots.end() || slot->second) {
+        return insert.emitError(
+            "static qubit register insertion must restore an extracted slot");
+      }
+      auto qubit = rewriter.getRemappedValue(insert.getInQubit());
+      if (!qubit || !isa<QubitType>(qubit.getType())) {
+        return rewriter.notifyMatchFailure(op,
+                                           "static qubit is not converted yet");
+      }
+      slot->second = qubit;
+      rewriter.replaceOp(insert, insert.getInQreg());
+    } else {
+      rewriter.setInsertionPoint(operation);
+      for (auto& slot : slots) {
+        if (slot.second) {
+          SinkOp::create(rewriter, operation->getLoc(), slot.second);
+        }
+      }
+      rewriter.eraseOp(operation);
+    }
+  }
+  rewriter.eraseOp(op);
+  return success();
+}
+
 namespace {
 
 /// Converts jeff.int_array_const1 to cbit.alloc + cbit.store
@@ -764,6 +789,9 @@ struct ConvertJeffQuregAllocOpToQCO final
       return op.emitError("mqt.static_qubits requires a fixed-size register "
                           "with matching constant size");
     }
+    if (isStatic) {
+      return lowerStaticRegister(op, rewriter);
+    }
     Value size;
     if (sizeValue.has_value()) {
       size = arith::ConstantOp::create(rewriter, op.getLoc(),
@@ -772,12 +800,7 @@ struct ConvertJeffQuregAllocOpToQCO final
     } else {
       size = toIndex(op.getLoc(), adaptor.getNumQubits(), rewriter);
     }
-    auto allocation =
-        qtensor::AllocOp::create(rewriter, op.getLoc(), tensorType, size);
-    if (isStatic) {
-      allocation->setAttr("mqt.static_qubits", rewriter.getUnitAttr());
-    }
-    rewriter.replaceOp(op, allocation.getResult());
+    rewriter.replaceOpWithNewOp<qtensor::AllocOp>(op, tensorType, size);
     return success();
   }
 };
@@ -1639,10 +1662,6 @@ protected:
     moduleOp->removeAttr("jeff.version");
     moduleOp->removeAttr("jeff.versionMinor");
     moduleOp->removeAttr("jeff.versionPatch");
-    if (failed(restoreStaticQubits(moduleOp)) ||
-        failed(qco::verifyLinearity(moduleOp))) {
-      signalPassFailure();
-    }
   }
 };
 

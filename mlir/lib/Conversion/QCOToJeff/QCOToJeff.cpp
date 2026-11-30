@@ -19,7 +19,6 @@
 #include "mqt/Dialect/MQT/Utils/Modifiers.h"
 #include "mqt/Dialect/QCO/IR/QCODialect.h"
 #include "mqt/Dialect/QCO/IR/QCOOps.h"
-#include "mqt/Dialect/QCO/Utils/LinearityUtils.h"
 #include "mqt/Dialect/QTensor/IR/QTensorDialect.h"
 #include "mqt/Dialect/QTensor/IR/QTensorOps.h"
 #include "mqt/Support/IntegerExpressions.h"
@@ -159,43 +158,6 @@ static LogicalResult serializeInputNames(func::FuncOp function) {
       return failure();
     }
   }
-  return success();
-}
-
-/// Use static site IDs as indices into one marked register.
-static LogicalResult groupStaticQubits(ModuleOp moduleOp) {
-  SmallVector<StaticOp> qubits;
-  moduleOp.walk([&](StaticOp op) { qubits.push_back(op); });
-  if (qubits.empty()) {
-    return success();
-  }
-  int64_t size = 0;
-  for (auto qubit : qubits) {
-    if (qubit.getIndex() >= std::numeric_limits<int32_t>::max()) {
-      return qubit.emitError(
-          "static site index exceeds the jeff register size limit");
-    }
-    size = std::max(size, static_cast<int64_t>(qubit.getIndex()) + 1);
-  }
-
-  OpBuilder builder(qubits.front());
-  auto loc = qubits.front().getLoc();
-  auto length = arith::ConstantIndexOp::create(builder, loc, size);
-  auto allocation = qtensor::AllocOp::create(builder, loc, length);
-  Value tensor = allocation.getResult();
-  for (auto qubit : qubits) {
-    builder.setInsertionPoint(qubit);
-    auto offset = arith::ConstantIndexOp::create(
-        builder, qubit.getLoc(), static_cast<int64_t>(qubit.getIndex()));
-    auto extract =
-        qtensor::ExtractOp::create(builder, qubit.getLoc(), tensor, offset);
-    qubit.getQubit().replaceAllUsesWith(extract.getResult());
-    tensor = extract.getOutTensor();
-    qubit.erase();
-  }
-  allocation->setAttr("mqt.static_qubits", builder.getUnitAttr());
-  builder.setInsertionPoint(allocation->getBlock()->getTerminator());
-  qtensor::DeallocOp::create(builder, loc, tensor);
   return success();
 }
 
@@ -1215,6 +1177,55 @@ struct ConvertIntegerExpression final : ConversionPattern {
   }
 };
 
+/// Convert all static qubits to accesses of one marked `jeff` register.
+struct ConvertQCOStaticOpsToJeff final : OpConversionPattern<StaticOp> {
+  using OpConversionPattern::OpConversionPattern;
+
+  LogicalResult
+  matchAndRewrite(StaticOp op, OpAdaptor /*adaptor*/,
+                  ConversionPatternRewriter& rewriter) const override {
+    auto loc = op.getLoc();
+    SmallVector<StaticOp> qubits;
+    uint64_t largestSite = 0;
+    op->getParentOfType<ModuleOp>().walk([&](StaticOp qubit) {
+      qubits.push_back(qubit);
+      largestSite = std::max(largestSite, qubit.getIndex());
+    });
+    if (largestSite >= std::numeric_limits<int32_t>::max()) {
+      return op.emitError(
+          "static site index exceeds the jeff register size limit");
+    }
+    auto marker = createTextMetadata(loc, "mqt.static_qubits", "");
+    if (failed(marker)) {
+      return failure();
+    }
+    rewriter.setInsertionPoint(qubits.front());
+    const auto length = static_cast<int32_t>(largestSite) + 1;
+    auto size = jeff::IntConst32Op::create(rewriter, loc, length);
+    auto allocation = jeff::QuregAllocOp::create(
+        rewriter, loc, jeff::QuregType::get(rewriter.getContext(), length),
+        size);
+    if (failed(jeff::setMetadata(allocation.getOperation(),
+                                 rewriter.getArrayAttr({*marker})))) {
+      return failure();
+    }
+    auto* terminator = qubits.front()->getBlock()->getTerminator();
+    Value reg = allocation.getQreg();
+    for (auto qubit : qubits) {
+      rewriter.setInsertionPoint(qubit);
+      auto index = jeff::IntConst32Op::create(
+          rewriter, qubit.getLoc(), static_cast<int32_t>(qubit.getIndex()));
+      auto extract = jeff::QuregExtractIndexOp::create(rewriter, qubit.getLoc(),
+                                                       reg, index);
+      rewriter.replaceOp(qubit, extract.getOutQubit());
+      reg = extract.getOutQreg();
+    }
+    rewriter.setInsertionPoint(terminator);
+    jeff::QuregFreeZeroOp::create(rewriter, loc, reg);
+    return success();
+  }
+};
+
 /// Converts qtensor.alloc to jeff.qureg_alloc
 struct ConvertQTensorAllocOp final : OpConversionPattern<qtensor::AllocOp> {
   using OpConversionPattern::OpConversionPattern;
@@ -1222,25 +1233,10 @@ struct ConvertQTensorAllocOp final : OpConversionPattern<qtensor::AllocOp> {
   LogicalResult
   matchAndRewrite(qtensor::AllocOp op, OpAdaptor adaptor,
                   ConversionPatternRewriter& rewriter) const override {
-    const bool isStatic = op->hasAttr("mqt.static_qubits");
-    ArrayAttr metadata;
-    if (isStatic) {
-      auto marker = createTextMetadata(op.getLoc(), "mqt.static_qubits", "");
-      if (failed(marker)) {
-        return failure();
-      }
-      metadata = rewriter.getArrayAttr({*marker});
-    }
-    auto qregType =
+    auto type =
         jeff::QuregType::get(rewriter.getContext(), op.getType().getShape()[0]);
-    auto allocation = jeff::QuregAllocOp::create(rewriter, op.getLoc(),
-                                                 qregType, adaptor.getSize());
-    if (metadata &&
-        failed(jeff::setMetadata(allocation.getOperation(), metadata))) {
-      rewriter.eraseOp(allocation);
-      return failure();
-    }
-    rewriter.replaceOp(op, allocation.getQreg());
+    rewriter.replaceOpWithNewOp<jeff::QuregAllocOp>(op, type,
+                                                    adaptor.getSize());
     return success();
   }
 };
@@ -2190,10 +2186,6 @@ protected:
     auto moduleOp = getOperation();
     // `jeff` has no qubit layout metadata.
     moduleOp->removeAttr(mqt::kLayoutAttr);
-    if (failed(qco::verifyLinearity(moduleOp))) {
-      signalPassFailure();
-      return;
-    }
     const auto modifiers = moduleOp.walk([](Operation* op) {
       if (!isa<CtrlOp, InvOp, PowOp>(op)) {
         return WalkResult::advance();
@@ -2321,10 +2313,6 @@ protected:
       signalPassFailure();
       return;
     }
-    if (failed(groupStaticQubits(moduleOp))) {
-      signalPassFailure();
-      return;
-    }
     ConversionTarget target(*context);
     RewritePatternSet patterns(context);
     QCOToJeffTypeConverter typeConverter(context);
@@ -2410,11 +2398,11 @@ protected:
                  ConvertClassicalLoadToJeff<memref::LoadOp>,
                  ConvertCBitReadOpToJeff, ConvertCBitWriteOpToJeff,
                  ConvertQCOGPhaseOpToJeff>(typeConverter, context, &state);
-    patterns.add<ConvertQTensorAllocOp, ConvertQTensorExtractOp,
-                 ConvertQTensorInsertOp, ConvertQTensorDeallocOp,
-                 ConvertQCOAllocOpToJeff, ConvertQCOSinkOpToJeff,
-                 ConvertQCOMeasureOpToJeff, ConvertQCOResetOpToJeff>(
-        typeConverter, context);
+    patterns.add<ConvertQCOStaticOpsToJeff, ConvertQTensorAllocOp,
+                 ConvertQTensorExtractOp, ConvertQTensorInsertOp,
+                 ConvertQTensorDeallocOp, ConvertQCOAllocOpToJeff,
+                 ConvertQCOSinkOpToJeff, ConvertQCOMeasureOpToJeff,
+                 ConvertQCOResetOpToJeff>(typeConverter, context);
 
     using JK = JeffKind;
     using PP = PPRPaulis;

@@ -368,9 +368,9 @@ TEST_F(JeffRoundTripTest, PreservesStaticSitesAcrossRepeatedExchange) {
     } {
       func.func @main() -> i1 {
         %size = jeff.int_const32(6) : i32
-        %index = jeff.int_const32(5) : i32
         %zero = jeff.int_const32(0) : i32
         %reg = jeff.qureg_alloc(%size) : !jeff.qureg<6>
+        %index = jeff.int_const32(5) : i32
         %r0, %a = jeff.qureg_extract_index(%index) %reg : (!jeff.qureg<6>, i32) -> (!jeff.qureg<6>, !jeff.qubit)
         %r1, %b = jeff.qureg_extract_index(%zero) %r0 : (!jeff.qureg<6>, i32) -> (!jeff.qureg<6>, !jeff.qubit)
         %x = jeff.x {is_adjoint = false, num_ctrls = 0 : i8, power = 1 : i8} %a : !jeff.qubit
@@ -415,6 +415,37 @@ TEST_F(JeffRoundTripTest, PreservesStaticSitesAcrossRepeatedExchange) {
     });
     EXPECT_TRUE(failed(convertJeffToQCO(*invalid)));
     EXPECT_TRUE(sawBoundsError);
+  }
+  {
+    auto invalid = OwningOpRef<ModuleOp>(program->clone());
+    auto main = invalid->lookupSymbol<func::FuncOp>("main");
+    auto reg = *main.getOps<mlir::jeff::QuregAllocOp>().begin();
+    OpBuilder duplicate(main.getBody().front().getTerminator());
+    mlir::jeff::QuregFreeZeroOp::create(duplicate, main.getLoc(),
+                                        reg.getQreg());
+    ASSERT_TRUE(succeeded(verify(*invalid)));
+    EXPECT_TRUE(failed(convertJeffToQCO(*invalid)));
+  }
+  {
+    auto invalid = OwningOpRef<ModuleOp>(program->clone());
+    invalid->walk([](mlir::jeff::IntConst32Op op) {
+      if (op.getVal() == 0) {
+        op.setVal(5);
+      }
+    });
+    ASSERT_TRUE(succeeded(verify(*invalid)));
+    EXPECT_TRUE(failed(convertJeffToQCO(*invalid)));
+  }
+  {
+    auto invalid = OwningOpRef<ModuleOp>(program->clone());
+    auto main = invalid->lookupSymbol<func::FuncOp>("main");
+    auto insert = *main.getOps<mlir::jeff::QuregInsertIndexOp>().begin();
+    OpBuilder misplaced(insert);
+    auto index =
+        mlir::jeff::IntConst32Op::create(misplaced, insert.getLoc(), 2);
+    insert.getIndexMutable().assign(index);
+    ASSERT_TRUE(succeeded(verify(*invalid)));
+    EXPECT_TRUE(failed(convertJeffToQCO(*invalid)));
   }
   for (int round = 0; round < 2; ++round) {
     SCOPED_TRACE(round);
