@@ -70,7 +70,6 @@
 #include "llvm/ADT/SmallVector.h"
 #include "llvm/ADT/StringSwitch.h"
 
-#include <algorithm>
 #include <cassert>
 #include <cstddef>
 #include <cstdint>
@@ -161,45 +160,14 @@ static LogicalResult serializeInputNames(func::FuncOp function) {
   return success();
 }
 
-/// Use static site IDs as indices into one marked register.
-static LogicalResult groupStaticQubits(ModuleOp moduleOp) {
-  SmallVector<StaticOp> qubits;
-  uint64_t largestSite = 0;
-  moduleOp.walk([&](StaticOp op) {
-    qubits.push_back(op);
-    largestSite = std::max(largestSite, op.getIndex());
-  });
-  if (qubits.empty()) {
-    return success();
-  }
-  if (largestSite >= std::numeric_limits<int32_t>::max()) {
-    return qubits.front().emitError(
-        "static site index exceeds the jeff register size limit");
-  }
-  const auto size = static_cast<int64_t>(largestSite) + 1;
-
-  OpBuilder builder(qubits.front());
-  auto loc = qubits.front().getLoc();
-  auto length = arith::ConstantIndexOp::create(builder, loc, size);
-  auto allocation = qtensor::AllocOp::create(builder, loc, length);
-  Value tensor = allocation.getResult();
-  for (auto qubit : qubits) {
-    builder.setInsertionPoint(qubit);
-    auto offset = arith::ConstantIndexOp::create(
-        builder, qubit.getLoc(), static_cast<int64_t>(qubit.getIndex()));
-    auto extract =
-        qtensor::ExtractOp::create(builder, qubit.getLoc(), tensor, offset);
-    qubit.getQubit().replaceAllUsesWith(extract.getResult());
-    tensor = extract.getOutTensor();
-    qubit.erase();
-  }
-  allocation->setAttr("mqt.static_qubits", builder.getUnitAttr());
-  builder.setInsertionPoint(allocation->getBlock()->getTerminator());
-  qtensor::DeallocOp::create(builder, loc, tensor);
-  return success();
-}
-
 namespace {
+
+/// Qubit allocation mode
+enum class AllocationMode : std::uint8_t {
+  Unset,   //!< No allocation mode has been established yet.
+  Static,  //!< The module uses static qubit allocation.
+  Dynamic, //!< The module uses dynamic qubit allocation.
+};
 
 /// Tracks the current jeff array value for each mutable classical allocation.
 class ClassicalRegisterSSAState {
@@ -311,6 +279,23 @@ struct LoweringState {
 
   /// CBit register-to-jeff-array conversion state.
   ClassicalRegisterSSAState cbitState;
+
+  /// The qubit allocation mode used in the module
+  AllocationMode allocationMode = AllocationMode::Unset;
+
+  /// Sets or validates the allocation mode, or emits an error if it conflicts.
+  [[nodiscard]] LogicalResult ensureAllocationMode(AllocationMode requestedMode,
+                                                   Operation* op) {
+    if (allocationMode == AllocationMode::Unset) {
+      allocationMode = requestedMode;
+      return success();
+    }
+    if (allocationMode == requestedMode) {
+      return success();
+    }
+    return op->emitOpError(
+        "cannot mix static and dynamic qubit allocation modes in QCO program");
+  }
 };
 
 /// Base class for conversion patterns that need access to the
@@ -1216,34 +1201,29 @@ struct ConvertIntegerExpression final : ConversionPattern {
 };
 
 /// Converts qtensor.alloc to jeff.qureg_alloc
-struct ConvertQTensorAllocOp final : OpConversionPattern<qtensor::AllocOp> {
-  using OpConversionPattern::OpConversionPattern;
+struct ConvertQTensorAllocOp final
+    : StatefulOpConversionPattern<qtensor::AllocOp> {
+  using StatefulOpConversionPattern::StatefulOpConversionPattern;
 
   LogicalResult
   matchAndRewrite(qtensor::AllocOp op, OpAdaptor adaptor,
                   ConversionPatternRewriter& rewriter) const override {
-    auto type =
-        jeff::QuregType::get(rewriter.getContext(), op.getType().getShape()[0]);
-    auto allocation = jeff::QuregAllocOp::create(rewriter, op.getLoc(), type,
-                                                 adaptor.getSize());
-    if (op->hasAttr("mqt.static_qubits")) {
-      auto marker = createTextMetadata(op.getLoc(), "mqt.static_qubits", "");
-      if (failed(marker)) {
-        return failure();
-      }
-      if (failed(jeff::setMetadata(allocation.getOperation(),
-                                   rewriter.getArrayAttr({*marker})))) {
-        return failure();
-      }
+    if (failed(getState().ensureAllocationMode(AllocationMode::Dynamic,
+                                               op.getOperation()))) {
+      return failure();
     }
-    rewriter.replaceOp(op, allocation.getQreg());
+    auto qregType =
+        jeff::QuregType::get(rewriter.getContext(), op.getType().getShape()[0]);
+    rewriter.replaceOpWithNewOp<jeff::QuregAllocOp>(op, qregType,
+                                                    adaptor.getSize());
     return success();
   }
 };
 
 /// Converts qtensor.extract to jeff.qureg_extract_index
-struct ConvertQTensorExtractOp final : OpConversionPattern<qtensor::ExtractOp> {
-  using OpConversionPattern::OpConversionPattern;
+struct ConvertQTensorExtractOp final
+    : StatefulOpConversionPattern<qtensor::ExtractOp> {
+  using StatefulOpConversionPattern::StatefulOpConversionPattern;
 
   LogicalResult
   matchAndRewrite(qtensor::ExtractOp op, OpAdaptor adaptor,
@@ -1255,8 +1235,9 @@ struct ConvertQTensorExtractOp final : OpConversionPattern<qtensor::ExtractOp> {
 };
 
 /// Converts qtensor.insert to jeff.qureg_insert_index
-struct ConvertQTensorInsertOp final : OpConversionPattern<qtensor::InsertOp> {
-  using OpConversionPattern::OpConversionPattern;
+struct ConvertQTensorInsertOp final
+    : StatefulOpConversionPattern<qtensor::InsertOp> {
+  using StatefulOpConversionPattern::StatefulOpConversionPattern;
 
   LogicalResult
   matchAndRewrite(qtensor::InsertOp op, OpAdaptor adaptor,
@@ -1268,8 +1249,9 @@ struct ConvertQTensorInsertOp final : OpConversionPattern<qtensor::InsertOp> {
 };
 
 /// Converts qtensor.dealloc to jeff.qureg_free_zero
-struct ConvertQTensorDeallocOp final : OpConversionPattern<qtensor::DeallocOp> {
-  using OpConversionPattern::OpConversionPattern;
+struct ConvertQTensorDeallocOp final
+    : StatefulOpConversionPattern<qtensor::DeallocOp> {
+  using StatefulOpConversionPattern::StatefulOpConversionPattern;
 
   LogicalResult
   matchAndRewrite(qtensor::DeallocOp op, OpAdaptor adaptor,
@@ -1280,20 +1262,50 @@ struct ConvertQTensorDeallocOp final : OpConversionPattern<qtensor::DeallocOp> {
 };
 
 /// Converts qco.alloc to jeff.qubit_alloc
-struct ConvertQCOAllocOpToJeff final : OpConversionPattern<AllocOp> {
-  using OpConversionPattern::OpConversionPattern;
+struct ConvertQCOAllocOpToJeff final : StatefulOpConversionPattern<AllocOp> {
+  using StatefulOpConversionPattern::StatefulOpConversionPattern;
 
   LogicalResult
   matchAndRewrite(AllocOp op, OpAdaptor /*adaptor*/,
                   ConversionPatternRewriter& rewriter) const override {
+    if (failed(getState().ensureAllocationMode(AllocationMode::Dynamic,
+                                               op.getOperation()))) {
+      return failure();
+    }
     rewriter.replaceOpWithNewOp<jeff::QubitAllocOp>(op);
     return success();
   }
 };
 
+/// Preserve the physical site on the scalar jeff allocation.
+struct ConvertQCOStaticOpToJeff final : StatefulOpConversionPattern<StaticOp> {
+  using StatefulOpConversionPattern::StatefulOpConversionPattern;
+
+  LogicalResult
+  matchAndRewrite(StaticOp op, OpAdaptor /*adaptor*/,
+                  ConversionPatternRewriter& rewriter) const override {
+    if (failed(getState().ensureAllocationMode(AllocationMode::Static,
+                                               op.getOperation()))) {
+      return failure();
+    }
+    auto marker = createTextMetadata(op.getLoc(), "mqt.static_site",
+                                     std::to_string(op.getIndex()));
+    if (failed(marker)) {
+      return failure();
+    }
+    auto alloc = jeff::QubitAllocOp::create(rewriter, op.getLoc());
+    if (failed(jeff::setMetadata(alloc.getOperation(),
+                                 rewriter.getArrayAttr({*marker})))) {
+      return failure();
+    }
+    rewriter.replaceOp(op, alloc.getOutQubit());
+    return success();
+  }
+};
+
 /// Converts qco.sink to jeff.qubit_free_zero
-struct ConvertQCOSinkOpToJeff final : OpConversionPattern<SinkOp> {
-  using OpConversionPattern::OpConversionPattern;
+struct ConvertQCOSinkOpToJeff final : StatefulOpConversionPattern<SinkOp> {
+  using StatefulOpConversionPattern::StatefulOpConversionPattern;
 
   LogicalResult
   matchAndRewrite(SinkOp op, OpAdaptor adaptor,
@@ -1304,8 +1316,9 @@ struct ConvertQCOSinkOpToJeff final : OpConversionPattern<SinkOp> {
 };
 
 /// Converts qco.measure to jeff.qubit_measure_nd
-struct ConvertQCOMeasureOpToJeff final : OpConversionPattern<MeasureOp> {
-  using OpConversionPattern::OpConversionPattern;
+struct ConvertQCOMeasureOpToJeff final
+    : StatefulOpConversionPattern<MeasureOp> {
+  using StatefulOpConversionPattern::StatefulOpConversionPattern;
 
   LogicalResult
   matchAndRewrite(MeasureOp op, OpAdaptor adaptor,
@@ -1317,8 +1330,8 @@ struct ConvertQCOMeasureOpToJeff final : OpConversionPattern<MeasureOp> {
 };
 
 /// Converts qco.reset to jeff.qubit_reset
-struct ConvertQCOResetOpToJeff final : OpConversionPattern<ResetOp> {
-  using OpConversionPattern::OpConversionPattern;
+struct ConvertQCOResetOpToJeff final : StatefulOpConversionPattern<ResetOp> {
+  using StatefulOpConversionPattern::StatefulOpConversionPattern;
 
   LogicalResult
   matchAndRewrite(ResetOp op, OpAdaptor adaptor,
@@ -2313,10 +2326,6 @@ protected:
       signalPassFailure();
       return;
     }
-    if (failed(groupStaticQubits(moduleOp))) {
-      signalPassFailure();
-      return;
-    }
     ConversionTarget target(*context);
     RewritePatternSet patterns(context);
     QCOToJeffTypeConverter typeConverter(context);
@@ -2401,12 +2410,12 @@ protected:
                  ConvertClassicalLoadToJeff<cbit::LoadOp>,
                  ConvertClassicalLoadToJeff<memref::LoadOp>,
                  ConvertCBitReadOpToJeff, ConvertCBitWriteOpToJeff,
-                 ConvertQCOGPhaseOpToJeff>(typeConverter, context, &state);
-    patterns.add<ConvertQTensorAllocOp, ConvertQTensorExtractOp,
+                 ConvertQTensorAllocOp, ConvertQTensorExtractOp,
                  ConvertQTensorInsertOp, ConvertQTensorDeallocOp,
-                 ConvertQCOAllocOpToJeff, ConvertQCOSinkOpToJeff,
-                 ConvertQCOMeasureOpToJeff, ConvertQCOResetOpToJeff>(
-        typeConverter, context);
+                 ConvertQCOAllocOpToJeff, ConvertQCOStaticOpToJeff,
+                 ConvertQCOSinkOpToJeff, ConvertQCOMeasureOpToJeff,
+                 ConvertQCOResetOpToJeff, ConvertQCOGPhaseOpToJeff>(
+        typeConverter, context, &state);
 
     using JK = JeffKind;
     using PP = PPRPaulis;

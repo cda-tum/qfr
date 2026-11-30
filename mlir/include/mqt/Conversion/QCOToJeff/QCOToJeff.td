@@ -27,12 +27,12 @@ def QCOToJeff : Pass<"qco-to-jeff", "mlir::ModuleOp"> {
     residual runtime safety assertions are rejected. Array lengths must fit
     signed i32. Mutable array arguments in helpers remain unsupported.
 
-    Static qubits use one register labeled `mqt.static_qubits`, with indices
-    matching their site IDs and a length one greater than the largest site ID.
+    Each static qubit uses a `jeff.qubit_alloc` with its site ID stored as
+    decimal text in `mqt.static_site` metadata. Export discards `mqt.layout`,
+    including the routing permutation.
   }];
 
   let dependentDialects = ["mlir::func::FuncDialect", "mlir::jeff::JeffDialect",
-                           "mlir::qtensor::QTensorDialect",
                            "mlir::arith::ArithDialect",
                            "mlir::affine::AffineDialect",
                            "mlir::linalg::LinalgDialect",

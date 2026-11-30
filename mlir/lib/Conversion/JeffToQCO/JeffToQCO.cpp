@@ -47,14 +47,14 @@
 #include "mlir/Support/LogicalResult.h"
 #include "mlir/Transforms/DialectConversion.h"
 
+#include "llvm/ADT/DenseMap.h"
+#include "llvm/ADT/DenseSet.h"
 #include "llvm/ADT/STLExtras.h"
 #include "llvm/ADT/SmallVector.h"
 #include "llvm/ADT/StringSwitch.h"
 
 #include <cstddef>
 #include <cstdint>
-#include <map>
-#include <optional>
 #include <utility>
 
 namespace mlir {
@@ -86,6 +86,46 @@ static LogicalResult deserializeInputNames(func::FuncOp function) {
         return failure();
       }
       function.setArgAttr(argument.getArgNumber(), key, *name);
+    }
+  }
+  return success();
+}
+
+/// Record the site claimed by a tagged allocation before converting any uses.
+static LogicalResult
+readStaticSite(jeff::QubitAllocOp op, Block& entryBlock,
+               DenseSet<int64_t>& claimedSites,
+               DenseMap<Operation*, int64_t>& staticSites) {
+  auto metadata = jeff::getMetadata(op.getOperation());
+  if (failed(metadata)) {
+    return failure();
+  }
+  if (!*metadata) {
+    return success();
+  }
+  for (auto entry : *metadata) {
+    auto fields = cast<DictionaryAttr>(entry);
+    if (fields.getAs<StringAttr>("name").getValue() != "mqt.static_site") {
+      continue;
+    }
+    if (op->getBlock() != &entryBlock) {
+      return op.emitError(
+          "static sites require an allocation in the program entry block");
+    }
+    auto text = jeff::deserializeTextMetadata(
+        op.getLoc(), fields.getAs<DenseI8ArrayAttr>("value"));
+    if (failed(text)) {
+      return failure();
+    }
+    int64_t id = 0;
+    if (text->getValue().getAsInteger(10, id) || id < 0) {
+      return op.emitError("mqt.static_site requires a nonnegative decimal i64");
+    }
+    if (!staticSites.try_emplace(op, id).second) {
+      return op.emitError("multiple mqt.static_site entries on one allocation");
+    }
+    if (!claimedSites.insert(id).second) {
+      return op.emitError() << "duplicate static site " << id;
     }
   }
   return success();
@@ -400,102 +440,6 @@ static Value forwardedRegister(Value value, Block& block, ValueRange inputs,
              : Value{};
 }
 
-/// Lower a marked register without creating an intermediate QTensor.
-static LogicalResult lowerStaticRegister(jeff::QuregAllocOp op,
-                                         ConversionPatternRewriter& rewriter) {
-  auto function = op->getParentOfType<func::FuncOp>();
-  if (!function || !mqt::isEntryPoint(function) ||
-      op->getBlock() != &function.getBody().front()) {
-    return op.emitError(
-        "static qubit register requires the program entry block");
-  }
-  struct Access {
-    Operation* operation;
-    int64_t index;
-  };
-  SmallVector<Access> accesses;
-  Value reg = op.getQreg();
-  while (true) {
-    if (!reg.hasOneUse()) {
-      return op.emitError(
-          "static qubit register requires one use per register value");
-    }
-    auto* user = *reg.user_begin();
-    if (user->getBlock() != op->getBlock()) {
-      return user->emitError(
-          "static qubit register accesses require the program entry block");
-    }
-    if (isa<jeff::QuregFreeZeroOp>(user)) {
-      accesses.push_back({.operation = user, .index = 0});
-      break;
-    }
-    Value index;
-    if (auto extract = dyn_cast<jeff::QuregExtractIndexOp>(user)) {
-      index = extract.getIndex();
-      reg = extract.getOutQreg();
-    } else if (auto insert = dyn_cast<jeff::QuregInsertIndexOp>(user)) {
-      index = insert.getIndex();
-      reg = insert.getOutQreg();
-    } else {
-      return user->emitError("static qubit register requires constant-index "
-                             "extraction, reinsertion, and deallocation");
-    }
-    auto convertedIndex = rewriter.getRemappedValue(index);
-    auto offset =
-        convertedIndex ? getConstantIntValue(convertedIndex) : std::nullopt;
-    if (!offset) {
-      if (auto literal = index.getDefiningOp<jeff::IntConst32Op>()) {
-        offset = literal.getValAttr().getInt();
-      }
-    }
-    if (!offset || *offset < 0 || *offset >= op.getType().getLength()) {
-      return user->emitError(
-          "static qubit register requires in-bounds constant indices");
-    }
-    accesses.push_back({.operation = user, .index = *offset});
-  }
-
-  std::map<int64_t, Value> slots;
-  for (auto [operation, index] : accesses) {
-    if (auto extract = dyn_cast<jeff::QuregExtractIndexOp>(operation)) {
-      auto [slot, firstAccess] = slots.try_emplace(index);
-      if (firstAccess) {
-        rewriter.setInsertionPoint(op);
-        slot->second = StaticOp::create(rewriter, extract.getLoc(), index);
-      }
-      if (!slot->second) {
-        return extract.emitError(
-            "cannot extract a register slot that is already extracted");
-      }
-      rewriter.replaceOp(extract, {extract.getInQreg(), slot->second});
-      slot->second = {};
-    } else if (auto insert = dyn_cast<jeff::QuregInsertIndexOp>(operation)) {
-      auto slot = slots.find(index);
-      if (slot == slots.end() || slot->second) {
-        return insert.emitError(
-            "static qubit register insertion must restore an extracted slot");
-      }
-      auto qubit = rewriter.getRemappedValue(insert.getInQubit());
-      if (!qubit || !isa<QubitType>(qubit.getType())) {
-        return rewriter.notifyMatchFailure(op,
-                                           "static qubit is not converted yet");
-      }
-      slot->second = qubit;
-      rewriter.replaceOp(insert, insert.getInQreg());
-    } else {
-      rewriter.setInsertionPoint(operation);
-      for (auto& slot : slots) {
-        if (slot.second) {
-          SinkOp::create(rewriter, operation->getLoc(), slot.second);
-        }
-      }
-      rewriter.eraseOp(operation);
-    }
-  }
-  rewriter.eraseOp(op);
-  return success();
-}
-
 namespace {
 
 /// Converts jeff.int_array_const1 to cbit.alloc + cbit.store
@@ -773,22 +717,6 @@ struct ConvertJeffQuregAllocOpToQCO final
     auto sizeValue = getConstantIntValue(adaptor.getNumQubits());
     auto tensorType =
         cast<RankedTensorType>(getTypeConverter()->convertType(op.getType()));
-    auto metadata = jeff::getMetadata(op.getOperation());
-    if (failed(metadata)) {
-      return failure();
-    }
-    if (*metadata && llvm::any_of(*metadata, [](Attribute entry) {
-          return cast<DictionaryAttr>(entry)
-                     .getAs<StringAttr>("name")
-                     .getValue() == "mqt.static_qubits";
-        })) {
-      if (!tensorType.hasStaticShape() || tensorType.getDimSize(0) <= 0 ||
-          !sizeValue || *sizeValue != tensorType.getDimSize(0)) {
-        return op.emitError("mqt.static_qubits requires a fixed-size register "
-                            "with matching constant size");
-      }
-      return lowerStaticRegister(op, rewriter);
-    }
     Value size;
     if (sizeValue.has_value()) {
       size = arith::ConstantOp::create(rewriter, op.getLoc(),
@@ -845,14 +773,21 @@ struct ConvertJeffQuregFreeZeroOpToQCO final
   }
 };
 
-/// Converts jeff.qubit_alloc to qco.alloc
+/// Restore tagged physical sites and lower ordinary qubit allocations.
 struct ConvertJeffQubitAllocOpToQCO final
     : OpConversionPattern<jeff::QubitAllocOp> {
-  using OpConversionPattern::OpConversionPattern;
+  ConvertJeffQubitAllocOpToQCO(TypeConverter& converter, MLIRContext* ctx,
+                               const DenseMap<Operation*, int64_t>& sites)
+      : OpConversionPattern(converter, ctx), sites_(sites) {}
+  const DenseMap<Operation*, int64_t>& sites_;
 
   LogicalResult
   matchAndRewrite(jeff::QubitAllocOp op, OpAdaptor /*adaptor*/,
                   ConversionPatternRewriter& rewriter) const override {
+    if (auto site = sites_.find(op); site != sites_.end()) {
+      rewriter.replaceOpWithNewOp<StaticOp>(op, site->second);
+      return success();
+    }
     rewriter.replaceOpWithNewOp<AllocOp>(op);
     return success();
   }
@@ -1472,7 +1407,19 @@ protected:
         });
     JeffToQCOTypeConverter typeConverter(context, preserveArrayValues);
     DenseSet<Operation*> sharedArrayUpdates;
+    DenseSet<int64_t> claimedSites;
+    DenseMap<Operation*, int64_t> staticSites;
+    size_t quantumAllocations = 0;
     const auto unsupportedInputs = moduleOp.walk([&](Operation* operation) {
+      if (auto alloc = dyn_cast<jeff::QubitAllocOp>(operation)) {
+        if (failed(readStaticSite(alloc, entryPoint->getBody().front(),
+                                  claimedSites, staticSites))) {
+          return WalkResult::interrupt();
+        }
+        ++quantumAllocations;
+      } else if (isa<jeff::QuregAllocOp>(operation)) {
+        ++quantumAllocations;
+      }
       if (auto constant = dyn_cast<jeff::IntArrayConst1Op>(operation);
           constant && getCBitType(constant.getType()) &&
           std::cmp_not_equal(constant.getInArray().size(),
@@ -1553,6 +1500,11 @@ protected:
       signalPassFailure();
       return;
     }
+    if (!staticSites.empty() && staticSites.size() != quantumAllocations) {
+      moduleOp.emitError("cannot mix static and dynamic qubit allocations");
+      signalPassFailure();
+      return;
+    }
     ConversionTarget target(*context);
     RewritePatternSet patterns(context);
 
@@ -1622,13 +1574,14 @@ protected:
                  ConvertJeffArrayLength<jeff::IntArrayLengthOp>,
                  ConvertJeffArrayLength<jeff::FloatArrayLengthOp>>(
         typeConverter, context, PatternBenefit(2));
+    patterns.add<ConvertJeffQubitAllocOpToQCO>(typeConverter, context,
+                                               staticSites);
     patterns.add<
         ConvertJeffQuregAllocOpToQCO, ConvertJeffQuregExtractIndexOpToQCO,
         ConvertJeffQuregInsertIndexOpToQCO, ConvertJeffQuregFreeZeroOpToQCO,
-        ConvertJeffQubitAllocOpToQCO, ConvertJeffQubitFreeOpToQCO,
-        ConvertJeffQubitFreeZeroOpToQCO, ConvertJeffQubitMeasureOpToQCO,
-        ConvertJeffQubitMeasureNDOpToQCO, ConvertJeffQubitResetOpToQCO,
-        ConvertJeffGPhaseOpToQCO,
+        ConvertJeffQubitFreeOpToQCO, ConvertJeffQubitFreeZeroOpToQCO,
+        ConvertJeffQubitMeasureOpToQCO, ConvertJeffQubitMeasureNDOpToQCO,
+        ConvertJeffQubitResetOpToQCO, ConvertJeffGPhaseOpToQCO,
         ConvertJeffOneTargetZeroParameterToQCO<jeff::IOp, IdOp>,
         ConvertJeffOneTargetZeroParameterToQCO<jeff::XOp, XOp>,
         ConvertJeffOneTargetZeroParameterToQCO<jeff::YOp, YOp>,
