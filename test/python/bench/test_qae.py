@@ -6,25 +6,22 @@
 #
 # Licensed under the MIT License
 
-"""QAE workflow callbacks and result conversions."""
+"""Statistical postprocessing of amplitude estimation rounds."""
 
 from __future__ import annotations
 
 import pytest
 
-from mqt.core.bench import qae
+from mqt.core.bench import iqae, mlqae, qae
 
 
-def test_estimation_callbacks() -> None:
-    """Pass typed experiments to the executor and recover endpoint estimates."""
-    problem = qae.Problem(good_states=["10"], amplitude=1.0)
-
-    def run(benchmark: qae.QAE) -> dict[str, int]:
-        assert benchmark.options.problem.good_states == ["10"]
-        return {"100" if benchmark.options.precision else "10": 256}
-
-    assert qae.phase_estimation(problem, run, precision=3) == pytest.approx(1.0)
-    assert qae.maximum_likelihood(problem, run, rounds=2) == pytest.approx(1.0)
-    low, high = qae.iterative(problem, run, epsilon=0.01)
-    assert 0.98 <= low <= high
-    assert high == pytest.approx(1.0)
+def test_estimation_from_saved_counts() -> None:
+    """Fit independent rounds and advance an adaptive round from Python counts."""
+    problem = qae.Problem(good_states=["10"], amplitude=0.5)
+    assert mlqae.MLQAE.estimate(problem, [{"10": 256}, {"10": 256}]) == pytest.approx(1.0)
+    estimation = iqae.Estimation(problem, epsilon=0.1)
+    first = estimation.next_round
+    assert isinstance(first, iqae.IQAE)
+    assert estimation.observe({"10": 2048}) == estimation.interval
+    assert estimation.next_round is None
+    assert first.options.iterations == 0

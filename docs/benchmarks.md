@@ -481,46 +481,53 @@ possible input.
 
 ### Quantum amplitude estimation
 
-Use the same known good-state probability to compare three estimators. Give
-`qae.Problem` the good bitstrings and their total probability, `amplitude`. The
-bitstrings must be distinct and have the same width, with at least one good and
-one bad state. Preparation distributes probability uniformly within each group.
-The estimators infer the probability from the counts your callback returns.
+Three families estimate the probability of measuring a good state. Give
+`qae.Problem` the distinct good bitstrings and their total probability. Each
+bitstring has the same width, from 1 through 63 bits. At least one state must
+remain outside the good set. Preparation is uniform within each group.
 
-- [Phase estimation](https://arxiv.org/abs/quant-ph/0005055) uses `precision`
-  extra qubits and returns the probability from the most frequent pair of
-  opposite phase bins.
-- [Maximum likelihood](https://arxiv.org/abs/1904.10246) fits a probability to
-  all the counts. Each round doubles the number of Grover iterations, starting
-  at one. Circuit depth and classical search cost grow exponentially with
-  `rounds`.
-- [Iterative QAE](https://arxiv.org/abs/1912.05559) chooses the next Grover
-  power from earlier counts and returns a confidence interval at most
-  `2 * epsilon` wide. Supply fresh, independent batches of equal size. Use
-  `max_batches` to limit the number of callback invocations.
+[Canonical QAE](https://arxiv.org/abs/quant-ph/0005055) uses one extra qubit per
+phase bit. Its evaluation combines counts for opposite phases and returns the
+probability estimate alongside the distribution scores.
+
+```{code-cell} ipython3
+from mqt.core.bench import iqae, mlqae, qae
+from mqt.core.mlir import sample
+
+problem = qae.Problem(good_states=["01", "10"], amplitude=0.6)
+benchmark = qae.QAE(qae.Options(problem=problem, precision=4))
+counts = sample(benchmark.generate(), shots=512, seed=17)
+print(benchmark.evaluate(counts).estimate)
+```
+
+[Maximum-likelihood QAE](https://arxiv.org/abs/1904.10246) uses independent
+rounds. Round zero applies one Grover iteration, and each subsequent round
+doubles that number. You can submit the circuits in parallel and fit their
+counts in round order. The deepest circuit and the classical likelihood search
+both grow exponentially with the number of rounds.
+
+```{code-cell} ipython3
+rounds = [mlqae.MLQAE(mlqae.Options(problem=problem, round_index=i)) for i in range(3)]
+batches = [sample(r.generate(), shots=512, seed=17 + i) for i, r in enumerate(rounds)]
+print(mlqae.MLQAE.estimate(problem, batches))
+```
+
+[Iterative QAE](https://arxiv.org/abs/1912.05559) starts with zero Grover
+iterations and chooses each subsequent power from the measurements. Give it a
+fresh, independent batch of the same size at every round. On success, the
+confidence interval is at most `2 * epsilon` wide. Exhausting `max_batches`
+raises an error. Each round is a regular benchmark with its own manifest, so you
+can save or submit it like any other circuit.
 
 ```{code-cell} ipython3
 from itertools import count
 
-from mqt.core.bench import qae
-from mqt.core.mlir import sample
-
-problem = qae.Problem(good_states=["01", "10"], amplitude=0.6)
+estimation = iqae.Estimation(problem, epsilon=0.03, confidence=0.95)
 seeds = count(17)
-
-
-def run_qae(benchmark: qae.QAE) -> dict[str, int]:
-    return sample(benchmark.generate(), shots=512, seed=next(seeds))
-
-
-print("Phase estimate:", qae.phase_estimation(problem, run_qae, precision=3))
-print("Likelihood estimate:", qae.maximum_likelihood(problem, run_qae, rounds=3))
-print("Iterative interval:", qae.iterative(problem, run_qae, epsilon=0.03))
+while (experiment := estimation.next_round) is not None:
+    estimation.observe(sample(experiment.generate(), shots=512, seed=next(seeds)))
+print(estimation.interval)
 ```
-
-To generate or score one circuit, use
-`qae.QAE(qae.Options(problem=problem, precision=3))` for phase bits, or supply
-`iterations=k` to measure the data bits after $k$ Grover iterations.
 
 ### QAOA
 

@@ -333,14 +333,13 @@ def test_qae_device_execution(ddsim_device: Device) -> None:
     """Estimate a known probability through DDSIM's native controlled-Z gates."""
     problem = qae.Problem(good_states=["01"], amplitude=0.5)
 
-    def run(benchmark: qae.QAE) -> dict[str, int]:
-        compiled = compile_program(benchmark.generate(), target=ddsim_device)
-        shots = 32
-        job = submit_program(compiled, target=ddsim_device, num_shots=shots, custom1=17)
-        job.wait()
-        return decode_counts(job.get_counts(), compiled.result_width, shots, compiled.result_layout)
-
-    assert qae.phase_estimation(problem, run, precision=3) == pytest.approx(0.5)
+    benchmark = qae.QAE(qae.Options(problem=problem, precision=3))
+    compiled = compile_program(benchmark.generate(), target=ddsim_device)
+    shots = 32
+    job = submit_program(compiled, target=ddsim_device, num_shots=shots, custom1=17)
+    job.wait()
+    counts = decode_counts(job.get_counts(), compiled.result_width, shots, compiled.result_layout)
+    assert benchmark.evaluate(counts).estimate == pytest.approx(0.5)
 
 
 @pytest.mark.parametrize(

@@ -8,8 +8,11 @@
  * Licensed under the MIT License
  */
 
+#include "bench/IQAE.hpp"
 #include "bench/JSON.hpp"
+#include "bench/MLQAE.hpp"
 #include "bench/QAE.hpp"
+#include "bench/QAEProblem.hpp"
 
 #include "JSONTestUtils.hpp"
 
@@ -26,6 +29,7 @@
 
 namespace mqt::bench {
 namespace {
+
 QAEProblem problem() { return {.goodStates = {"10", "01"}, .amplitude = 0.25}; }
 } // namespace
 
@@ -43,7 +47,7 @@ TEST(QAE, ScoresBothGroverEigenphasesAndAmplifiedData) {
   }));
   EXPECT_NEAR(tiny.probability("1"), 1e-34, 1e-49);
   const auto amplified =
-      llvm::cantFail(QAE::create({.problem = problem(), .iterations = 1}));
+      llvm::cantFail(MLQAE::create({.problem = problem(), .roundIndex = 0}));
   EXPECT_NEAR(amplified.probability("01"), 0.5, 1e-14);
   EXPECT_NEAR(llvm::cantFail(amplified.evaluate({{"01", 17}, {"10", 17}}))
                   .totalVariationDistance,
@@ -58,21 +62,20 @@ TEST(QAE, ScoresBothGroverEigenphasesAndAmplifiedData) {
 }
 
 TEST(QAE, CanonicalizesTheGoodSetAndDistinguishesExperimentPowers) {
-  const auto parsed = llvm::cantFail(qaeFromInstanceSpecificationJSON(
-      R"({"schema_version":1,"benchmark":"qae","parameters":{"good_states":["10","01"],"amplitude":0.25,"iterations":0}})"));
-  const auto sorted = llvm::cantFail(QAE::create({
+  const auto parsed = llvm::cantFail(iqaeFromInstanceSpecificationJSON(
+      R"({"schema_version":1,"benchmark":"iqae","parameters":{"good_states":["10","01"],"amplitude":0.25}})"));
+  const auto sorted = llvm::cantFail(IQAE::create({
       .problem = {.goodStates = {"01", "10"}, .amplitude = 0.25},
-      .iterations = 0,
   }));
   EXPECT_EQ(caseId(parsed), caseId(sorted));
-  EXPECT_NE(caseId(parsed), caseId(llvm::cantFail(QAE::create(
+  EXPECT_NE(caseId(parsed), caseId(llvm::cantFail(IQAE::create(
                                 {.problem = problem(), .iterations = 1}))));
   EXPECT_EQ(toManifestJSON(
-                llvm::cantFail(qaeFromManifestJSON(toManifestJSON(parsed)))),
+                llvm::cantFail(iqaeFromManifestJSON(toManifestJSON(parsed)))),
             toManifestJSON(sorted));
 }
 
-TEST(QAE, RejectsAmbiguousAndInvalidExperiments) {
+TEST(QAE, RejectsInvalidProblemsAndRoundParameters) {
   for (const auto& states : std::vector<std::vector<std::string>>{
            {},
            {""},
@@ -80,11 +83,11 @@ TEST(QAE, RejectsAmbiguousAndInvalidExperiments) {
            {"x"},
            {"01", "01"},
            {"0", "1"},
-           {std::string(64, '0')},
+           {std::string(QAEProblem::MAX_QUBITS + 1, '0')},
        }) {
     test::expectError(QAE::create({
                           .problem = {.goodStates = states, .amplitude = 0.4},
-                          .iterations = 1,
+                          .precision = 1,
                       }),
                       std::errc::invalid_argument);
   }
@@ -93,37 +96,38 @@ TEST(QAE, RejectsAmbiguousAndInvalidExperiments) {
     test::expectError(
         QAE::create({
             .problem = {.goodStates = {"0"}, .amplitude = amplitude},
-            .iterations = 0,
+            .precision = 1,
         }),
         std::errc::invalid_argument);
   }
-  for (const auto& options : {
-           QAEOptions{.problem = problem()},
-           QAEOptions{.problem = problem(), .precision = 0},
-           QAEOptions{.problem = problem(), .precision = 32},
-           QAEOptions{.problem = problem(), .precision = 2, .iterations = 0},
-           QAEOptions{
-               .problem = problem(),
-               .iterations = QAEOptions::MAX_ITERATIONS + 1,
-           },
-       }) {
-    test::expectError(QAE::create(options), std::errc::invalid_argument);
+  for (const auto precision : {0U, 32U}) {
+    test::expectError(
+        QAE::create({.problem = problem(), .precision = precision}),
+        std::errc::invalid_argument);
   }
+  test::expectError(MLQAE::create({
+                        .problem = problem(),
+                        .roundIndex = MLQAEOptions::MAX_ROUND + 1,
+                    }),
+                    std::errc::invalid_argument);
+  test::expectError(IQAE::create({
+                        .problem = problem(),
+                        .iterations = IQAEOptions::MAX_ITERATIONS + 1,
+                    }),
+                    std::errc::invalid_argument);
 }
 
 TEST(QAE, EstimatesFromMeasurementCounts) {
+  const auto phase =
+      llvm::cantFail(QAE::create({.problem = problem(), .precision = 3}));
   const auto estimate =
-      llvm::cantFail(phaseEstimation(problem(), 3, [](const QAE&) {
-        return Counts{{"001", 5}, {"111", 5}, {"100", 9}};
-      }));
+      llvm::cantFail(phase.evaluate({{"001", 5}, {"111", 5}, {"100", 9}}))
+          .estimate;
   EXPECT_NEAR(estimate, (2. - std::sqrt(2.)) / 4., 1e-14);
   // Supply data for a different probability to detect use of the preparation
   // parameter.
   constexpr double measured = 0.78;
-  std::vector<size_t> powers;
-  const auto run = [&](const QAE& experiment) {
-    const auto power = *experiment.options().iterations;
-    powers.push_back(power);
+  const auto countsAt = [&](size_t power) {
     const auto angle = ((2. * static_cast<double>(power)) + 1.) *
                        std::asin(std::sqrt(measured));
     const auto good =
@@ -134,27 +138,34 @@ TEST(QAE, EstimatesFromMeasurementCounts) {
         {"00", 4096 - good},
     };
   };
-  EXPECT_NEAR(llvm::cantFail(maximumLikelihood(problem(), 3, run)), measured,
-              1e-4);
-  EXPECT_EQ(powers, (std::vector<size_t>{1, 2, 4}));
-  powers.clear();
-  const auto [low, high] = llvm::cantFail(
-      iterativeAmplitudeEstimation(problem(), 0.001, 0.99, 50, run));
-  EXPECT_EQ(powers.front(), 0U);
-  EXPECT_GT(powers.back(), 0U);
+  EXPECT_NEAR(llvm::cantFail(MLQAE::estimate(
+                  problem(), {countsAt(1), countsAt(2), countsAt(4)})),
+              measured, 1e-4);
+  auto estimation =
+      llvm::cantFail(IQAEEstimation::create(problem(), 0.001, 0.99, 50));
+  size_t lastPower = 0;
+  ASSERT_EQ(estimation.nextRound()->options().iterations, 0U);
+  while (const auto round = estimation.nextRound()) {
+    lastPower = round->options().iterations;
+    llvm::cantFail(estimation.observe(countsAt(lastPower)));
+  }
+  EXPECT_GT(lastPower, 0U);
+  const auto [low, high] = estimation.interval();
   EXPECT_LE(low, measured);
   EXPECT_GE(high, measured);
   EXPECT_LE(high - low, 0.002);
 }
 
 TEST(QAE, ReportsExhaustedBudgetAndInvalidCounts) {
-  const auto oneShot = [](const QAE&) { return Counts{{"01", 1}}; };
-  test::expectError(
-      iterativeAmplitudeEstimation(problem(), 0.01, 0.95, 1, oneShot),
-      std::errc::result_out_of_range);
-  test::expectError(
-      maximumLikelihood(problem(), 2,
-                        [](const QAE&) { return Counts{{"1", 1}}; }),
-      std::errc::invalid_argument);
+  auto estimation =
+      llvm::cantFail(IQAEEstimation::create(problem(), 0.01, 0.95, 1));
+  test::expectError(estimation.observe({{"1", 1}}),
+                    std::errc::invalid_argument);
+  EXPECT_TRUE(estimation.nextRound());
+  test::expectError(estimation.observe({{"01", 1}}),
+                    std::errc::result_out_of_range);
+  EXPECT_FALSE(estimation.nextRound());
+  test::expectError(MLQAE::estimate(problem(), {{{"1", 1}}}),
+                    std::errc::invalid_argument);
 }
 } // namespace mqt::bench

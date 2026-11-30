@@ -10,6 +10,9 @@
 
 #include "bench/QAE.hpp"
 
+#include "bench/IQAE.hpp"
+#include "bench/MLQAE.hpp"
+#include "bench/QAEProblem.hpp"
 #include "mqt/Dialect/QC/Builder/QCProgramBuilder.h"
 
 #include "GroverUtils.h"
@@ -33,9 +36,11 @@
 #include <string_view>
 
 namespace mqt::bench {
+
 using namespace mlir;
 
 namespace {
+
 struct PreparationRotation {
   size_t target;
   std::string_view prefix;
@@ -88,54 +93,92 @@ preparationRotations(const QAEProblem& problem) {
   return rotations;
 }
 
-SmallVector<Value> qae(qc::QCProgramBuilder& builder, const QAE& benchmark) {
-  const auto& options = benchmark.options();
-  const auto& states = options.problem.goodStates;
-  const auto width = static_cast<int64_t>(states.front().size());
-  auto data = builder.allocQubitRegister(width, "data");
-  auto result = builder.allocClassicalBitRegister(
-      static_cast<int64_t>(benchmark.output().width), benchmark.output().name);
-  const auto rotations = preparationRotations(options.problem);
-  const auto prepare = [&](const auto& sequence, double sign) {
-    for (const auto& [target, prefix, angle] : sequence) {
-      if (prefix.empty()) {
-        builder.ry(sign * angle, data.qubits[target]);
-      } else {
-        auto controls = ArrayRef(data.qubits).drop_front(target + 1);
-        detail::maskMarkedState(builder, controls, prefix);
-        builder.mcry(sign * angle, controls, data.qubits[target]);
-        detail::maskMarkedState(builder, controls, prefix);
-      }
+static void prepareState(qc::QCProgramBuilder& builder, ArrayRef<Value> data,
+                         ArrayRef<PreparationRotation> rotations,
+                         bool inverse = false) {
+  const auto apply = [&](const PreparationRotation& rotation) {
+    const auto [target, prefix, angle] = rotation;
+    const auto theta = inverse ? -angle : angle;
+    if (prefix.empty()) {
+      builder.ry(theta, data[target]);
+    } else {
+      auto controls = data.drop_front(target + 1);
+      detail::maskMarkedState(builder, controls, prefix);
+      builder.mcry(theta, controls, data[target]);
+      detail::maskMarkedState(builder, controls, prefix);
     }
   };
-  prepare(rotations, 1.);
-  const std::string zeroState(states.front().size(), '0');
-  const auto iterate = [&](Value control) {
-    for (const auto& state : states) {
-      detail::markPhase(builder, data.qubits, state, control);
-    }
-    prepare(llvm::reverse(rotations), -1.);
-    detail::markPhase(builder, data.qubits, zeroState, control);
-    prepare(rotations, 1.);
-    // The reflection about the prepared state is -A S₀ A†. Under control
-    // the minus sign becomes a relative phase on the query qubit.
-    if (control) {
-      builder.z(control);
-    }
-  };
-  if (options.iterations) {
-    builder.scfFor(0, static_cast<int64_t>(*options.iterations), 1,
-                   [&](Value) { iterate({}); });
-    builder.measureQubitRegister(data.value, result, width);
+  if (inverse) {
+    llvm::for_each(llvm::reverse(rotations), apply);
   } else {
-    const auto precision = static_cast<int64_t>(*options.precision);
-    detail::measureEigenphase(
-        builder, precision, result, builder.indexConstant(1),
-        [&](Value control, Value power) {
-          builder.scfFor(0, power, 1, [&](Value) { iterate(control); });
-          return arith::AddIOp::create(builder, power, power).getResult();
-        });
+    llvm::for_each(rotations, apply);
   }
+}
+
+static void applyGroverStep(qc::QCProgramBuilder& builder, ArrayRef<Value> data,
+                            const QAEProblem& problem,
+                            ArrayRef<PreparationRotation> rotations,
+                            Value control = {}) {
+  for (const auto& state : problem.goodStates) {
+    detail::markPhase(builder, data, state, control);
+  }
+  prepareState(builder, data, rotations, true);
+  detail::markPhase(builder, data, std::string(data.size(), '0'), control);
+  prepareState(builder, data, rotations);
+  // Under control the minus sign in -A S₀ A† becomes a relative phase.
+  if (control) {
+    builder.z(control);
+  }
+}
+
+static SmallVector<Value> amplificationRound(qc::QCProgramBuilder& builder,
+                                             const QAEProblem& problem,
+                                             size_t iterations,
+                                             const Output& output) {
+  const auto width = static_cast<int64_t>(output.width);
+  auto data = builder.allocQubitRegister(width, "data");
+  auto result = builder.allocClassicalBitRegister(width, output.name);
+  const auto rotations = preparationRotations(problem);
+  prepareState(builder, data.qubits, rotations);
+  if (iterations != 0) {
+    builder.scfFor(0, static_cast<int64_t>(iterations), 1, [&](Value) {
+      applyGroverStep(builder, data.qubits, problem, rotations);
+    });
+  }
+  builder.measureQubitRegister(data.value, result, width);
   return {result};
 }
+
+SmallVector<Value> mlqae(qc::QCProgramBuilder& builder,
+                         const MLQAE& benchmark) {
+  return amplificationRound(builder, benchmark.options().problem,
+                            size_t{1} << benchmark.options().roundIndex,
+                            benchmark.output());
+}
+
+SmallVector<Value> iqae(qc::QCProgramBuilder& builder, const IQAE& benchmark) {
+  return amplificationRound(builder, benchmark.options().problem,
+                            benchmark.options().iterations, benchmark.output());
+}
+
+SmallVector<Value> qae(qc::QCProgramBuilder& builder, const QAE& benchmark) {
+  const auto& problem = benchmark.options().problem;
+  const auto width = static_cast<int64_t>(problem.goodStates.front().size());
+  const auto precision = static_cast<int64_t>(benchmark.options().precision);
+  auto data = builder.allocQubitRegister(width, "data");
+  auto result =
+      builder.allocClassicalBitRegister(precision, benchmark.output().name);
+  const auto rotations = preparationRotations(problem);
+  prepareState(builder, data.qubits, rotations);
+  detail::measureEigenphase(
+      builder, precision, result, builder.indexConstant(1),
+      [&](Value control, Value power) {
+        builder.scfFor(0, power, 1, [&](Value) {
+          applyGroverStep(builder, data.qubits, problem, rotations, control);
+        });
+        return arith::AddIOp::create(builder, power, power).getResult();
+      });
+  return {result};
+}
+
 } // namespace mqt::bench

@@ -29,8 +29,10 @@ MQT_BENCHMARK_FAMILY(GHZ, ghz, "ghz", 1)
 MQT_BENCHMARK_FAMILY(Grover, grover, "grover", 1)
 MQT_BENCHMARK_FAMILY(GroverWeakMeasurement, groverWeakMeasurement,
                      "grover-weak-measurement", 1)
+MQT_BENCHMARK_FAMILY(IQAE, iqae, "iqae", 1)
 MQT_BENCHMARK_FAMILY(MagicStateDistillation, magicStateDistillation,
                      "magic-state-distillation", 1)
+MQT_BENCHMARK_FAMILY(MLQAE, mlqae, "mlqae", 1)
 MQT_BENCHMARK_FAMILY(ModularMultiplier, modularMultiplier, "modular-multiplier",
                      1)
 MQT_BENCHMARK_FAMILY(Multiplexer, multiplexer, "multiplexer", 1)

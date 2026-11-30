@@ -6,9 +6,9 @@
 #
 # Licensed under the MIT License
 
-"""Quantum amplitude estimation benchmarks and workflows."""
+"""Quantum amplitude estimation benchmark and options."""
 
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Mapping, Sequence
 
 import mqt.core.bench
 import mqt.core.mlir
@@ -19,37 +19,37 @@ class Problem:
     def __init__(self, *, good_states: Sequence[str], amplitude: float) -> None: ...
     @property
     def good_states(self) -> list[str]:
-        """Distinct big-endian good states, all of the same width (1-63 bits). At least one state of each kind is required."""
+        """The distinct big-endian bitstrings that count as good outcomes.
+
+        Each bitstring has the same width, from 1 through 63 bits. At least one
+        basis state must remain outside the good set.
+        """
 
     @property
     def amplitude(self) -> float:
-        """The total good-state probability in [0, 1] before amplification."""
+        """The total probability of the good states before amplification, from zero through one."""
+
+class Evaluation(mqt.core.bench.Evaluation):
+    """Reference scores and the probability estimated from phase measurements."""
+
+    @property
+    def estimate(self) -> float:
+        """The estimate from the most frequent pair of opposite phase bins. Ties select the lower probability."""
 
 class Options:
-    """Parameters for one QAE circuit.
+    """Parameters for canonical quantum amplitude estimation."""
 
-    Supply exactly one of precision and iterations.
-    """
-
-    def __init__(self, *, problem: Problem, precision: int | None = None, iterations: int | None = None) -> None: ...
+    def __init__(self, *, problem: Problem, precision: int) -> None: ...
     @property
     def problem(self) -> Problem:
         """The state preparation and good-state set."""
 
     @property
-    def precision(self) -> int | None:
-        """The number of phase bits (1-31) for canonical QAE."""
-
-    @property
-    def iterations(self) -> int | None:
-        """The Grover power from 0 through :math:`2^{31}-1` for an amplification experiment."""
+    def precision(self) -> int:
+        """The number of phase bits, from 1 through 31."""
 
 class QAE:
-    """A validated quantum amplitude estimation benchmark.
-
-    Preparation is uniform within the good and bad states. The circuit measures
-    phase bits for precision or data bits for iterations.
-    """
+    """A validated benchmark for canonical quantum amplitude estimation."""
 
     def __init__(self, options: Options) -> None: ...
     @property
@@ -63,8 +63,8 @@ class QAE:
     def probability(self, outcome: str) -> float:
         """Return the ideal probability of an outcome."""
 
-    def evaluate(self, counts: Mapping[str, int]) -> mqt.core.bench.Evaluation:
-        """Compare sampled counts with the ideal distribution."""
+    def evaluate(self, counts: Mapping[str, int]) -> Evaluation:
+        """Estimate the good-state probability and compare the phase counts with the ideal distribution."""
 
     def generate(self) -> mqt.core.mlir.QCProgram:
         """Generate the benchmark as a QC program."""
@@ -88,36 +88,3 @@ class QAE:
     @staticmethod
     def from_manifest_json(json: str, *, source: str = "<manifest>") -> QAE:
         """Parse a strict benchmark manifest."""
-
-def phase_estimation(problem: Problem, run: Callable[[QAE], Mapping[str, int]], *, precision: int) -> float:
-    """Estimate the good-state probability using quantum phase estimation.
-
-    Pass a callback that returns counts for a QAE circuit with 1-31 phase bits.
-    Counts for opposite phases are combined. Ties select the lower probability.
-    """
-
-def maximum_likelihood(problem: Problem, run: Callable[[QAE], Mapping[str, int]], *, rounds: int) -> float:
-    """Estimate the good-state probability by maximizing the joint binomial likelihood.
-
-    The callback returns counts for each of 1-31 rounds. Grover powers start at one
-    and double each round. A single round can give several equally likely estimates.
-    """
-
-def iterative(
-    problem: Problem,
-    run: Callable[[QAE], Mapping[str, int]],
-    *,
-    epsilon: float,
-    confidence: float = 0.95,
-    max_batches: int = 100,
-) -> tuple[float, float]:
-    """Estimate a probability interval by adapting the Grover power to measured counts.
-
-    Return lower and upper bounds at most twice epsilon apart. The stated confidence
-    requires fresh, independent batches of equal size from the callback. Choose
-    epsilon in (0, 0.5), confidence in (0, 1), and a positive batch budget.
-
-    Raises:
-        ValueError: The inputs are invalid, the confidence intervals are disjoint,
-            or the batch budget is exhausted.
-    """
