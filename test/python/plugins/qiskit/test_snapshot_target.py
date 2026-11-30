@@ -18,7 +18,7 @@ import numpy as np
 import pytest
 from qiskit import qpy, transpile
 from qiskit.circuit import AnnotatedOperation, ControlModifier, Gate, QuantumCircuit
-from qiskit.circuit.library import CU1Gate, CU3Gate, CXGate, MCPhaseGate, MCXGate, U1Gate
+from qiskit.circuit.library import CU3Gate, CXGate, MCPhaseGate, MCXGate, U1Gate
 from qiskit.quantum_info import Operator
 
 from mqt.core.mlir import (
@@ -104,42 +104,6 @@ def test_snapshot_properties_variants_and_opaque_operations(monkeypatch: pytest.
         backend.run(circuit)
 
 
-def test_native_controlled_u_variants(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Project the CU3 and CU1 signatures and preserve the device's native names."""
-    capability = CompilerTarget.OperationCapability
-    target = CompilerTarget(
-        2,
-        connectivity=CompilerTarget.Connectivity.all_to_all(),
-        native_operations=CompilerTarget.NativeOperations([
-            capability("cu", 2, 3),
-            capability("cu3", 2, 3, canonical_name="receiver_rotation"),
-            capability("cu1", 2, 1, [[1, 0]]),
-            capability("x", 1, 0),
-            capability("measure", 1, 0),
-        ]),
-    )
-    backend = backend_for_snapshot(monkeypatch, target)
-    assert isinstance(backend.target.operation_from_name("cu3"), CU3Gate)
-    assert isinstance(backend.target.operation_from_name("cu1"), CU1Gate)
-    circuit = QuantumCircuit(2)
-    circuit.append(CU3Gate(0.1, 0.2, 0.3), [0, 1])
-    circuit.append(CU1Gate(0.25), [1, 0])
-    program = serialize_program(
-        circuit,
-        target=TargetEnvironment(target, PayloadSpecification.from_program_format(ProgramFormat.QIR_BASE_STRING)),
-    )
-    assert isinstance(program.payload, str)
-    assert "call void @__quantum__qis__cu__body(" in program.payload
-    assert "call void @__quantum__qis__cu1__body(" in program.payload
-    qpy_environment = TargetEnvironment(target, PayloadSpecification.from_program_format(ProgramFormat.QPY))
-    program = serialize_program(circuit, target=qpy_environment)
-    assert isinstance(program.payload, bytes)
-    (restored,) = qpy.load(BytesIO(program.payload))
-    assert isinstance(restored.data[1].operation, CU1Gate)
-    assert [restored.find_bit(qubit).index for qubit in restored.data[1].qubits] == [1, 0]
-    np.testing.assert_allclose(Operator(restored).data, Operator(circuit).data, atol=1e-12)
-
-
 def test_snapshot_star_target_requires_compiler(monkeypatch: pytest.MonkeyPatch) -> None:
     """Resonators never become Qiskit placement sites or native two-qubit edges."""
     capability = CompilerTarget.OperationCapability
@@ -157,9 +121,7 @@ def test_snapshot_star_target_requires_compiler(monkeypatch: pytest.MonkeyPatch)
     backend = backend_for_snapshot(monkeypatch, target)
     assert {"r", "measure", "barrier"} <= backend.target.operation_names
     assert not {"cz", "move"} & backend.target.operation_names
-    coherence = backend.target.qubit_properties
-    assert coherence is not None
-    assert all(properties.t2 is None for properties in coherence)
+    assert backend.target.qubit_properties is None
     circuit = QuantumCircuit(3)
     circuit.cz(0, 2)
     with pytest.raises(UnsupportedOperationError, match=r"backend\.compile"):
@@ -380,6 +342,17 @@ def test_ddsim_target_names_and_native_mcphase() -> None:
     circuit = QuantumCircuit(4)
     circuit.mcp(0.3, [0, 1, 2], 3)
     assert transpile(circuit, backend, optimization_level=0).count_ops() == {"mcphase": 1}
+
+
+def test_ddsim_native_cu3_preserves_control_phase() -> None:
+    """Interference on the control detects a phase error in native CU3."""
+    backend = QDMIBackend(open_ddsim_device(2))
+    circuit = QuantumCircuit(2, 1)
+    circuit.h(0)
+    circuit.append(CU3Gate(0, np.pi, np.pi), [0, 1])
+    circuit.h(0)
+    circuit.measure(0, 0)
+    assert backend.run(circuit, shots=16).result().get_counts() == {"0": 16}
 
 
 @pytest.mark.parametrize("family", ["mcx", "mcp"])

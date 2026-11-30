@@ -52,7 +52,7 @@ from qiskit.circuit.library import (
 )
 from qiskit.primitives import BackendEstimatorV2, BackendSamplerV2
 from qiskit.providers import BackendV2, Options, QubitProperties
-from qiskit.transpiler import InstructionProperties, Target
+from qiskit.transpiler import Target
 
 from mqt.core.mlir import (
     CompiledProgram,
@@ -62,7 +62,7 @@ from mqt.core.mlir import (
     serialize_program,
 )
 from mqt.core.mlir._qdmi import Context
-from mqt.core.mlir._qiskit import UnsupportedNativeOperationError, target_instruction
+from mqt.core.mlir._qiskit import UnsupportedNativeOperationError, target_projection
 from mqt.core.plugins.qiskit.exceptions import (
     CircuitValidationError,
     TranslationError,
@@ -79,7 +79,7 @@ if TYPE_CHECKING:
 
     from qiskit.circuit import Instruction
     from qiskit.circuit.parameterexpression import ParameterValueType
-    from qiskit.transpiler import CouplingMap
+    from qiskit.transpiler import CouplingMap, InstructionProperties
 
     from mqt.core.mlir import CompilationOptions, TargetEnvironment
     from mqt.core.plugins.qiskit.provider import QDMIProvider
@@ -101,7 +101,7 @@ def __dir__() -> list[str]:
 
 
 def _target_instructions(
-    capability: CompilerTarget.OperationCapability, standard: dict[str, Instruction]
+    capability: CompilerTarget.OperationCapability, gate: Instruction | None, standard: dict[str, Instruction]
 ) -> Iterator[tuple[str, Instruction | type[Instruction]]]:
     """Yield the Qiskit instructions represented by one native capability.
 
@@ -112,7 +112,6 @@ def _target_instructions(
     if name == "barrier":
         return
     variadic = capability.arity.kind == CompilerTarget.OperationArityKind.VARIADIC
-    gate = target_instruction(capability, standard)
     if gate is None:
         if variadic:
             if name == "mcx":
@@ -315,36 +314,26 @@ class QDMIBackend(BackendV2):
             UnsupportedDeviceError: If no computational sites remain.
         """
         snapshot = self._environment.target
-        max_site_id = snapshot.max_site_id
-        placeable = snapshot.placeable_sites
-        if max_site_id is None or not placeable:
+        standard = get_standard_gate_name_mapping()
+        width, operations, coherence = target_projection(snapshot, standard)
+        if not width:
             msg = "The device has no sites with single-qubit gates and measurement."
             raise UnsupportedDeviceError(msg)
-        width = max_site_id + 1
-        placeable_sites: set[int] | None = None
-        if len(placeable) < width:
-            placeable_sites = set(placeable)
-            width = max(placeable) + 1
-        target = Target(description=f"QDMI device: {self.name}", num_qubits=width)
-        standard = get_standard_gate_name_mapping()
+        qubit_properties = None
+        if coherence:
+            qubit_properties = [QubitProperties()] * width
+            for site, t1, t2 in coherence:
+                qubit_properties[site] = QubitProperties(t1=t1, t2=t2)
+        target = Target(description=f"QDMI device: {self.name}", num_qubits=width, qubit_properties=qubit_properties)
         variants: dict[
             str,
             dict[
                 tuple[int | None, int, tuple[float | None, ...], tuple[tuple[float, float] | None, ...]],
-                tuple[Instruction | type[Instruction], dict[tuple[int, ...] | None, InstructionProperties]],
+                tuple[Instruction | type[Instruction], dict[tuple[int, ...] | None, InstructionProperties | None]],
             ],
         ] = {}
-        unit = snapshot.duration_unit
-        seconds_per_unit = {"s": 1.0, "ms": 1e-3, "us": 1e-6, "ns": 1e-9, "ps": 1e-12, "fs": 1e-15}
-        seconds_per_tick = (
-            seconds_per_unit[unit.unit] * unit.scale_factor if unit and unit.unit in seconds_per_unit else None
-        )
-
-        def seconds(duration: int | None) -> float | None:
-            return duration * seconds_per_tick if duration is not None and seconds_per_tick is not None else None
-
-        for capability in snapshot.operations:
-            for name, instruction in _target_instructions(capability, standard):
+        for capability, base_gate, placements in operations:
+            for name, instruction in _target_instructions(capability, base_gate, standard):
                 gate = instruction
                 group = variants.setdefault(name, {})
                 fixed = capability.fixed_parameters
@@ -360,30 +349,17 @@ class QDMIBackend(BackendV2):
                     tuple(bounds),
                 )
                 if key not in group:
-                    if not isinstance(gate, type):
+                    if fixed and not isinstance(gate, type):
                         gate = gate.copy()
-                        if fixed:
-                            gate.params = [
-                                value if value is not None else parameter
-                                for parameter, value in zip(gate.params, fixed, strict=True)
-                            ]
-                    group[key] = (gate, {})
-                _, properties = group[key]
-                default_duration = capability.duration
-                default_fidelity = capability.fidelity
-                for placement in capability.site_tuples or [None]:
-                    locus = tuple(placement.sites) if placement is not None else None
-                    if locus in properties or (
-                        locus is not None and placeable_sites is not None and not placeable_sites.issuperset(locus)
-                    ):
-                        continue
-                    duration = placement.duration if placement is not None else None
-                    fidelity = placement.fidelity if placement is not None else None
-                    effective_fidelity = default_fidelity if fidelity is None else fidelity
-                    properties[locus] = InstructionProperties(
-                        duration=seconds(default_duration if duration is None else duration),
-                        error=None if effective_fidelity is None else 1.0 - effective_fidelity,
-                    )
+                        gate.params = [
+                            value if value is not None else parameter
+                            for parameter, value in zip(gate.params, fixed, strict=True)
+                        ]
+                    group[key] = (gate, placements.copy())
+                else:
+                    _, properties = group[key]
+                    for locus, value in placements.items():
+                        properties.setdefault(locus, value)
         for name, group in variants.items():
             suffix = 0
             # Give the unrestricted signature the conventional name.
@@ -419,12 +395,6 @@ class QDMIBackend(BackendV2):
         if ProgramCapability.CLASSICAL_ASSIGNMENT in capabilities:
             target.add_instruction(Store, name="store")
         target.add_instruction(Barrier, name="barrier")
-        if seconds_per_tick is not None and (timed_sites := snapshot.sites_with_coherence_times):
-            properties = [QubitProperties()] * width
-            for site in timed_sites:
-                if placeable_sites is None or site.id in placeable_sites:
-                    properties[site.id] = QubitProperties(t1=seconds(site.t1), t2=seconds(site.t2))
-            target.qubit_properties = properties
         return target
 
     @property

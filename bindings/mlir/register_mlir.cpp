@@ -1605,47 +1605,15 @@ Constants use absolute tolerance 1e-15 without angle wrapping.)pb")
   unsupported.attr("__doc__") =
       "The device does not advertise this operation on the given qubits.";
   qiskit.def(
-      "target_instruction",
-      [](const mlir::CompilerTarget::OperationCapability& capability,
-         const nb::dict& standard) {
-        if (const auto alias = capability.nativeAlias()) {
-          const auto circuit = nb::module_::import_("qiskit.circuit");
-          const auto fixed = capability.fixedParameters();
-          nb::list parameters;
-          for (const auto [index, value] : llvm::enumerate(alias->parameters)) {
-            if (value) {
-              continue;
-            }
-            parameters.append(
-                index < fixed.size() && fixed[index]
-                    ? nb::object(nb::float_(*fixed[index]))
-                    : circuit.attr("Parameter")("p" + std::to_string(index)));
-          }
-          return bindings::qiskit::nativeGate(capability.name().str(), standard,
-                                              parameters);
-        }
-        const auto name = bindings::qiskit::standardGateName(capability);
-        nb::object gate =
-            standard.get(nb::str(name.data(), name.size()), nb::none());
-        if (gate.is_none() ||
-            nb::cast<size_t>(gate.attr("num_qubits")) !=
-                capability.arity().value() ||
-            nb::len(nb::object(gate.attr("params"))) !=
-                capability.numParameters()) {
-          return nb::object(nb::none());
-        }
-        return gate;
-      },
-      "capability"_a, "standard"_a,
-      nb::sig("def target_instruction(capability: "
-              "mqt.core.mlir.CompilerTarget.OperationCapability, "
-              "standard: dict[str, qiskit.circuit.Instruction]) "
-              "-> qiskit.circuit.Instruction | None"),
-      R"pb(Return the Qiskit instruction that serialization uses for a capability.
-
-Returns:
-    The standard or native alias instruction with the capability's arity and
-    parameter count, or None if Qiskit has no such instruction.)pb");
+      "target_projection", &bindings::qiskit::targetProjection, "target"_a,
+      "standard"_a,
+      nb::sig("def target_projection(target: mqt.core.mlir.CompilerTarget, "
+              "standard: dict[str, qiskit.circuit.Instruction]) -> tuple[int, "
+              "list[tuple[mqt.core.mlir.CompilerTarget.OperationCapability, "
+              "qiskit.circuit.Instruction | None, dict[tuple[int, ...] | None, "
+              "qiskit.transpiler.InstructionProperties | None]]], "
+              "list[tuple[int, float | None, float | None]]]"),
+      "Project ordered placements and coherence times for Qiskit.");
 
   nb::enum_<mlir::CompilerTarget::GateKind>(
       compilerTarget, "GateKind", "Recognized native gate capability.")
@@ -1924,9 +1892,6 @@ Raises:
       .def_prop_ro(
           "max_site_id", &mlir::CompilerTarget::maxSiteId,
           "The largest physical site ID, or None for a gate-set target.")
-      .def_prop_ro("sites_with_coherence_times",
-                   &mlir::CompilerTarget::sitesWithCoherenceTimes,
-                   "Sites that report T1 or T2, in compiler-vertex order.")
       .def_prop_ro("num_sites", &mlir::CompilerTarget::numSites,
                    "The number of target sites.")
       .def_prop_ro(
@@ -3090,12 +3055,12 @@ does not retain hardware placement.)pb");
       R"pb(Serialize an already native circuit without compiling or routing it.
 
 Use this for a circuit that already uses the device's native gates and physical
-sites. For a Qiskit circuit, import checks each native operation against the
-target, including its parameters and ordered sites. For a QC program, supply
-valid device operations and placements. Serialization arranges final measurements
-on fixed sites in site order and records how to restore the requested output
-order. Dynamically allocated programs retain their classical outputs. The input
-remains available after serialization.
+sites. Physical sites must exist on the target. For a Qiskit circuit, the
+importer also checks gate parameters and ordered operands. For a QC program,
+supply native operations and placements accepted by the device. Serialization
+arranges final measurements on fixed sites in site order and records how to
+restore the requested output order. Dynamically allocated programs retain their
+classical outputs. The input remains available after serialization.
 
 Args:
     program: A native Qiskit circuit or QC program with static target sites.

@@ -3886,7 +3886,7 @@ TEST_F(TargetSynthesisTest, TargetNativeSynthesisRestoresControlledU2) {
       2, Connectivity::allToAll(),
       NativeOperations::fromOperations({
           valid(OperationCapability::create(
-              "cu", 2, 3, {valid(SiteTuple::create({0, 1}))}, std::nullopt,
+              "cu3", 2, 3, {valid(SiteTuple::create({0, 1}))}, std::nullopt,
               std::nullopt, {std::numbers::pi / 2., 0.375, std::nullopt})),
       })));
   auto controlled = *mainFunction(*moduleOp).getOps<CtrlOp>().begin();

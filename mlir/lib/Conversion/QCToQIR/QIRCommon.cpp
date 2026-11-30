@@ -361,7 +361,14 @@ LoweringState::nativeOperation(StringRef name, ValueRange qubits,
       sites.size() == qubits.size()
           ? std::optional<ArrayRef<CompilerTarget::SiteId>>(sites)
           : std::nullopt,
-      numControls);
+      numControls, [&](const CompilerTarget::OperationCapability& capability) {
+        // A variadic QIR call takes the control array on the base gate's __ctl
+        // specialization. Named __body calls have a fixed scalar signature.
+        return numControls == 0 ||
+               capability.arity().kind() ==
+                   CompilerTarget::OperationCapability::Arity::Kind::Fixed ||
+               capability.canonicalName() == name;
+      });
 }
 
 LogicalResult LoweringState::nameNativeCall(LLVM::CallOp call, StringRef name,
@@ -428,7 +435,7 @@ static LogicalResult convertUnitaryToCallOp(
 
   std::string nativeName;
   SmallVector<Value> callParameters(parameters);
-  bool aliasCall = false;
+  bool nativeDeclaration = false;
   if (state.nativeTarget) {
     auto unitary = cast<UnitaryOpInterface>(op.getOperation());
     SmallVector<Value> qubits(controls);
@@ -454,11 +461,16 @@ static LogicalResult convertUnitaryToCallOp(
           callParameters.push_back(parameter);
         }
       }
-      fnName = nativeName;
-      aliasCall = true;
+      nativeDeclaration = true;
       if (alias->globalPhase != 0.) {
         emitNativePhase(rewriter, op, -alias->globalPhase, state);
       }
+    }
+    if (!genericControls && !controls.empty() && fnName == genericName) {
+      nativeDeclaration = true;
+    }
+    if (nativeDeclaration) {
+      fnName = nativeName;
     }
   }
   auto call = qir::emitQISCall(rewriter, op, op.getLoc(), callParameters,
@@ -467,7 +479,7 @@ static LogicalResult convertUnitaryToCallOp(
     call->setAttr(qir::QIR_NATIVE_NAME_ATTR,
                   rewriter.getStringAttr(nativeName));
   }
-  if (aliasCall) {
+  if (nativeDeclaration) {
     auto declaration = SymbolTable::lookupNearestSymbolFrom<LLVM::LLVMFuncOp>(
         call, call.getCalleeAttr());
     for (auto index = callParameters.size();

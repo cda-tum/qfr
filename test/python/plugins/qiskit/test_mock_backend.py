@@ -514,7 +514,7 @@ def test_native_sparse_site_addresses(monkeypatch: pytest.MonkeyPatch) -> None:
         backend.run(circuit, shots=1)
     circuit.data.pop()
     circuit.barrier(6)
-    with pytest.raises(UnsupportedOperationError, match=r"(?i)barrier.*6"):
+    with pytest.raises(TranslationError, match="target does not contain physical site 6"):
         backend.run(circuit, shots=1)
     assert len(submissions) == 1
 

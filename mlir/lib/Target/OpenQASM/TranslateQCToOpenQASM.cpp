@@ -10,7 +10,6 @@
 
 #include "mqt/Target/OpenQASM/TranslateQCToOpenQASM.h"
 
-#include "mqt/Compiler/NativeGates.h"
 #include "mqt/Compiler/Target.h"
 #include "mqt/Compiler/TargetEnvironment.h"
 #include "mqt/Dialect/CBit/IR/CBitAttributes.h"
@@ -508,8 +507,8 @@ private:
     if (declared == nullptr || !isIncludedGate(*declared)) {
       return true;
     }
-    const auto* canonical = openqasm::frontend::lookupGate(conventionalGateName(
-        operation.canonicalName(), operation.numParameters()));
+    const auto* canonical =
+        openqasm::frontend::lookupGate(operation.canonicalName());
     return canonical != nullptr && declared->gate == canonical->gate &&
            declared->controlCount == canonical->controlCount &&
            declared->inverse == canonical->inverse;
@@ -3238,7 +3237,8 @@ private:
       }
       // Standard U-family spellings differ from QC by a phase.
       return operation.name() != "U" && operation.name() != "u2" &&
-             operation.name() != "u3" && operation.name() != "cu3" &&
+             operation.name() != "u3" &&
+             (!version2_ || operation.name() != "cu3") &&
              hasCompatibleNativeMeaning(operation) &&
              (isValidIdentifier(operation.name()) ||
               (symbol == "gphase" && operation.name() == "gphase"));

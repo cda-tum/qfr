@@ -19,8 +19,6 @@
 #include "nanobind/nanobind.h"
 
 #include "llvm/ADT/APInt.h"
-#include "llvm/ADT/ArrayRef.h"
-#include "llvm/ADT/STLFunctionalExtras.h"
 #include "llvm/ADT/StringMap.h"
 #include "llvm/ADT/StringRef.h"
 #include "llvm/ADT/StringSet.h"
@@ -175,6 +173,13 @@ public:
     return std::get_if<Number>(&storage_);
   }
 
+  [[nodiscard]] std::optional<double> numericValue() const {
+    if (const auto* number = getNumber()) {
+      return number->value;
+    }
+    return std::nullopt;
+  }
+
   [[nodiscard]] const Symbol* getSymbol() const {
     return std::get_if<Symbol>(&storage_);
   }
@@ -218,28 +223,6 @@ struct StandardGateMapping {
 
   [[nodiscard]] bool operator==(const StandardGateMapping&) const = default;
 };
-
-/// Return the target capability name of a Qiskit multi-control gate family.
-[[nodiscard]] inline llvm::StringRef controlledFamilyName(llvm::StringRef base,
-                                                          size_t controls) {
-  if (base == "p" && controls >= 2) {
-    return "mcp";
-  }
-  if (base == "x" && controls >= 3) {
-    return "mcx";
-  }
-  return {};
-}
-
-/// Match the base gate, a concrete SDK spelling, or a multi-control family.
-[[nodiscard]] mlir::CompilerTarget::OperationMatch findNativeGate(
-    const mlir::CompilerTarget& target, llvm::StringRef base,
-    llvm::StringRef concreteName,
-    llvm::ArrayRef<mlir::CompilerTarget::SiteId> sites, size_t numParameters,
-    llvm::function_ref<std::optional<double>(size_t)> parameterAt,
-    size_t controls,
-    llvm::function_ref<bool(const mlir::CompilerTarget::OperationCapability&)>
-        filter = nullptr);
 
 struct DelayDuration {
   std::variant<uint64_t, double> value;

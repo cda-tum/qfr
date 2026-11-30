@@ -10,53 +10,19 @@
 
 #include "QiskitTranslation.h"
 
-#include "mqt/Compiler/Target.h"
 #include "mqt/Compiler/TargetEnvironment.h"
 
-#include "llvm/ADT/ArrayRef.h"
-#include "llvm/ADT/STLFunctionalExtras.h"
-#include "llvm/ADT/StringRef.h"
 #include "llvm/ADT/StringSet.h"
 #include "llvm/Support/ErrorHandling.h"
 #include "llvm/Support/JSON.h"
 
-#include <cstddef>
 #include <cstdint>
-#include <optional>
 #include <stdexcept>
 #include <string>
 #include <string_view>
 #include <vector>
 
 namespace mqt::bindings::qiskit {
-
-mlir::CompilerTarget::OperationMatch findNativeGate(
-    const mlir::CompilerTarget& target, llvm::StringRef base,
-    llvm::StringRef concreteName,
-    llvm::ArrayRef<mlir::CompilerTarget::SiteId> sites, size_t numParameters,
-    llvm::function_ref<std::optional<double>(size_t)> parameterAt,
-    size_t controls,
-    llvm::function_ref<bool(const mlir::CompilerTarget::OperationCapability&)>
-        filter) {
-  const auto find = [&](llvm::StringRef name, size_t numControls) {
-    return target.findOperation(name, sites.size(), numParameters, parameterAt,
-                                sites, numControls, filter);
-  };
-  auto selected = find(base, controls);
-  if (selected.capability == nullptr && !concreteName.empty() &&
-      concreteName != base) {
-    selected = find(concreteName, 0);
-  }
-  if (selected.capability == nullptr) {
-    const auto family = controlledFamilyName(base, controls);
-    if (!family.empty() && family != concreteName) {
-      // Construct the Qiskit gate with this instruction's control count.
-      selected = find(family, 0);
-      selected.genericControls = true;
-    }
-  }
-  return selected;
-}
 
 llvm::StringRef controlFlowCapability(ControlFlowKind kind) {
   using Capability = mlir::ProgramCapability;

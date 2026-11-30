@@ -15,6 +15,7 @@
 #include "mqt/Dialect/MQT/IR/MQTDialect.h"
 #include "mqt/Dialect/MQT/IR/PayloadVersion.h"
 #include "mqt/Dialect/MQT/Transforms/Passes.h"
+#include "mqt/Dialect/QC/IR/QCOps.h"
 #include "mqt/Dialect/QIR/QIRDefinitions.h"
 #include "mqt/Dialect/QIR/Utils/QIRUtils.h"
 #include "mqt/Support/Passes.h"
@@ -1085,6 +1086,20 @@ CompiledProgram::serializeAttached(QCProgram program,
   if (failed(runWithPassManager(program.module(), prepare,
                                 "failed to prepare native QC", options,
                                 true))) {
+    return diagnostics.takeError(
+        std::make_error_code(std::errc::invalid_argument));
+  }
+  if (program.module()
+          .walk([&](qc::StaticOp wire) {
+            if (environment.target().vertexForSite(
+                    static_cast<CompilerTarget::SiteId>(wire.getIndex()))) {
+              return WalkResult::advance();
+            }
+            wire.emitError("target does not contain physical site ")
+                << wire.getIndex();
+            return WalkResult::interrupt();
+          })
+          .wasInterrupted()) {
     return diagnostics.takeError(
         std::make_error_code(std::errc::invalid_argument));
   }

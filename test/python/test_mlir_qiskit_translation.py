@@ -4975,29 +4975,6 @@ def test_target_gate_alias_survives_qpy(gate: Gate) -> None:
     )
 
 
-def test_native_reported_name_keeps_standard_gate_meaning() -> None:
-    """An opaque device spelling does not change the meaning of a standard gate."""
-    target = CompilerTarget(
-        1,
-        connectivity=CompilerTarget.Connectivity.all_to_all(),
-        native_operations=CompilerTarget.NativeOperations([
-            CompilerTarget.OperationCapability("x", 1, 0, canonical_name="z"),
-        ]),
-    )
-    environment = TargetEnvironment(target, PayloadSpecification.from_program_format(ProgramFormat.QPY))
-    circuit = QuantumCircuit(1)
-    circuit.x(0)
-    with pytest.raises(ValueError, match=r"'x'.* is not advertised"):
-        serialize_program(circuit, target=environment)
-    circuit.data.clear()
-    circuit.append(Gate("x", 1, []), [0])
-    payload = serialize_program(circuit, target=environment).payload
-    assert isinstance(payload, bytes)
-    (restored,) = qpy.load(BytesIO(payload))
-    assert restored.count_ops() == {"x": 1}
-    np.testing.assert_allclose(Operator(restored).data, Operator(library.ZGate()).data)
-
-
 def test_symbolic_gate_aliases_own_their_parameters() -> None:
     """Mutating an exported alias leaves other occurrences and the input intact."""
     theta = Parameter("theta")
@@ -5398,6 +5375,15 @@ def test_qpy_serialization_requires_physical_site_ids() -> None:
     assert restored.find_bit(gate.qubits[0]).index == 5
 
 
+def test_native_program_requires_known_physical_sites() -> None:
+    """Check physical wire addresses when submitting a prebuilt QC program."""
+    circuit = QuantumCircuit(3)
+    circuit.barrier(2)
+    program = QCProgram.from_qiskit(circuit, native=True)
+    with pytest.raises(ValueError, match="target does not contain physical site 2"):
+        serialize_program(program, target=open_ddsim_device(2))
+
+
 @pytest.mark.parametrize("instruction", ["measure", "reset"])
 def test_qpy_serialization_checks_qc_readout_and_reset(instruction: str) -> None:
     """Apply device placement rules when native QC reaches QPY directly."""
@@ -5427,24 +5413,24 @@ def test_qpy_serialization_checks_qc_readout_and_reset(instruction: str) -> None
 
 @pytest.mark.parametrize("supports_phase", [False, True])
 def test_qpy_serialization_preserves_or_drops_both_global_phase_forms(*, supports_phase: bool) -> None:
-    """Apply the payload's phase policy equally to circuit metadata and gates."""
-    operations = [CompilerTarget.OperationCapability("x", 1, 0)]
+    """Keep the relative CU phase under either payload policy for global phase."""
+    operations = [CompilerTarget.OperationCapability("cu", 2, 4)]
     if supports_phase:
         operations.append(CompilerTarget.OperationCapability("gphase", 0, 1))
     target = CompilerTarget(
-        1,
+        2,
         connectivity=CompilerTarget.Connectivity.all_to_all(),
         native_operations=CompilerTarget.NativeOperations(operations),
     )
     environment = TargetEnvironment(target, PayloadSpecification.from_program_format(ProgramFormat.QPY))
-    circuit = QuantumCircuit(1, global_phase=0.25)
+    circuit = QuantumCircuit(2, global_phase=0.25)
     circuit.append(library.GlobalPhaseGate(0.5), [])
-    circuit.x(0)
+    circuit.cu(0.37, -0.21, 0.63, 0.42, 1, 0)
     program = serialize_program(circuit, target=environment)
     assert isinstance(program.payload, bytes)
     (restored,) = qpy.load(BytesIO(program.payload))
-    expected = QuantumCircuit(1, global_phase=0.75 if supports_phase else 0)
-    expected.x(0)
+    expected = QuantumCircuit(2, global_phase=0.75 if supports_phase else 0)
+    expected.cu(0.37, -0.21, 0.63, 0.42, 1, 0)
     np.testing.assert_allclose(Operator(restored).data, Operator(expected).data, atol=1e-12)
 
 

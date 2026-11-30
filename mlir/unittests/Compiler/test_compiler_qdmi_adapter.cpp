@@ -1315,14 +1315,18 @@ TEST(CompilerQDMIAdapterTest, EmitsOnlyAdvertisedNativeNames) {
         CompilerTarget::NativeOperations::fromOperations({
             llvm::cantFail(CompilerTarget::OperationCapability::create(
                 name, controlled ? 2 : 1, controlled ? 3 : 2, {}, std::nullopt,
-                std::nullopt, {}, controlled ? "cu" : "u2")),
+                std::nullopt, {})),
         })));
     mlir::attachTargetEnvironment(
         program->module(),
         mlir::TargetEnvironment(
             target, llvm::cantFail(mlir::payloadSpecificationForProgramFormat(
                         QDMI_PROGRAM_FORMAT_QIRBASESTRING))));
-    EXPECT_TRUE(mlir::failed(program->copy().intoOpenQASM3()));
+    if (controlled) {
+      EXPECT_TRUE(mlir::succeeded(program->copy().intoOpenQASM3()));
+    } else {
+      EXPECT_TRUE(mlir::failed(program->copy().intoOpenQASM3()));
+    }
     auto qir = std::move(*program).intoQIR(mlir::QIRProfile::Base);
     ASSERT_TRUE(mlir::succeeded(qir));
     auto text = std::move(*qir).intoLLVMIR();

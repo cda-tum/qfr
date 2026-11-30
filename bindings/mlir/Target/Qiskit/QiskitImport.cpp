@@ -419,11 +419,6 @@ static void emitBaseGate(mlir::qc::QCProgramBuilder& builder,
                          const mlir::qc::StandardGate gate,
                          mlir::ValueRange qubits,
                          const llvm::ArrayRef<ParameterValue> parameters) {
-  if (gate == mlir::qc::StandardGate::CU ||
-      gate == mlir::qc::StandardGate::BuiltinU) {
-    throw std::runtime_error(
-        "Qiskit standard gate requires a compound emission recipe");
-  }
   llvm::SmallVector<mlir::Value> parameterValues;
   parameterValues.reserve(parameters.size());
   for (const auto& parameter : parameters) {
@@ -538,16 +533,7 @@ void emitStandardGate(mlir::qc::QCProgramBuilder& builder,
                              "' has an unsupported operand arity");
   }
   const auto mapping = *instruction.standardGate;
-  if (mapping.gate == mlir::qc::StandardGate::GPhase) {
-    builder.gphase(parameters[0]);
-  } else if (mapping.gate == mlir::qc::StandardGate::CU) {
-    builder.ctrl(qubits.take_front(1), qubits.take_back(1),
-                 [&](mlir::ValueRange targetArguments) {
-                   builder.gphase(parameters[3]);
-                   builder.u(parameters[0], parameters[1], parameters[2],
-                             targetArguments[0]);
-                 });
-  } else if (mapping.controls != 0U) {
+  if (mapping.controls != 0U) {
     emitControlledGate(builder, mapping.gate,
                        qubits.take_front(mapping.controls),
                        qubits.drop_front(mapping.controls), parameters);
@@ -1830,25 +1816,15 @@ static void translateControlFlow(mlir::qc::QCProgramBuilder& builder,
   }
 }
 
-[[nodiscard]] static bool isNativeCall(const Instruction& instruction) {
-  // Keep CU and CU3 as native calls with distinct signatures.
-  return instruction.kind == OperationKind::Gate &&
-         !instruction.qubits.empty() &&
-         (!instruction.standardGate || instruction.name == "cu" ||
-          instruction.name == "cu3");
-}
-
-static void resolveNativeInstruction(const mlir::CompilerTarget& target,
-                                     const CircuitReader& circuit, size_t index,
-                                     Instruction& instruction,
-                                     llvm::ArrayRef<uint32_t> qubitMap,
-                                     bool nativeCall) {
+static void checkNativeInstruction(const mlir::CompilerTarget& target,
+                                   const CircuitReader& circuit, size_t index,
+                                   const Instruction& instruction,
+                                   llvm::ArrayRef<uint32_t> qubitMap) {
   llvm::StringRef name = instruction.name;
-  llvm::StringRef concreteName;
   size_t controls = 0;
   switch (instruction.kind) {
   case OperationKind::Gate:
-    if (!nativeCall && instruction.standardGate) {
+    if (instruction.standardGate) {
       name = mlir::qc::getStandardGateDescriptor(instruction.standardGate->gate)
                  .operationSymbol;
       controls = instruction.standardGate->controls +
@@ -1858,9 +1834,6 @@ static void resolveNativeInstruction(const mlir::CompilerTarget& target,
         // The payload handles global phase from both gates and metadata.
         return;
       }
-      if (instruction.modifiers.empty()) {
-        concreteName = instruction.name;
-      }
     }
     break;
   case OperationKind::Measure:
@@ -1869,17 +1842,6 @@ static void resolveNativeInstruction(const mlir::CompilerTarget& target,
   case OperationKind::Unitary:
     break;
   case OperationKind::Barrier:
-    // Barriers need valid physical operands, independently of connectivity.
-    for (const auto qubit : instruction.qubits) {
-      const mlir::CompilerTarget::SiteId site = qubitMap[qubit];
-      if (!target.vertexForSite(site)) {
-        throw UnsupportedNativeOperation(
-            (llvm::Twine("Barrier references unknown device qubit ") +
-             llvm::Twine(site) + ".")
-                .str());
-      }
-    }
-    return;
   case OperationKind::Store:
   case OperationKind::ControlFlow:
   case OperationKind::Unknown:
@@ -1889,45 +1851,26 @@ static void resolveNativeInstruction(const mlir::CompilerTarget& target,
       llvm::map_to_vector<4>(instruction.qubits, [&](auto qubit) {
         return static_cast<mlir::CompilerTarget::SiteId>(qubitMap[qubit]);
       });
-  // A duration has its own type and unit. Only an open parameter can match it.
-  const auto parameterCount =
-      instruction.delay ? 1U : instruction.parameters.size();
-  const auto parameterAt = [&](size_t index) -> std::optional<double> {
-    if (!instruction.delay) {
-      if (const auto* number = instruction.parameters[index].getNumber()) {
-        return number->value;
-      }
+  // Delay's typed duration can match an unconstrained target parameter.
+  auto values =
+      llvm::map_to_vector<4>(instruction.parameters, [](const auto& parameter) {
+        return parameter.numericValue();
+      });
+  if (instruction.delay) {
+    values.assign(1, std::nullopt);
+  }
+  if (target.nativeOperationsKind() ==
+      mlir::CompilerTarget::NativeOperations::Kind::Unrestricted) {
+    if (target.supportsOperation(name, sites.size(), values.size(), sites)) {
+      return;
     }
-    return std::nullopt;
-  };
-  const auto unrestricted =
-      target.nativeOperationsKind() ==
-      mlir::CompilerTarget::NativeOperations::Kind::Unrestricted;
-  const auto supported = [&] {
-    if (unrestricted) {
-      return target.supportsOperation(name, sites.size(), parameterCount,
-                                      sites);
+  } else if (instruction.kind == OperationKind::Gate &&
+             !instruction.standardGate) {
+    if (target.findNativeCall(name, sites.size(), values, sites) != nullptr) {
+      return;
     }
-    if (nativeCall && !instruction.standardGate) {
-      llvm::SmallVector<std::optional<double>, 4> parameters;
-      for (size_t index = 0; index < parameterCount; ++index) {
-        parameters.push_back(parameterAt(index));
-      }
-      return target.findNativeCall(name, sites.size(), parameters, sites) !=
-             nullptr;
-    }
-    const auto* capability =
-        findNativeGate(target, name, concreteName, sites, parameterCount,
-                       parameterAt, controls)
-            .capability;
-    if (capability != nullptr && nativeCall) {
-      // Emit a standard CU or CU3 under the receiver spelling selected by its
-      // semantics. The original spelling may name a different operation.
-      instruction.name = capability->name().str();
-    }
-    return capability != nullptr;
-  }();
-  if (supported) {
+  } else if (target.findOperation(name, sites.size(), values, sites, controls)
+                 .capability != nullptr) {
     return;
   }
 
@@ -2141,16 +2084,20 @@ void translateCircuit(mlir::qc::QCProgramBuilder& builder,
       break;
     }
     auto instruction = circuit.instruction(index, gateState.native);
-    const bool nativeCall = gateState.native && isNativeCall(instruction);
     validateInstruction(instruction, numQubits, numClbits, gateDefinition,
                         gateState.native);
     if (gateState.target != nullptr) {
-      resolveNativeInstruction(*gateState.target, circuit, index, instruction,
-                               qubitMap, nativeCall);
+      checkNativeInstruction(*gateState.target, circuit, index, instruction,
+                             qubitMap);
     }
     switch (instruction.kind) {
     case OperationKind::Gate:
-      if (nativeCall) {
+      // A compound standard gate (CU) expands during logical import. Native
+      // submission must retain the device instruction and its relative phase.
+      if (gateState.native && !instruction.qubits.empty() &&
+          (!instruction.standardGate ||
+           mlir::qc::getStandardGateDescriptor(instruction.standardGate->gate)
+               .operationName.empty())) {
         llvm::SmallVector<mlir::Value> operands;
         for (const auto& parameter : instruction.parameters) {
           operands.push_back(mlir::mqt::variantToValue(

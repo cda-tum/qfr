@@ -32,6 +32,7 @@
 #include "llvm/ADT/SmallBitVector.h"
 #include "llvm/ADT/SmallVector.h"
 #include "llvm/ADT/StringRef.h"
+#include "llvm/ADT/StringSwitch.h"
 #include "llvm/Support/CheckedArithmetic.h"
 #include "llvm/Support/Error.h"
 
@@ -41,7 +42,6 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
-#include <iterator>
 #include <limits>
 #include <memory>
 #include <mutex>
@@ -203,6 +203,18 @@ CompilerTarget::DurationUnit::DurationUnit(std::string unit, double scaleFactor)
     : unit_(std::move(unit)), scaleFactor_(scaleFactor) {}
 
 StringRef CompilerTarget::DurationUnit::unit() const noexcept { return unit_; }
+
+std::optional<double> CompilerTarget::DurationUnit::seconds() const noexcept {
+  const auto seconds = llvm::StringSwitch<double>(unit_)
+                           .Case("s", 1.)
+                           .Case("ms", 1e-3)
+                           .Case("us", 1e-6)
+                           .Case("ns", 1e-9)
+                           .Case("ps", 1e-12)
+                           .Case("fs", 1e-15)
+                           .Default(0.);
+  return seconds == 0. ? std::nullopt : std::optional(seconds * scaleFactor_);
+}
 
 double CompilerTarget::DurationUnit::scaleFactor() const noexcept {
   return scaleFactor_;
@@ -1412,14 +1424,6 @@ ArrayRef<CompilerTarget::Site> CompilerTarget::sites() const noexcept {
   return storage_->sites;
 }
 
-std::vector<CompilerTarget::Site>
-CompilerTarget::sitesWithCoherenceTimes() const {
-  std::vector<Site> result;
-  std::ranges::copy_if(sites(), std::back_inserter(result),
-                       &Site::hasCoherenceTimes);
-  return result;
-}
-
 std::vector<SiteId> CompilerTarget::placeableSites() const {
   if (auto subset = placeableSiteSubset()) {
     return {subset->begin(), subset->end()};
@@ -1664,7 +1668,7 @@ CompilerTarget::OperationMatch CompilerTarget::findOperation(
                  (!filter || filter(operation));
         });
   };
-  if (numControls != 0 && numControls <= 2) {
+  if (numControls != 0) {
     if (const auto* operation =
             select(qc::controlledGateName(name, numControls), false)) {
       return {.capability = operation, .genericControls = false};
@@ -1687,36 +1691,30 @@ const CompilerTarget::OperationCapability* CompilerTarget::findNativeCall(
     std::optional<ArrayRef<SiteId>> sites,
     function_ref<bool(const OperationCapability&)> filter) const {
   const auto reported = storage_->reportedCapabilities.find(name);
-  const bool exact = reported != storage_->reportedCapabilities.end();
-  const auto alias = nativeGateAlias(name);
-  const bool expand = alias && arity == alias->numQubits &&
-                      parameters.size() == alias->numNativeParameters();
-  if (!exact && !expand) {
+  if (reported == storage_->reportedCapabilities.end()) {
     return findOperation(name, arity, parameters, sites, 0, filter).capability;
   }
-  const auto candidates =
-      exact ? ArrayRef(reported->second)
-            : storage_->canonicalCandidates(alias->canonicalName);
-  const auto expanded =
-      expand
-          ? alias->expandParameters<std::optional<double>>(
-                parameters, [](double value) { return std::optional(value); })
-          : SmallVector<std::optional<double>>{};
   return storage_->findCapability(
-      candidates, arity,
-      alias ? std::nullopt : std::optional(parameters.size()), sites, false,
+      reported->second, arity, std::nullopt, sites, false,
       [&](const OperationCapability& operation) {
-        const bool isAlias =
-            alias && operation.canonicalName() == alias->canonicalName;
-        const auto values = isAlias ? ArrayRef(expanded) : parameters;
-        return (exact ||
-                operation.name().trim().equals_insensitive(name.trim())) &&
-               (!isAlias || expand) &&
-               operation.numParameters() == values.size() &&
-               (sites || storage_->coversAllSites(operation)) &&
+        if ((!sites && !storage_->coversAllSites(operation)) ||
+            (filter && !filter(operation))) {
+          return false;
+        }
+        auto values = parameters;
+        SmallVector<std::optional<double>> expanded;
+        if (const auto alias = operation.nativeAlias()) {
+          if (arity != alias->numQubits ||
+              values.size() != alias->numNativeParameters()) {
+            return false;
+          }
+          expanded = alias->expandParameters<std::optional<double>>(
+              values, [](double value) { return std::optional(value); });
+          values = expanded;
+        }
+        return values.size() == operation.numParameters() &&
                matchesParameters(operation,
-                                 [&](size_t i) { return values[i]; }) &&
-               (!filter || filter(operation));
+                                 [&](size_t i) { return values[i]; });
       });
 }
 

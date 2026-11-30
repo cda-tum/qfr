@@ -20,10 +20,15 @@
 #include "QiskitTranslation.h" // IWYU pragma: keep
 
 #include "nanobind/nanobind.h"
+#include "nanobind/stl/optional.h"
 #include "nanobind/stl/string.h"
 
+#include "llvm/ADT/ArrayRef.h"
+#include "llvm/ADT/DenseSet.h"
+#include "llvm/ADT/STLExtras.h"
 #include "llvm/ADT/StringRef.h"
 
+#include <algorithm>
 #include <cstddef>
 #include <cstdint>
 #include <memory>
@@ -31,14 +36,14 @@
 #include <stdexcept>
 #include <string>
 #include <string_view>
+#include <utility>
 
 namespace mqt::bindings::qiskit {
 namespace nb = nanobind;
 
 llvm::StringRef
 standardGateName(const mlir::CompilerTarget::OperationCapability& capability) {
-  const auto name = mlir::conventionalGateName(capability.canonicalName(),
-                                               capability.numParameters());
+  const auto name = capability.canonicalName();
   return name == "gphase" ? "global_phase" : name;
 }
 
@@ -64,6 +69,103 @@ nb::object nativeGate(const std::string_view name, nb::handle standardGates,
                                    alias->numQubits, parameters);
   gate.attr("definition") = definition;
   return gate;
+}
+
+static nb::object
+targetInstruction(const mlir::CompilerTarget::OperationCapability& capability,
+                  const nb::dict& standard) {
+  if (const auto alias = capability.nativeAlias()) {
+    const auto circuit = nb::module_::import_("qiskit.circuit");
+    const auto fixed = capability.fixedParameters();
+    nb::list parameters;
+    for (const auto [index, value] : llvm::enumerate(alias->parameters)) {
+      if (value) {
+        continue;
+      }
+      parameters.append(
+          index < fixed.size() && fixed[index]
+              ? nb::object(nb::float_(*fixed[index]))
+              : circuit.attr("Parameter")("p" + std::to_string(index)));
+    }
+    return nativeGate(capability.name().str(), standard, parameters);
+  }
+  const auto name = standardGateName(capability);
+  nb::object gate = standard.get(nb::str(name.data(), name.size()), nb::none());
+  if (gate.is_none() ||
+      nb::cast<size_t>(gate.attr("num_qubits")) != capability.arity().value() ||
+      nb::len(nb::object(gate.attr("params"))) != capability.numParameters()) {
+    return nb::none();
+  }
+  return gate;
+}
+
+nb::tuple targetProjection(nb::handle snapshot, const nb::dict& standard) {
+  const auto& target = nb::cast<const mlir::CompilerTarget&>(snapshot);
+  const auto subset = target.placeableSiteSubset();
+  const auto placeable = subset ? llvm::ArrayRef(*subset) : target.siteIds();
+  if (placeable.empty()) {
+    return nb::make_tuple(0, nb::list(), nb::list());
+  }
+  llvm::DenseSet<mlir::CompilerTarget::SiteId> allowed;
+  if (subset) {
+    allowed.insert(placeable.begin(), placeable.end());
+  }
+  const auto placeableSite = [&](auto site) {
+    return !subset || allowed.contains(site);
+  };
+  const auto& unit = target.durationUnit();
+  const auto secondsPerTick = unit ? unit->seconds() : std::nullopt;
+  const auto seconds =
+      [secondsPerTick](std::optional<uint64_t> value) -> std::optional<double> {
+    return value && secondsPerTick
+               ? std::optional(static_cast<double>(*value) * *secondsPerTick)
+               : std::nullopt;
+  };
+  const auto instructionProperties =
+      nb::module_::import_("qiskit.transpiler").attr("InstructionProperties");
+  nb::list_builder operations(target.operations().size());
+  for (const auto& operation : target.operations()) {
+    const auto calibration =
+        [&](const mlir::CompilerTarget::SiteTuple* locus) -> nb::object {
+      auto duration = locus ? locus->duration() : std::nullopt;
+      auto fidelity = locus ? locus->fidelity() : std::nullopt;
+      duration = duration ? duration : operation.duration();
+      fidelity = fidelity ? fidelity : operation.fidelity();
+      const auto time = seconds(duration);
+      const auto error =
+          fidelity ? std::optional(1. - *fidelity) : std::nullopt;
+      return time || error ? instructionProperties(time, error) : nb::none();
+    };
+    nb::dict properties;
+    if (operation.siteTuples().empty()) {
+      properties[nb::none()] = calibration(nullptr);
+    }
+    for (const auto& placement : operation.siteTuples()) {
+      if (!llvm::all_of(placement.sites(), placeableSite)) {
+        continue;
+      }
+      nb::tuple_builder sites(placement.sites().size());
+      for (const auto site : placement.sites()) {
+        sites.put(site);
+      }
+      properties[sites.commit()] = calibration(&placement);
+    }
+    operations.put(nb::make_tuple(
+        nb::cast(&operation, nb::rv_policy::reference_internal, snapshot),
+        targetInstruction(operation, standard), std::move(properties)));
+  }
+  nb::list coherence;
+  if (secondsPerTick) {
+    for (const auto& site : target.sites()) {
+      if (site.hasCoherenceTimes() && placeableSite(site.id())) {
+        coherence.append(
+            nb::make_tuple(site.id(), seconds(site.t1()), seconds(site.t2())));
+      }
+    }
+  }
+  const auto width =
+      static_cast<uint64_t>(*std::ranges::max_element(placeable)) + 1;
+  return nb::make_tuple(width, operations.commit(), coherence);
 }
 
 namespace {

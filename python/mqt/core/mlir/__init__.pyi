@@ -637,10 +637,6 @@ class CompilerTarget:
         """The largest physical site ID, or None for a gate-set target."""
 
     @property
-    def sites_with_coherence_times(self) -> list[CompilerTarget.Site]:
-        """Sites that report T1 or T2, in compiler-vertex order."""
-
-    @property
     def num_sites(self) -> int:
         """The number of target sites."""
 
@@ -2049,12 +2045,12 @@ def serialize_program(
     """Serialize an already native circuit without compiling or routing it.
 
     Use this for a circuit that already uses the device's native gates and physical
-    sites. For a Qiskit circuit, import checks each native operation against the
-    target, including its parameters and ordered sites. For a QC program, supply
-    valid device operations and placements. Serialization arranges final measurements
-    on fixed sites in site order and records how to restore the requested output
-    order. Dynamically allocated programs retain their classical outputs. The input
-    remains available after serialization.
+    sites. Physical sites must exist on the target. For a Qiskit circuit, the
+    importer also checks gate parameters and ordered operands. For a QC program,
+    supply native operations and placements accepted by the device. Serialization
+    arranges final measurements on fixed sites in site order and records how to
+    restore the requested output order. Dynamically allocated programs retain their
+    classical outputs. The input remains available after serialization.
 
     Args:
         program: A native Qiskit circuit or QC program with static target sites.

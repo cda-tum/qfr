@@ -108,10 +108,10 @@ designations when every eligible value is an output. See {doc}`OpenQASM` and
 
 Use {py:func}`~mqt.core.mlir.serialize_program` for an already-native Qiskit
 circuit or `QCProgram`. It serializes without synthesis, routing, or quantum
-optimization. When importing a Qiskit circuit, it checks each native operation
-against the device's parameter constraints and ordered placements. An error
-identifies the source instruction, its parameters, and its physical qubits. For
-a native `QCProgram`, the selected exporter checks its payload requirements.
+optimization. Physical site IDs must exist on the target. For a Qiskit circuit,
+the importer also checks each gate's parameters and ordered operands against the
+device capabilities. For a `QCProgram`, supply native gates and placements
+accepted by the receiver. The exporter checks the selected payload format.
 
 For programs whose qubits already name physical sites, serialization arranges
 final measurements in ascending site order in one register. The program can

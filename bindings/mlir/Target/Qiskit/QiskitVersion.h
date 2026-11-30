@@ -12,6 +12,8 @@
 
 #include "QiskitTranslation.h"
 
+#include "nanobind/nanobind.h"
+
 #include "llvm/ADT/StringRef.h"
 
 #include <memory>
@@ -22,5 +24,10 @@ namespace mqt::bindings::qiskit {
 [[nodiscard]] bool supportsVersion(llvm::StringRef version);
 
 [[nodiscard]] std::unique_ptr<VersionedTranslation> selectTranslation();
+
+/// Return the width, capabilities with placement properties, and coherence
+/// times of a Qiskit projection of the device target.
+[[nodiscard]] nanobind::tuple targetProjection(nanobind::handle target,
+                                               const nanobind::dict& standard);
 
 } // namespace mqt::bindings::qiskit

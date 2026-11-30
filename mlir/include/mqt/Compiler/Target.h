@@ -90,6 +90,9 @@ public:
     /// Return the target's duration unit.
     [[nodiscard]] llvm::StringRef unit() const noexcept;
 
+    /// Return the length of one device tick in seconds for physical time units.
+    [[nodiscard]] std::optional<double> seconds() const noexcept;
+
     /// Return the positive finite multiplier for raw timing values.
     [[nodiscard]] double scaleFactor() const noexcept;
 
@@ -444,9 +447,6 @@ public:
   /// Return detailed sites in dense compiler-vertex order.
   [[nodiscard]] llvm::ArrayRef<Site> sites() const noexcept;
 
-  /// Return the sites that report T1 or T2, in compiler-vertex order.
-  [[nodiscard]] std::vector<Site> sitesWithCoherenceTimes() const;
-
   /// Return sites supporting a single-qubit gate.
   ///
   /// If the target supports measurement, require readout on these sites too.
@@ -565,8 +565,7 @@ public:
 
   /// Resolve a receiver-defined call by its exact reported name when present.
   /// A recognized native alias takes the parameters left open by its
-  /// definition. If no exact name exists, match native aliases
-  /// case-insensitively and use canonical matching for other names.
+  /// definition. Other spellings use compiler operation matching.
   [[nodiscard]] const OperationCapability*
   findNativeCall(llvm::StringRef name, size_t arity,
                  llvm::ArrayRef<std::optional<double>> parameters,

@@ -277,7 +277,8 @@ TEST(OpenQASMTranslationMatrixTest, PreservesOpenQASMGatePhaseConventions) {
 
   const auto controlledQASM3 = controlledMatrix(qasm3U);
   const auto controlledQASM2 = controlledMatrix(qasm2U);
-  const auto phasedQASM3 = qasm3U * std::exp(std::complex<double>{0.0, gamma});
+  const auto phasedNative =
+      nativeU * std::exp(std::complex<double>{0.0, gamma});
   struct TwoQubitCase {
     llvm::StringRef source;
     qco::Matrix4x4 expected;
@@ -306,7 +307,12 @@ TEST(OpenQASMTranslationMatrixTest, PreservesOpenQASMGatePhaseConventions) {
       {
           .source = "OPENQASM 3.1; include \"stdgates.inc\"; qubit[2] q; "
                     "cu(0.37, -0.29, 0.83, -0.41) q[0], q[1];",
-          .expected = controlledMatrix(phasedQASM3),
+          .expected = controlledMatrix(phasedNative),
+      },
+      {
+          .source = "OPENQASM 3.1; include \"stdgates.inc\"; qubit[2] q; "
+                    "cu3(0.37, -0.29, 0.83) q[0], q[1];",
+          .expected = controlledMatrix(nativeU),
       },
       {
           .source = "OPENQASM 3.1; include \"qelib1.inc\"; qubit[2] q; "

@@ -9,6 +9,7 @@
 """Qiskit backend integration."""
 
 import qiskit.circuit
+import qiskit.transpiler
 
 import mqt.core.mlir
 import mqt.core.qdmi
@@ -16,15 +17,20 @@ import mqt.core.qdmi
 class UnsupportedNativeOperationError(ValueError):
     """The device does not advertise this operation on the given qubits."""
 
-def target_instruction(
-    capability: mqt.core.mlir.CompilerTarget.OperationCapability, standard: dict[str, qiskit.circuit.Instruction]
-) -> qiskit.circuit.Instruction | None:
-    """Return the Qiskit instruction that serialization uses for a capability.
-
-    Returns:
-        The standard or native alias instruction with the capability's arity and
-        parameter count, or None if Qiskit has no such instruction.
-    """
+def target_projection(
+    target: mqt.core.mlir.CompilerTarget, standard: dict[str, qiskit.circuit.Instruction]
+) -> tuple[
+    int,
+    list[
+        tuple[
+            mqt.core.mlir.CompilerTarget.OperationCapability,
+            qiskit.circuit.Instruction | None,
+            dict[tuple[int, ...] | None, qiskit.transpiler.InstructionProperties | None],
+        ]
+    ],
+    list[tuple[int, float | None, float | None]],
+]:
+    """Project ordered placements and coherence times for Qiskit."""
 
 class ResultDecodingError(ValueError):
     """The provider result violates its declared shot count or output layout."""

@@ -77,22 +77,22 @@ Discovery opens fresh sessions without explicit authentication parameters.
 
 ## Device Capabilities and Target
 
-`backend.target` projects MQT Core's device snapshot into Qiskit instructions,
-ordered placements, parameter constraints, and calibration. Qubit indices remain
-physical site IDs. Only sites with single-qubit gates and measurement are
-placeable; disabled sites leave holes. Durations and coherence times use the
-snapshot's timing unit and scale factor when they can be expressed in seconds.
+Use `backend.target` to inspect the gates and placements available to Qiskit's
+transpiler. Qubit indices are physical site IDs and can have gaps. Placement
+requires a native single-qubit gate on the site. If the device supports
+measurement, that site must also support readout. Qiskit reports durations and
+coherence times in seconds when the device supplies a physical time unit.
 
-MQT Core resolves device aliases. Fixed parameter variants retain separate
-target names. An unrecognized fixed-arity operation becomes an opaque Qiskit
-gate. A variadic operation with no Qiskit representation remains available to
-native circuits through `run`. Control flow and classical assignment follow the
-selected execution format's capabilities. Use Qiskit's
-`backend.target.instruction_supported(...)` to query a transpiler instruction.
-To prepare a native circuit without submitting a job, call
-`serialize_program(circuit, target=backend.device)`. It checks the device
-operations and returns the payload and readout layout that `backend.run`
-accepts.
+The target gives distinct names to fixed-parameter variants. It represents
+unrecognized fixed-arity operations as opaque gates. Control flow and classical
+assignment follow the capabilities of the selected payload format. Query an
+instruction with `backend.target.instruction_supported(...)`.
+
+To check an already-placed circuit and prepare its payload and readout layout,
+use {py:func}`~mqt.core.mlir.serialize_program` with `target=backend.device`.
+Pass the resulting program to `backend.run` to submit it. Native circuits can
+use device operations that Qiskit's transpiler cannot represent, including
+device-specific gates with a variable number of operands.
 
 Devices with computational resonators expose single-qubit gates and measurement
 in the Qiskit target. Use `backend.run(backend.compile(qc))` for circuits with

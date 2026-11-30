@@ -2518,28 +2518,13 @@ public:
       llvm::SmallVector<mlir::CompilerTarget::SiteId, 4> sites(qubits.begin(),
                                                                qubits.end());
       const auto parameterAt = [&](size_t index) -> std::optional<double> {
-        const auto* number = parameters[index].getNumber();
-        return number != nullptr ? std::optional{number->value} : std::nullopt;
+        return parameters[index].numericValue();
       };
       const auto base =
           mlir::qc::getStandardGateDescriptor(mapping.gate).operationSymbol;
-      const auto family = controlledFamilyName(base, mapping.controls);
-      const auto compatible = [&](const auto& operation) {
-        if (operation.canonicalName() == family) {
-          return true;
-        }
-        const auto* candidate = versionGate(operation);
-        return candidate != nullptr &&
-               (candidate->translation == mapping ||
-                (operation.arity().kind() ==
-                     mlir::CompilerTarget::OperationCapability::Arity::Kind::
-                         Variadic &&
-                 candidate->translation ==
-                     StandardGateMapping{mapping.gate, 0}));
-      };
-      const auto selected = findNativeGate(
-          *target_, base, gate != nullptr ? llvm::StringRef(gate->name) : "",
-          sites, parameters.size(), parameterAt, mapping.controls, compatible);
+      const auto selected =
+          target_->findOperation(base, qubits.size(), parameters.size(),
+                                 parameterAt, sites, mapping.controls);
       if (!selected.genericControls) {
         capability = selected.capability;
       }
@@ -2549,12 +2534,15 @@ public:
       }
     }
     if (capability != nullptr) {
-      gate = versionGate(*capability);
       if (const auto* named = versionGate(capability->name());
           named != nullptr && named->translation == mapping) {
         gate = named;
       }
-      nativeName = capability->name().str();
+      // Qiskit constructs a multi-controlled phase or X from the control count.
+      if (capability->canonicalName() != "mcp" &&
+          capability->canonicalName() != "mcx") {
+        nativeName = capability->name().str();
+      }
       alias = capability->nativeAlias();
     }
     const auto extraControls = gate == nullptr ? mapping.controls : 0;
@@ -2682,13 +2670,10 @@ public:
       }
       llvm::SmallVector<mlir::CompilerTarget::SiteId, 4> sites(qubits.begin(),
                                                                qubits.end());
-      llvm::SmallVector<std::optional<double>, 4> values;
-      values.reserve(parameters.size());
-      for (const auto& parameter : parameters) {
-        const auto* number = parameter.getNumber();
-        values.push_back(number != nullptr ? std::optional{number->value}
-                                           : std::nullopt);
-      }
+      const auto values =
+          llvm::map_to_vector<4>(parameters, [](const auto& parameter) {
+            return parameter.numericValue();
+          });
       const auto* selected = target_->findNativeCall(
           gate->second.nativeName, qubits.size(), values, sites);
       if (selected == nullptr) {
@@ -3613,21 +3598,20 @@ private:
       return "gphase";
     }
     const auto* gate = versionGate(name);
-    if (gate == nullptr ||
-        gate->translation.gate == mlir::qc::StandardGate::CU) {
+    if (gate == nullptr) {
       return std::nullopt;
-    }
-    if (gate->translation.controls == 0) {
-      return std::string(gate->name);
     }
     const auto& base =
         mlir::qc::getStandardGateDescriptor(gate->translation.gate);
-    if (gate->translation.controls != 1 || base.targetCount != 1 ||
-        (!selectNamedControls && name != "cx" && name != "cy" &&
-         name != "cz")) {
+    const auto controls = gate->translation.controls + base.controlCount;
+    if (controls != 0 && (controls != 1 || base.targetCount != 1 ||
+                          (!selectNamedControls && name != "cx" &&
+                           name != "cy" && name != "cz"))) {
       return std::nullopt;
     }
-    return mlir::qc::controlledGateName(base.operationSymbol, 1);
+    return gate->translation.controls == 0
+               ? std::string(gate->name)
+               : mlir::qc::controlledGateName(base.operationSymbol, controls);
   }
 
   SharedPythonTypes python_ = std::make_shared<const PythonTypes>();
