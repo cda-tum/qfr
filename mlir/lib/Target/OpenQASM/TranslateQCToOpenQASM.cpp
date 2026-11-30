@@ -39,10 +39,12 @@
 #include "mlir/Analysis/DataFlow/DeadCodeAnalysis.h"
 #include "mlir/Analysis/DataFlow/IntegerRangeAnalysis.h"
 #include "mlir/Analysis/DataFlowFramework.h"
+#include "mlir/Analysis/Presburger/IntegerRelation.h"
 #include "mlir/Conversion/AffineToStandard/AffineToStandard.h"
 #include "mlir/Dialect/Affine/IR/AffineOps.h"
 #include "mlir/Dialect/Affine/Transforms/Transforms.h"
 #include "mlir/Dialect/Arith/IR/Arith.h"
+#include "mlir/Dialect/Arith/IR/ValueBoundsOpInterfaceImpl.h"
 #include "mlir/Dialect/Bufferization/IR/Bufferization.h"
 #include "mlir/Dialect/Func/Extensions/InlinerExtension.h"
 #include "mlir/Dialect/Func/IR/FuncOps.h"
@@ -54,6 +56,8 @@
 #include "mlir/Dialect/Tensor/IR/Tensor.h"
 #include "mlir/Dialect/UB/IR/UBOps.h"
 #include "mlir/Dialect/Utils/StaticValueUtils.h"
+#include "mlir/IR/AffineExpr.h"
+#include "mlir/IR/AffineMap.h"
 #include "mlir/IR/Builders.h"
 #include "mlir/IR/BuiltinAttributes.h"
 #include "mlir/IR/BuiltinOps.h"
@@ -101,7 +105,6 @@
 #include "llvm/ADT/StringSwitch.h"
 #include "llvm/Support/CommandLine.h"
 #include "llvm/Support/Error.h"
-#include "llvm/Support/MathExtras.h"
 #include "llvm/Support/SaveAndRestore.h"
 #include "llvm/Support/raw_ostream.h"
 
@@ -621,32 +624,24 @@ private:
                                     : llvm::SmallBitVector(type.getRank());
       const auto dimension = dropped.find_first_unset();
       auto remaining = selection.getMixedSizes()[dimension];
-      // Match offset + size == limit as the importer spells slice bounds.
-      const auto endsAt = [](OpFoldResult offset, OpFoldResult size,
-                             OpFoldResult limit) {
-        const auto start = getConstantIntValue(offset);
-        const auto extent = getConstantIntValue(size);
-        const auto end = getConstantIntValue(limit);
-        if (start && extent && end) {
-          int64_t sum = 0;
-          return !llvm::AddOverflow(*start, *extent, sum) && sum == *end;
-        }
-        if (start == 0) {
-          return isEqualConstantIntOrValue(size, limit);
-        }
-        auto limitValue = dyn_cast_if_present<Value>(limit);
-        auto sum =
-            limitValue ? limitValue.getDefiningOp<arith::AddIOp>() : nullptr;
-        if (sum && ((isEqualConstantIntOrValue(sum.getLhs(), offset) &&
-                     isEqualConstantIntOrValue(sum.getRhs(), size)) ||
-                    (isEqualConstantIntOrValue(sum.getRhs(), offset) &&
-                     isEqualConstantIntOrValue(sum.getLhs(), size)))) {
-          return true;
-        }
-        auto value = dyn_cast_if_present<Value>(size);
-        auto rest = value ? value.getDefiningOp<arith::SubIOp>() : nullptr;
-        return rest && isEqualConstantIntOrValue(rest.getRhs(), offset) &&
-               isEqualConstantIntOrValue(rest.getLhs(), limit);
+      auto* context = function.getContext();
+      auto delta = AffineMap::get(3, 0,
+                                  getAffineDimExpr(0, context) +
+                                      getAffineDimExpr(1, context) -
+                                      getAffineDimExpr(2, context));
+      const auto endsAt = [&](OpFoldResult offset, OpFoldResult size,
+                              OpFoldResult limit) {
+        using Variable = ValueBoundsConstraintSet::Variable;
+        // Keep the accumulated offset opaque to avoid re-solving its prefix.
+        auto difference = ValueBoundsConstraintSet::computeConstantBound(
+            presburger::BoundType::EQ,
+            Variable(delta,
+                     {Variable(offset), Variable(size), Variable(limit)}),
+            [&](Value value, std::optional<int64_t>,
+                ValueBoundsConstraintSet&) {
+              return value == dyn_cast<Value>(offset);
+            });
+        return succeeded(difference) && *difference == 0;
       };
       bool complete = false;
       for (auto* previous = last; previous != nullptr && !complete;
@@ -3861,6 +3856,7 @@ public:
   void getDependentDialects(DialectRegistry& registry) const override {
     registry.insert<affine::AffineDialect, arith::ArithDialect,
                     memref::MemRefDialect, scf::SCFDialect>();
+    arith::registerValueBoundsOpInterfaceExternalModels(registry);
     func::registerInlinerExtension(registry);
     LLVM::registerInlinerInterface(registry);
     if (!openqasm2_) {

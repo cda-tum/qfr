@@ -133,7 +133,8 @@ public:
 
   /// Serialize an already native program without routing or gate synthesis.
   ///
-  /// The caller supplies valid native operations and placements.
+  /// The marked entry is the executable root. The caller supplies valid
+  /// native operations and placements for it and the functions it calls.
   /// Programs with static device-site references measure each read-out site
   /// once at the end and retain a map back to the program's output bits.
   /// Programs with allocated qubits retain their classical outputs.

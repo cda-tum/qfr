@@ -15,7 +15,6 @@
 #include "mqt/Dialect/CBit/IR/CBitDialect.h"
 #include "mqt/Dialect/CBit/IR/CBitOps.h"
 #include "mqt/Dialect/MQT/IR/MQTDialect.h"
-#include "mqt/Dialect/MQT/Transforms/LegalizePayloadControlFlow.h"
 #include "mqt/Dialect/MQT/Transforms/Passes.h"
 #include "mqt/Dialect/MQT/Utils/ConstantFolding.h"
 #include "mqt/Dialect/QC/IR/QCDialect.h"
@@ -175,8 +174,8 @@ prepareQIRTarget(ModuleOp moduleOp, QIRProfile profile, LoweringState& state,
     }
     OpPassManager preparation(ModuleOp::getOperationName());
     preparation.addPass(mqt::createPromoteClassicalMemory());
-    if (failed(runPipeline(preparation)) ||
-        failed(mqt::legalizePayloadControlFlow(moduleOp, payload))) {
+    preparation.addPass(mqt::createLegalizeControlFlow());
+    if (failed(runPipeline(preparation))) {
       return failure();
     }
     // QIR can classify a while loop as counted after dependence analysis.

@@ -212,6 +212,28 @@ normalizeTerminalReadout(func::FuncOp entry) {
   if (measuredSites.empty()) {
     return std::nullopt;
   }
+  auto moduleOp = entry->getParentOfType<ModuleOp>();
+  if (!llvm::hasSingleElement(*moduleOp.getBody()) &&
+      (entry.getNumResults() != 1 ||
+       !llvm::equal(layout.bits, llvm::make_first_range(measuredSites))) &&
+      !SymbolTable::symbolKnownUseEmpty(entry, moduleOp)) {
+    // The device reads physical slots. Existing callers keep the logical ABI.
+    auto logicalEntry = entry.clone();
+    mqt::removeEntryPoint(logicalEntry);
+    SymbolTable table(moduleOp);
+    auto name = table.insert(logicalEntry);
+    if (failed(SymbolTable::replaceAllSymbolUses(entry, name, moduleOp))) {
+      table.erase(logicalEntry);
+      return llvm::createStringError(
+          "cannot redirect uses of the readout entry");
+    }
+    // Export the marked entry and keep the functions it depends on.
+    for (auto function : moduleOp.getOps<func::FuncOp>()) {
+      if (function != entry && !function.isExternal()) {
+        function.setPrivate();
+      }
+    }
+  }
   OpBuilder builder(returnOp);
   auto raw = cbit::AllocOp::create(
       builder, returnOp.getLoc(),

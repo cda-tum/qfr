@@ -14,8 +14,6 @@
 #include "mqt/Dialect/CBit/IR/CBitOps.h"
 #include "mqt/Dialect/MQT/IR/MQTDialect.h"
 #include "mqt/Dialect/MQT/IR/PayloadVersion.h"
-#include "mqt/Dialect/MQT/Transforms/GlobalPhaseNormalization.h"
-#include "mqt/Dialect/MQT/Transforms/LegalizePayloadControlFlow.h"
 #include "mqt/Dialect/MQT/Transforms/Passes.h"
 #include "mqt/Dialect/QIR/QIRDefinitions.h"
 #include "mqt/Dialect/QIR/Utils/QIRUtils.h"
@@ -28,7 +26,6 @@
 #include "Export.h"
 #include "TerminalReadout.h"
 
-#include "mlir/IR/PatternMatch.h"
 #include "mlir/Pass/PassManager.h"
 #include "mlir/Support/LLVM.h"
 
@@ -1098,24 +1095,17 @@ CompiledProgram::serializeAttached(QCProgram program,
   CompilerDiagnostics diagnostics(context.get());
   // Native cleanup preserves physical site IDs and their recorded layout.
   const auto prepare = [&](OpPassManager& pm) {
-    if (!openQASM) {
+    if (openQASM) {
+      populateOpenQASMExportPipeline(pm, *output, *context);
+      populateQCStructuralCleanupPipeline(pm);
+    } else {
       populateQCCleanupPipeline(pm);
-      return;
     }
-    if (output == ProgramFormat::OpenQASM3) {
-      pm.addPass(mqt::createSimplifyClassicalControl());
-    }
-    populateOpenQASMExportPipeline(pm, *output, *context);
-    populateQCStructuralCleanupPipeline(pm);
+    pm.addPass(mqt::createLegalizeControlFlow());
   };
   if (failed(runWithPassManager(program.module(), prepare,
                                 "failed to prepare native QC", options,
                                 true))) {
-    return diagnostics.takeError(
-        std::make_error_code(std::errc::invalid_argument));
-  }
-  if (failed(mqt::legalizePayloadControlFlow(
-          program.module(), environment.payloadSpecification()))) {
     return diagnostics.takeError(
         std::make_error_code(std::errc::invalid_argument));
   }

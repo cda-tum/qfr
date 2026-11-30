@@ -478,6 +478,14 @@ FailureOr<CompilerProgram> exportQCProgram(QCProgram qc, ProgramFormat output,
       failed(runWithPassManager(
           qc.module(),
           [&](OpPassManager& pm) {
+            // Native QC can retain private helpers with a classical ABI that
+            // QIR cannot represent. Compiled input already has symbol cleanup.
+            if ((output == ProgramFormat::QIRBase ||
+                 output == ProgramFormat::QIRAdaptive ||
+                 output == ProgramFormat::IQMJSON) &&
+                !llvm::hasSingleElement(*qc.module().getBody())) {
+              pm.addPass(createSymbolDCEPass());
+            }
             populateExportPipeline(pm, output, *qc.module().getContext());
           },
           "failed to export compiled QC", options))) {

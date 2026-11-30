@@ -50,6 +50,7 @@ add_mlir_library(
   MLIRAffineToStandard
   MLIRAffineTransforms
   MLIRArithDialect
+  MLIRArithValueBoundsOpInterfaceImpl
   MLIRCBitDialect
   MLIRFuncDialect
   MLIRLLVMDialect

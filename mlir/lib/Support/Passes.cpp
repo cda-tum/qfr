@@ -329,7 +329,6 @@ void populateQCStructuralCleanupPipeline(OpPassManager& pm) {
 }
 
 void populateQCCleanupPipeline(OpPassManager& pm) {
-  pm.addPass(mlir::mqt::createSimplifyClassicalControl());
   pm.addPass(mqt::createPromoteClassicalMemory());
   pm.addPass(mqt::createNormalizeGlobalPhases());
   populateQCStructuralCleanupPipeline(pm);

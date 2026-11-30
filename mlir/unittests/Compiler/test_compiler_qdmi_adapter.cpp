@@ -1791,22 +1791,26 @@ TEST(CompilerQDMIAdapterTest, ReconstructsTerminalReceiverReadout) {
 
 TEST(CompilerQDMIAdapterTest, DecodesReadoutInOpenQASM2Helpers) {
   auto program = mlir::QCProgram::fromMLIRString(R"mlir(module {
+    func.func @client() -> !cbit.reg<3> {
+      %bits = func.call @main() : () -> !cbit.reg<3>
+      return %bits : !cbit.reg<3>
+    }
     func.func private @read(%q: !qc.qubit) -> i1 {
       %bit = qc.measure %q : !qc.qubit -> i1
       return %bit : i1
     }
-    func.func @main() -> !cbit.reg<2> attributes {mqt.entry_point} {
+    func.func @main() -> !cbit.reg<3> attributes {mqt.entry_point} {
       %zero = arith.constant 0 : index
       %one = arith.constant 1 : index
       %q0 = qc.static 0 : !qc.qubit
       %q1 = qc.static 1 : !qc.qubit
-      %bits = cbit.alloc(#cbit.init<zero>) : !cbit.reg<2>
+      %bits = cbit.alloc(#cbit.init<zero>) : !cbit.reg<3>
       qc.x %q1 : !qc.qubit
       %first = func.call @read(%q1) : (!qc.qubit) -> i1
-      cbit.store %first, %bits[%zero] : !cbit.reg<2>
+      cbit.store %first, %bits[%zero] : !cbit.reg<3>
       %second = qc.measure %q0 : !qc.qubit -> i1
-      cbit.store %second, %bits[%one] : !cbit.reg<2>
-      return %bits : !cbit.reg<2>
+      cbit.store %second, %bits[%one] : !cbit.reg<3>
+      return %bits : !cbit.reg<3>
     }
   })mlir");
   MQT_ASSERT_SUCCESS(program);
@@ -1815,7 +1819,7 @@ TEST(CompilerQDMIAdapterTest, DecodesReadoutInOpenQASM2Helpers) {
   auto compiled =
       mlir::CompiledProgram::serialize(std::move(*program), device, format);
   MQT_ASSERT_SUCCESS(compiled);
-  EXPECT_EQ(compiled->resultWidth(), 2);
+  EXPECT_EQ(compiled->resultWidth(), 3);
   ASSERT_TRUE(compiled->resultLayout());
   auto job = llvm::cantFail(
       device.submitJob(compiled->payload(), format, {.shots = 1}));
@@ -1823,7 +1827,7 @@ TEST(CompilerQDMIAdapterTest, DecodesReadoutInOpenQASM2Helpers) {
   const auto& layout = *compiled->resultLayout();
   const auto shots = llvm::cantFail(job.getShots());
   ASSERT_EQ(shots, std::vector<std::string>{"10"});
-  EXPECT_EQ(llvm::cantFail(layout.decodeBits(shots.front())), "01");
+  EXPECT_EQ(llvm::cantFail(layout.decodeBits(shots.front())), "001");
 }
 
 TEST(CompilerQDMIAdapterTest, PreservesKnownZeroOutputsWithoutMeasurements) {
@@ -2350,6 +2354,10 @@ TEST(CompilerQDMIAdapterTest, SerializesNativeIQMMoveWithReadoutLayout) {
     auto program = llvm::cantFail(mlir::QCProgram::fromMLIRString(
         llvm::formatv(R"mlir(module {{
           func.func private @move(!qc.qubit, !qc.qubit)
+          func.func @client() -> !cbit.reg<2> {{
+            %bits = func.call @main() : () -> !cbit.reg<2>
+            return %bits : !cbit.reg<2>
+          }
           func.func @main() -> !cbit.reg<2> attributes {{mqt.entry_point} {{
             %q = qc.static 0 : !qc.qubit
             %b = qc.static 1 : !qc.qubit
