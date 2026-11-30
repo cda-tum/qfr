@@ -456,12 +456,17 @@ void populateExportPreparationPipeline(OpPassManager& pm, ProgramFormat output,
   }
 }
 
+/// Return whether prepared QC lowers to QIR for the output format.
+static bool lowersToQIR(ProgramFormat output) {
+  return output == ProgramFormat::QIRBase ||
+         output == ProgramFormat::QIRAdaptive ||
+         output == ProgramFormat::IQMJSON;
+}
+
 /// Lower prepared QC for QIR-based output formats.
 static void populateExportLoweringPipeline(OpPassManager& pm,
                                            ProgramFormat output) {
-  if (output == ProgramFormat::QIRBase ||
-      output == ProgramFormat::QIRAdaptive ||
-      output == ProgramFormat::IQMJSON) {
+  if (lowersToQIR(output)) {
     populateQCToQIRPipeline(pm, qirProfile(output));
   }
 }
@@ -503,12 +508,12 @@ static FailureOr<CompilerProgram> finishExport(ProgramAccess::Storage storage,
 
 FailureOr<CompilerProgram> finishQCExport(QCProgram qc, ProgramFormat output,
                                           const CompilationOptions& options) {
-  if (failed(runWithPassManager(
-          qc.module(),
-          [&](OpPassManager& pm) {
-            populateExportLoweringPipeline(pm, output);
-          },
-          "failed to export compiled QC", options))) {
+  const auto lower = [&](OpPassManager& pm) {
+    populateQCToQIRPipeline(pm, qirProfile(output));
+  };
+  if (lowersToQIR(output) &&
+      failed(runWithPassManager(qc.module(), lower,
+                                "failed to export compiled QC", options))) {
     return failure();
   }
   return finishExport(ProgramAccess::release(std::move(qc)), output);
