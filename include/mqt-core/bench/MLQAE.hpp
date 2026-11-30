@@ -18,6 +18,7 @@
 
 #include <cstddef>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 namespace mqt::bench {
@@ -43,11 +44,11 @@ public:
   /// Compare sampled outcomes with the ideal distribution.
   [[nodiscard]] llvm::Expected<Evaluation> evaluate(const Counts& counts) const;
 
-  /// Return a probability that maximizes the joint likelihood of consecutive
-  /// batches starting at round zero. Several probabilities can give the same
-  /// fit.
+  /// Fit counts paired with their rounds in any order. Supply each round of the
+  /// same problem once, from zero through the last round. Several probabilities
+  /// can maximize the joint likelihood.
   [[nodiscard]] static llvm::Expected<double>
-  estimate(QAEProblem problem, const std::vector<Counts>& batches);
+  estimate(const std::vector<std::pair<MLQAE, Counts>>& batches);
 
 private:
   explicit MLQAE(MLQAEOptions options);

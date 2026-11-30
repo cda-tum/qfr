@@ -17,6 +17,7 @@
 
 #include "nanobind/nanobind.h"
 #include "nanobind/stl/map.h"         // NOLINT(misc-include-cleaner)
+#include "nanobind/stl/pair.h"        // NOLINT(misc-include-cleaner)
 #include "nanobind/stl/string.h"      // NOLINT(misc-include-cleaner)
 #include "nanobind/stl/string_view.h" // NOLINT(misc-include-cleaner)
 #include "nanobind/stl/vector.h"      // NOLINT(misc-include-cleaner)
@@ -62,20 +63,20 @@ Round zero applies one Grover iteration. Each subsequent round doubles it.)pb");
                       &bench::mlqaeFromManifestJSON);
   benchmark.def_static(
       "estimate",
-      [](bench::QAEProblem problem, const std::vector<bench::Counts>& batches) {
+      [](const std::vector<std::pair<bench::MLQAE, bench::Counts>>& batches) {
         auto estimate = [&] {
           const nb::gil_scoped_release release;
-          return bench::MLQAE::estimate(std::move(problem), batches);
+          return bench::MLQAE::estimate(batches);
         }();
         return unwrapBenchmark(std::move(estimate));
       },
-      "problem"_a, "batches"_a,
+      "batches"_a,
       R"pb(Estimate the good-state probability from all rounds together.
 
-Pass one counts dictionary per round in order, starting with round zero.
-The circuits can be run independently. If several probabilities maximize the
-likelihood, the fit returns one of them. The likelihood search cost grows
-exponentially with the number of rounds.)pb");
+Pass (round, counts) pairs in any order. Include each round of the same
+problem once, starting at round zero and leaving no gaps. If several
+probabilities maximize the likelihood, the fit returns one of them. The
+likelihood search cost grows exponentially with the number of rounds.)pb");
 }
 
 } // namespace mqt

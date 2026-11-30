@@ -18,7 +18,8 @@ from mqt.core.bench import iqae, mlqae, qae
 def test_estimation_from_saved_counts() -> None:
     """Fit independent rounds and advance an adaptive round from Python counts."""
     problem = qae.Problem(good_states=["10"], amplitude=0.5)
-    assert mlqae.MLQAE.estimate(problem, [{"10": 256}, {"10": 256}]) == pytest.approx(1.0)
+    rounds = [mlqae.MLQAE(mlqae.Options(problem=problem, round_index=i)) for i in range(2)]
+    assert mlqae.MLQAE.estimate([(r, {"10": 256}) for r in rounds]) == pytest.approx(1.0)
     estimation = iqae.Estimation(problem, epsilon=0.1)
     first = estimation.next_round
     assert isinstance(first, iqae.IQAE)

@@ -71,11 +71,11 @@ class MLQAE:
         """Parse a strict benchmark manifest."""
 
     @staticmethod
-    def estimate(problem: mqt.core.bench.qae.Problem, batches: Sequence[Mapping[str, int]]) -> float:
+    def estimate(batches: Sequence[tuple[MLQAE, Mapping[str, int]]]) -> float:
         """Estimate the good-state probability from all rounds together.
 
-        Pass one counts dictionary per round in order, starting with round zero.
-        The circuits can be run independently. If several probabilities maximize the
-        likelihood, the fit returns one of them. The likelihood search cost grows
-        exponentially with the number of rounds.
+        Pass (round, counts) pairs in any order. Include each round of the same
+        problem once, starting at round zero and leaving no gaps. If several
+        probabilities maximize the likelihood, the fit returns one of them. The
+        likelihood search cost grows exponentially with the number of rounds.
         """

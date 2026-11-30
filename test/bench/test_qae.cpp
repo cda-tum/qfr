@@ -25,12 +25,18 @@
 #include <limits>
 #include <string>
 #include <system_error>
+#include <utility>
 #include <vector>
 
 namespace mqt::bench {
 namespace {
 
 QAEProblem problem() { return {.goodStates = {"10", "01"}, .amplitude = 0.25}; }
+
+MLQAE makeRound(size_t index, QAEProblem preparation = problem()) {
+  return llvm::cantFail(
+      MLQAE::create({.problem = std::move(preparation), .roundIndex = index}));
+}
 } // namespace
 
 TEST(QAE, ScoresBothGroverEigenphasesAndAmplifiedData) {
@@ -147,8 +153,9 @@ TEST(QAE, EstimatesFromMeasurementCounts) {
         {"00", 4096 - good},
     };
   };
-  EXPECT_NEAR(llvm::cantFail(MLQAE::estimate(
-                  problem(), {countsAt(1), countsAt(2), countsAt(4)})),
+  EXPECT_NEAR(llvm::cantFail(MLQAE::estimate({{makeRound(2), countsAt(4)},
+                                              {makeRound(0), countsAt(1)},
+                                              {makeRound(1), countsAt(2)}})),
               measured, 1e-4);
   auto estimation =
       llvm::cantFail(IQAEEstimation::create(problem(), 0.001, 0.99, 50));
@@ -174,7 +181,26 @@ TEST(QAE, ReportsExhaustedBudgetAndInvalidCounts) {
   test::expectError(estimation.observe({{"01", 1}}),
                     std::errc::result_out_of_range);
   EXPECT_FALSE(estimation.nextRound());
-  test::expectError(MLQAE::estimate(problem(), {{{"1", 1}}}),
+  test::expectError(MLQAE::estimate({{makeRound(0), {{"1", 1}}}}),
                     std::errc::invalid_argument);
+}
+
+TEST(MLQAE, RequiresConsecutiveRoundsOfTheSameProblem) {
+  const Counts counts{{"01", 1}};
+  const auto first = makeRound(0);
+  test::expectError(MLQAE::estimate({}), std::errc::invalid_argument);
+  test::expectError(MLQAE::estimate({{first, counts}, {first, counts}}),
+                    std::errc::invalid_argument);
+  test::expectError(MLQAE::estimate({{first, counts}, {makeRound(2), counts}}),
+                    std::errc::invalid_argument);
+  for (auto other : {
+           QAEProblem{.goodStates = {"01"}, .amplitude = 0.25},
+           QAEProblem{.goodStates = {"10", "01"}, .amplitude = 0.5},
+       }) {
+    test::expectError(
+        MLQAE::estimate(
+            {{first, counts}, {makeRound(1, std::move(other)), counts}}),
+        std::errc::invalid_argument);
+  }
 }
 } // namespace mqt::bench

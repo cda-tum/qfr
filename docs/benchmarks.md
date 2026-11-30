@@ -502,9 +502,10 @@ print(benchmark.evaluate(counts).estimate)
 
 [Maximum-likelihood QAE](https://arxiv.org/abs/1904.10246) uses independent
 rounds. Round zero applies one Grover iteration, and each subsequent round
-doubles that number. You can submit the circuits in parallel and fit their
-counts in round order. The deepest circuit and the classical likelihood search
-both grow exponentially with the number of rounds.
+doubles that number. You can submit the circuits in parallel. Pair each round
+with its counts and pass the pairs to the fit in any order. The deepest circuit
+and the classical likelihood search both grow exponentially with the number of
+rounds.
 
 A short schedule can leave the probability ambiguous even with unlimited shots.
 For example, $\sin^2(\pi/30)$ and $\sin^2(11\pi/30)$ give identical measurement
@@ -512,8 +513,8 @@ probabilities in the first three rounds. The fourth round distinguishes them.
 
 ```{code-cell} ipython3
 rounds = [mlqae.MLQAE(mlqae.Options(problem=problem, round_index=i)) for i in range(3)]
-batches = [sample(r.generate(), shots=512, seed=17 + i) for i, r in enumerate(rounds)]
-print(mlqae.MLQAE.estimate(problem, batches))
+batches = [(r, sample(r.generate(), shots=512, seed=17 + i)) for i, r in enumerate(rounds)]
+print(mlqae.MLQAE.estimate(batches))
 ```
 
 [Iterative QAE](https://arxiv.org/abs/1912.05559) starts with zero Grover

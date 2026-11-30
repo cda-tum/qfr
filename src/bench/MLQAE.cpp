@@ -67,9 +67,9 @@ llvm::Expected<Evaluation> MLQAE::evaluate(const Counts& counts) const {
 namespace {
 
 struct LikelihoodTerm {
-  double frequency;
-  size_t good;
-  size_t total;
+  double frequency = 0.;
+  size_t good = 0;
+  size_t total = 0;
   // Next multiple of π/2 in this term's amplified angle.
   size_t boundary = 1;
 };
@@ -146,29 +146,40 @@ double fitLikelihood(std::vector<LikelihoodTerm>& terms) {
 
 } // namespace
 
-llvm::Expected<double> MLQAE::estimate(QAEProblem problem,
-                                       const std::vector<Counts>& batches) {
+llvm::Expected<double>
+MLQAE::estimate(const std::vector<std::pair<MLQAE, Counts>>& batches) {
   if (batches.empty() || batches.size() > MLQAEOptions::MAX_ROUND + 1) {
     return llvm::createStringError(
         std::errc::invalid_argument,
         "MLQAE requires counts for 1 through 31 rounds");
   }
-  if (auto error = detail::normalizeQAEProblem(problem)) {
-    return error;
-  }
-  std::vector<LikelihoodTerm> terms;
-  for (size_t round = 0; round < batches.size(); ++round) {
-    const auto& counts = batches[round];
-    auto shots =
-        detail::validateCounts(counts, problem.goodStates.front().size());
+  const auto& problem = batches.front().first.options_.problem;
+  std::vector<LikelihoodTerm> terms(batches.size());
+  for (const auto& [round, counts] : batches) {
+    const auto& [preparation, index] = round.options_;
+    if (preparation.amplitude != problem.amplitude ||
+        preparation.goodStates != problem.goodStates) {
+      return llvm::createStringError(std::errc::invalid_argument,
+                                     "MLQAE rounds must use the same problem");
+    }
+    if (index >= terms.size()) {
+      return llvm::createStringError(
+          std::errc::invalid_argument,
+          "MLQAE rounds must be consecutive from zero");
+    }
+    if (terms[index].total != 0) {
+      return llvm::createStringError(std::errc::invalid_argument,
+                                     "duplicate MLQAE round index");
+    }
+    auto shots = detail::validateCounts(counts, round.output_.width);
     if (!shots) {
       return shots.takeError();
     }
-    terms.push_back({
-        .frequency = static_cast<double>((size_t{2} << round) + 1),
+    terms[index] = {
+        .frequency = static_cast<double>((size_t{2} << index) + 1),
         .good = detail::countGoodShots(problem, counts),
         .total = *shots,
-    });
+    };
   }
   return fitLikelihood(terms);
 }
