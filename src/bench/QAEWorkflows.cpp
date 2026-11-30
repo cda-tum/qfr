@@ -177,7 +177,7 @@ llvm::Expected<double> phaseEstimation(const QAEProblem& problem,
   const auto bins = uint64_t{1} << precision;
   std::map<uint64_t, size_t> folded;
   for (const auto& [outcome, count] : sample->counts) {
-    const auto index = *detail::binaryValue(outcome);
+    const auto index = *detail::parseBinaryValue(outcome);
     folded[std::min(index, bins - index)] += count;
   }
   const auto peak = std::ranges::max_element(

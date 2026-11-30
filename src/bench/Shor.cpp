@@ -158,7 +158,7 @@ llvm::Expected<ShorEvaluation> Shor::evaluate(const Counts& counts) const {
     if (count == 0) {
       continue;
     }
-    const auto phase = *detail::binaryValue(outcome);
+    const auto phase = *detail::parseBinaryValue(outcome);
     const auto factors =
         recoverFactors(options_, phase, uint64_t{1} << output_.width);
     if (factors) {

@@ -28,7 +28,7 @@
 namespace mqt::bench::detail {
 
 [[nodiscard]] inline std::optional<uint64_t>
-binaryValue(const std::string_view bitstring) {
+parseBinaryValue(const std::string_view bitstring) {
   uint64_t value = 0;
   const auto* const begin = bitstring.data();
   const auto* const end = std::to_address(bitstring.end());

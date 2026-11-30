@@ -110,7 +110,7 @@ double QAE::probability(std::string_view outcome) const {
   if (options_.precision) {
     const auto bins = uint64_t{1} << *options_.precision;
     const auto index =
-        *detail::binaryValue(outcome) ^ (reflected ? bins / 2 : 0);
+        *detail::parseBinaryValue(outcome) ^ (reflected ? bins / 2 : 0);
     const auto scale = static_cast<double>(bins);
     const auto peak =
         amplitude == 0.5 ? scale / 4. : scale * (theta / std::numbers::pi);

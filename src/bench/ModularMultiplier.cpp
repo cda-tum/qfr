@@ -72,8 +72,8 @@ ModularMultiplier::create(ModularMultiplierOptions options) {
         std::errc::invalid_argument,
         "modular multiplier inputs must have equal widths");
   }
-  const auto multiplier = detail::binaryValue(options.multiplier);
-  const auto modulus = detail::binaryValue(options.modulus);
+  const auto multiplier = detail::parseBinaryValue(options.multiplier);
+  const auto modulus = detail::parseBinaryValue(options.modulus);
   if (!multiplier || !modulus) {
     return llvm::createStringError(
         std::errc::invalid_argument,
@@ -107,7 +107,8 @@ ModularMultiplier::create(ModularMultiplierOptions options) {
             ? uint64_t{0}
             : multiplyModulo(
                   *multiplier,
-                  detail::binaryValue(benchmark.options_.multiplicand).value(),
+                  detail::parseBinaryValue(benchmark.options_.multiplicand)
+                      .value(),
                   *modulus);
     benchmark.expectedResult_ =
         benchmark.options_.control + benchmark.options_.multiplicand +
@@ -146,11 +147,12 @@ double ModularMultiplier::probability(const std::string_view outcome) const {
     }
   }
   const auto expected =
-      control == '0' ? uint64_t{0}
-                     : multiplyModulo(multiplierValue_,
-                                      detail::binaryValue(multiplicand).value(),
-                                      modulusValue_);
-  if (detail::binaryValue(accumulator).value() != expected) {
+      control == '0'
+          ? uint64_t{0}
+          : multiplyModulo(multiplierValue_,
+                           detail::parseBinaryValue(multiplicand).value(),
+                           modulusValue_);
+  if (detail::parseBinaryValue(accumulator).value() != expected) {
     return 0.;
   }
   return std::ldexp(
