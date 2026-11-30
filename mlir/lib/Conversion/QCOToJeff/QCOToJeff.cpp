@@ -111,6 +111,20 @@ static std::optional<int64_t> arraySize(MemRefType type) {
   return size;
 }
 
+/// Create a named `jeff` text metadata entry.
+static FailureOr<DictionaryAttr>
+createTextMetadata(Location loc, StringRef name, StringRef text) {
+  auto payload = jeff::serializeTextMetadata(loc, text);
+  if (failed(payload)) {
+    return failure();
+  }
+  Builder builder(loc.getContext());
+  return builder.getDictionaryAttr({
+      builder.getNamedAttr("name", builder.getStringAttr(name)),
+      builder.getNamedAttr("value", *payload),
+  });
+}
+
 /// Encode input names as jeff text metadata.
 static LogicalResult serializeInputNames(func::FuncOp function) {
   auto* context = function.getContext();
@@ -125,9 +139,9 @@ static LogicalResult serializeInputNames(func::FuncOp function) {
     if (failed(existing)) {
       return failure();
     }
-    auto payload =
-        jeff::serializeTextMetadata(argument.getLoc(), name.getValue());
-    if (failed(payload)) {
+    auto nameEntry =
+        createTextMetadata(argument.getLoc(), key, name.getValue());
+    if (failed(nameEntry)) {
       return failure();
     }
     SmallVector<Attribute> metadata;
@@ -139,12 +153,7 @@ static LogicalResult serializeInputNames(func::FuncOp function) {
         }
       }
     }
-    metadata.push_back(DictionaryAttr::get(
-        context,
-        {
-            {StringAttr::get(context, "name"), StringAttr::get(context, key)},
-            {StringAttr::get(context, "value"), *payload},
-        }));
+    metadata.push_back(*nameEntry);
     if (failed(
             jeff::setMetadata(argument, ArrayAttr::get(context, metadata)))) {
       return failure();
@@ -1216,17 +1225,11 @@ struct ConvertQTensorAllocOp final : OpConversionPattern<qtensor::AllocOp> {
     const bool isStatic = op->hasAttr("mqt.static_qubits");
     ArrayAttr metadata;
     if (isStatic) {
-      auto payload = jeff::serializeTextMetadata(op.getLoc(), "");
-      if (failed(payload)) {
+      auto marker = createTextMetadata(op.getLoc(), "mqt.static_qubits", "");
+      if (failed(marker)) {
         return failure();
       }
-      metadata = rewriter.getArrayAttr({
-          rewriter.getDictionaryAttr({
-              rewriter.getNamedAttr(
-                  "name", rewriter.getStringAttr("mqt.static_qubits")),
-              rewriter.getNamedAttr("value", *payload),
-          }),
-      });
+      metadata = rewriter.getArrayAttr({*marker});
     }
     auto qregType =
         jeff::QuregType::get(rewriter.getContext(), op.getType().getShape()[0]);
