@@ -777,19 +777,16 @@ struct ConvertJeffQuregAllocOpToQCO final
     if (failed(metadata)) {
       return failure();
     }
-    const bool isStatic =
-        *metadata && llvm::any_of(*metadata, [](Attribute entry) {
+    if (*metadata && llvm::any_of(*metadata, [](Attribute entry) {
           return cast<DictionaryAttr>(entry)
                      .getAs<StringAttr>("name")
                      .getValue() == "mqt.static_qubits";
-        });
-    if (isStatic &&
-        (!tensorType.hasStaticShape() || tensorType.getDimSize(0) <= 0 ||
-         !sizeValue || *sizeValue != tensorType.getDimSize(0))) {
-      return op.emitError("mqt.static_qubits requires a fixed-size register "
-                          "with matching constant size");
-    }
-    if (isStatic) {
+        })) {
+      if (!tensorType.hasStaticShape() || tensorType.getDimSize(0) <= 0 ||
+          !sizeValue || *sizeValue != tensorType.getDimSize(0)) {
+        return op.emitError("mqt.static_qubits requires a fixed-size register "
+                            "with matching constant size");
+      }
       return lowerStaticRegister(op, rewriter);
     }
     Value size;
