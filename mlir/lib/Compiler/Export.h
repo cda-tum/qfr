@@ -13,11 +13,6 @@
 #include "mqt/Compiler/Programs.h"
 
 namespace mlir {
-/// Prepare compiled QC for OpenQASM and remove idle resources.
-void populateCompiledOpenQASMExportPipeline(OpPassManager& pm,
-                                            ProgramFormat output,
-                                            MLIRContext& context);
-
 /// Prepare and export native QC using the selected output format.
 ///
 /// The target environment, if any, is read from the module.

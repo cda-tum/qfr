@@ -55,9 +55,6 @@ void setUnitaryFunction(Operation* operation);
   return nullptr;
 }
 
-/// Return the marked entry point, or the sole function when no entry is marked.
-[[nodiscard]] func::FuncOp getEntryPointOrSingleFunction(ModuleOp moduleOp);
-
 /// Check that the entry function returns no quantum values.
 [[nodiscard]] LogicalResult verifyEntryPointResults(func::FuncOp function);
 

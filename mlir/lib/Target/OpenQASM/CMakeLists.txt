@@ -38,7 +38,6 @@ target_sources(MLIROpenQASMFrontend PRIVATE ${OPENQASM_DETAIL_HEADERS_SOURCE})
 add_mlir_library(
   MLIRQCOpenQASMTranslation
   PARTIAL_SOURCES_INTENDED
-  OpenQASMExport.cpp
   OpenQASMToQCEmitter.cpp
   TranslateOpenQASMToQC.cpp
   TranslateQCToOpenQASM.cpp
@@ -68,7 +67,7 @@ add_mlir_library(
   MLIRUBDialect
   MLIRQCDialect
   MLIRQCProgramBuilder
-  MLIRSupportMQT
+  MLIRQCOTransforms
   MLIRValueBoundsOpInterface
   MLIRQCTranslationSupport)
 

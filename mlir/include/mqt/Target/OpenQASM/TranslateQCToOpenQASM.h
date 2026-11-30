@@ -12,7 +12,6 @@
 
 #include "mqt/Compiler/ProgramFormat.h"
 
-#include "mlir/IR/OwningOpRef.h"
 #include "mlir/Support/LLVM.h"
 
 #include <string>
@@ -49,21 +48,6 @@ void registerPrepareOpenQASMExportPass();
 /// Return the source for a prepared QC module.
 [[nodiscard]] FailureOr<std::string> emitOpenQASM(ModuleOp moduleOp,
                                                   ProgramFormat format);
-
-/// Consume a QC module, prepare it for OpenQASM 3, and write the source.
-LogicalResult translateQCToOpenQASM3(OwningOpRef<ModuleOp> moduleOp,
-                                     llvm::raw_ostream& output);
-
-/// Consume a QC module and return the OpenQASM 3 source.
-FailureOr<std::string> translateQCToOpenQASM3(OwningOpRef<ModuleOp> moduleOp);
-
-/// Consume a QC module and return OpenQASM 2 with bound parameters.
-FailureOr<std::string> translateQCToOpenQASM2(OwningOpRef<ModuleOp> moduleOp);
-
-// OwningOpRef implicitly accepts borrowed handles; reject accidental ownership.
-LogicalResult translateQCToOpenQASM3(ModuleOp, llvm::raw_ostream&) = delete;
-FailureOr<std::string> translateQCToOpenQASM3(ModuleOp) = delete;
-FailureOr<std::string> translateQCToOpenQASM2(ModuleOp) = delete;
 
 } // namespace qc
 } // namespace mlir

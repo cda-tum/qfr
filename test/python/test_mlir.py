@@ -2407,8 +2407,14 @@ def test_program_inspection_static_and_unknown_widths() -> None:
     static = QCProgram.from_openqasm_str('OPENQASM 3.0; include "stdgates.inc"; x $5;').to_qco()
     assert static.inspect().static_qubits == [5]
     assert static.inspect().num_qubits == 1
-    unknown = QCProgram.from_mlir_str("module {}").inspect()
-    assert unknown.num_qubits is None
+    dynamic = QCProgram.from_mlir_str("""
+        func.func @main(%n: index) attributes {mqt.entry_point} {
+          %q = memref.alloc(%n) : memref<?x!qc.qubit>
+          memref.dealloc %q : memref<?x!qc.qubit>
+          return
+        }
+    """)
+    assert dynamic.inspect().num_qubits is None
 
 
 @pytest.fixture(scope="module")
@@ -2500,10 +2506,11 @@ def test_compilation_seed_reaches_nested_modules() -> None:
     """The outer compilation seed overrides an inner module's captured seed."""
     inner = QCProgram.from_openqasm_str(QASM_STRING).to_qco()
     nested = inner.ir.replace("module {", "module attributes {mqt.compilation_seed = 99 : i64} {", 1)
-    source = QCOProgram.from_mlir_str(f"module {{ {nested} }}")
+    entry = "func.func @main() attributes {mqt.entry_point} { return }"
+    source = QCOProgram.from_mlir_str(f"module {{ {entry} {nested} }}")
     before = source.ir
     source.run_pass_pipeline("builtin.module(pauli-twirl-2q-gates{seed=99})", options=CompilationOptions(seed=6))
-    expected = QCOProgram.from_mlir_str(f"module {{ {inner.ir} }}")
+    expected = QCOProgram.from_mlir_str(f"module {{ {entry} {inner.ir} }}")
     expected.run_pass_pipeline("builtin.module(pauli-twirl-2q-gates{seed=6})")
     assert source.ir.replace(" attributes {mqt.compilation_seed = 99 : i64}", "") == expected.ir
     assert source.ir != before

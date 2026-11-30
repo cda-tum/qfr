@@ -13,7 +13,6 @@
 #include "mqt/Dialect/MQT/IR/MQTDialect.h"
 #include "mqt/Dialect/MQT/IR/PayloadVersion.h"
 #include "mqt/Dialect/MQT/Transforms/GlobalPhaseNormalization.h"
-#include "mqt/Dialect/MQT/Transforms/Passes.h"
 #include "mqt/Dialect/MQT/Utils/ConstantFolding.h"
 #include "mqt/Dialect/MQT/Utils/Modifiers.h"
 #include "mqt/Dialect/QCO/IR/QCODialect.h"
@@ -1780,17 +1779,9 @@ std::unique_ptr<Pass> createFuseTwoQubitGates(const CompilerTarget& target) {
 }
 
 void populateTargetNativeSynthesisPipeline(OpPassManager& pm) {
-  populateTargetNativeSynthesisPipeline(pm, /*preserveRegionValues=*/false);
-}
-
-void populateTargetNativeSynthesisPipeline(OpPassManager& pm,
-                                           bool preserveRegionValues) {
   pm.addPass(createCanonicalizerPass());
   // Reuse unchanged classical reads before native synthesis splits their uses.
   pm.addPass(createCSEPass());
-  if (!preserveRegionValues) {
-    pm.addPass(mqt::createRemoveDeadValues());
-  }
   pm.addPass(createTargetNativeSynthesis());
   pm.addPass(createCSEPass());
   pm.addPass(createVerifyTargetConformance());

@@ -25,6 +25,7 @@
 #include "mlir/IR/DialectRegistry.h"
 #include "mlir/IR/MLIRContext.h"
 #include "mlir/Parser/Parser.h"
+#include "mlir/Pass/PassManager.h"
 #include "mlir/Support/LogicalResult.h"
 
 #include <string>
@@ -65,22 +66,6 @@ measure q[2] -> b[0]; measure q[2] -> a[0];
   EXPECT_NE(emitted->find("measure q[2] -> a[0];"), std::string::npos);
   EXPECT_NE(emitted->find("reset q[2];"), std::string::npos);
   EXPECT_TRUE(mlir::qc::translateOpenQASMToQC(*emitted, &context));
-}
-
-TEST_F(OpenQASM2EmissionTest, DiscardsThePhaseOfAnImplicitEntryPoint) {
-  auto program = mlir::parseSourceString<mlir::ModuleOp>(R"(
-    module {
-      func.func @main() {
-        %angle = arith.constant 0.42 : f64
-        qc.gphase(%angle)
-        return
-      }
-    })",
-                                                         &context);
-  ASSERT_TRUE(program);
-  auto source = mlir::qc::translateQCToOpenQASM2(std::move(program));
-  ASSERT_TRUE(mlir::succeeded(source));
-  EXPECT_EQ(source->find("gphase"), std::string::npos);
 }
 
 TEST_F(OpenQASM2EmissionTest, PreservesOpaqueSignature) {
@@ -172,7 +157,12 @@ measure r -> c;
 )",
                                                  &context);
   ASSERT_TRUE(program);
-  auto emitted = mlir::qc::translateQCToOpenQASM2(std::move(program));
+  mlir::PassManager manager(&context);
+  mlir::populateOpenQASMExportPipeline(manager, mlir::ProgramFormat::OpenQASM2,
+                                       context);
+  ASSERT_TRUE(mlir::succeeded(manager.run(*program)));
+  auto emitted =
+      mlir::qc::emitOpenQASM(*program, mlir::ProgramFormat::OpenQASM2);
   ASSERT_TRUE(mlir::succeeded(emitted));
   EXPECT_TRUE(mlir::qc::translateOpenQASMToQC(*emitted, &context));
 }

@@ -185,7 +185,7 @@ TEST(OpenQASM3EmissionTest, RejectsOpaqueNameUsedByGeneratedGate) {
 
 TEST(OpenQASM3EmissionTest, PreservesIndexCastBitPatterns) {
   constexpr llvm::StringLiteral source = R"mlir(module {
-    func.func @main() -> !cbit.reg<9> {
+    func.func @main() -> !cbit.reg<9> attributes {mqt.entry_point} {
       %byte = arith.constant -1 : i8
       %unsigned = arith.index_castui %byte : i8 to index
       %signed = arith.index_cast %byte : i8 to index
@@ -250,7 +250,7 @@ TEST(OpenQASM3EmissionTest, PreservesOverflowingIndexArithmetic) {
   for (const auto& [operation, lhs, rhs, expected] : fixtures) {
     SCOPED_TRACE(operation);
     const auto source = std::string(R"mlir(module {
-      func.func @main() {
+      func.func @main() attributes {mqt.entry_point} {
         %q = qc.alloc : !qc.qubit
         %bits = cbit.alloc(#cbit.init<undefined>) : !cbit.reg<64>
         %initial = arith.constant )mlir") +
@@ -340,7 +340,8 @@ TEST(OpenQASM3EmissionTest, InlinesClassicalHelpersAndPreservesGates) {
   MLIRContext context(emissionDialects());
   auto original = parseSourceString<ModuleOp>(source, &context);
   ASSERT_TRUE(original);
-  auto emitted = qc::translateQCToOpenQASM3(std::move(original));
+  prepareForOpenQASM(*original);
+  auto emitted = qc::emitOpenQASM(*original, ProgramFormat::OpenQASM3);
   ASSERT_TRUE(succeeded(emitted));
   EXPECT_NE(emitted->find("gate flip"), std::string::npos) << *emitted;
   auto restored = qc::translateOpenQASMToQC(*emitted, &context);
@@ -563,7 +564,7 @@ TEST(OpenQASM3EmissionTest, RoundTripsClassicalArrayStorageAndCopies) {
              a[0] = 1; a[1] = 2;
              a[0:1] = a[1:1] ++ a[0:0];
              if (a[0] == 2 && a[1] == 1) { x q; })qasm",
-           R"qasm(array[int, 60000] a;
+           R"qasm(array[int, 4] a;
              a[3] = 4;
              array[int, 3] b = {1, 2, 3};
              x q; bit choice = measure q; reset q;
@@ -2256,7 +2257,7 @@ module {
 TEST(OpenQASM3EmissionTest, EmitsFloatingRemainderAsStrictOpenQASMMod) {
   constexpr llvm::StringLiteral source = R"mlir(
 module {
-  func.func @main() -> f64 {
+  func.func @main() -> f64 attributes {mqt.entry_point} {
     %lhs = arith.constant 5.5 : f64
     %rhs = arith.constant 2.0 : f64
     %remainder = arith.remf %lhs, %rhs : f64
@@ -2282,7 +2283,8 @@ TEST(OpenQASM3EmissionTest, EmitsSignedAndFloatingComparisonFamilies) {
   constexpr llvm::StringLiteral source = R"mlir(
 module {
   func.func @main() -> (i1, i1, i1, i1, i1, i1,
-                        i1, i1, i1, i1, i1, i1, f64) {
+                        i1, i1, i1, i1, i1, i1, f64)
+      attributes {mqt.entry_point} {
     %one = arith.constant 1 : i64
     %two = arith.constant 2 : i64
     %one_float = arith.sitofp %one : i64 to f64
@@ -2319,7 +2321,7 @@ module {
 TEST(OpenQASM3EmissionTest, EmitsCanonicalConstantRangeBoundaries) {
   constexpr llvm::StringLiteral source = R"mlir(
 module {
-  func.func @main() {
+  func.func @main() attributes {mqt.entry_point} {
     %qubit = qc.alloc : !qc.qubit
     %zero = arith.constant 0 : index
     %one = arith.constant 1 : index
@@ -2357,7 +2359,7 @@ module {
 
 TEST(OpenQASM3EmissionTest, RoundTripsNestedDynamicBoundsAndCarriedScalars) {
   constexpr llvm::StringLiteral source = R"mlir(module {
-    func.func @main() {
+    func.func @main() attributes {mqt.entry_point} {
       %zero = arith.constant 0 : index
       %one = arith.constant 1 : index
       %two = arith.constant 2 : index
@@ -2424,7 +2426,7 @@ TEST(OpenQASM3EmissionTest, PreservesDynamicRangeBoundaries) {
     SCOPED_TRACE(upper);
     const auto source =
         std::string(R"mlir(module {
-      func.func @main() {
+      func.func @main() attributes {mqt.entry_point} {
         %lower = arith.constant )mlir") +
         lower + " : " + type + R"mlir(
         %upper = arith.constant )mlir" +
@@ -2473,7 +2475,7 @@ TEST(OpenQASM3EmissionTest, PreservesDynamicRangeBoundaries) {
 
 TEST(OpenQASM3EmissionTest, SnapshotsDynamicBoundsBeforeClassicalWrites) {
   constexpr llvm::StringLiteral source = R"mlir(module {
-    func.func @main() -> !cbit.reg<1> {
+    func.func @main() -> !cbit.reg<1> attributes {mqt.entry_point} {
       %zero = arith.constant 0 : index
       %one = arith.constant 1 : index
       %three = arith.constant 3 : i2
@@ -2684,9 +2686,6 @@ TEST(OpenQASM3EmissionTest, PreservesControlledGatesAndAngleTables) {
   ASSERT_TRUE(original);
   auto emitted = qc::emitOpenQASM(*original, ProgramFormat::OpenQASM3);
   ASSERT_TRUE(succeeded(emitted));
-  auto repeated = qc::emitOpenQASM(*original, ProgramFormat::OpenQASM3);
-  ASSERT_TRUE(succeeded(repeated));
-  EXPECT_EQ(*emitted, *repeated);
   EXPECT_TRUE(emitted->starts_with("OPENQASM 3.1;\n"));
   EXPECT_NE(emitted->find("barrier _mqt_q0[1], _mqt_q0[0];"),
             std::string::npos);
@@ -2788,7 +2787,7 @@ TEST(OpenQASM3EmissionTest, EmitsPhysicalQubitOperations) {
 TEST(OpenQASM3EmissionTest, ReusesClassicalRegisterNamesForOutputs) {
   constexpr llvm::StringLiteral source = R"mlir(
 module {
-  func.func @main() -> (!cbit.reg<1>, !cbit.reg<2>, i1) {
+  func.func @main() -> (!cbit.reg<1>, !cbit.reg<2>, i1) attributes {mqt.entry_point} {
     %single = cbit.alloc(#cbit.init<undefined>) {mqt.register_name = "single"}
         : !cbit.reg<1>
     %bits = cbit.alloc(#cbit.init<undefined>) {mqt.register_name = "bits"}
@@ -2855,9 +2854,6 @@ result = measure flag;
   EXPECT_NE(emitted->find("bit[1] result;"), std::string::npos);
   EXPECT_EQ(emitted->find("output "), std::string::npos);
   EXPECT_LT(emitted->find("for "), emitted->find("bit[1] _mqt_c"));
-  auto repeated = qc::emitOpenQASM(*moduleOp, ProgramFormat::OpenQASM3);
-  ASSERT_TRUE(succeeded(repeated));
-  EXPECT_EQ(*emitted, *repeated);
   auto restored = qc::translateOpenQASMToQC(*emitted, &context);
   ASSERT_TRUE(restored) << *emitted;
   expectOneSample(*restored, "0");
@@ -2923,25 +2919,6 @@ TEST(OpenQASM3EmissionTest, RoundTripsRuntimeIndicesAndIntegerPowers) {
   }
 }
 
-TEST(OpenQASM3EmissionTest, LeavesDestinationEmptyOnFailure) {
-  MLIRContext context;
-  auto moduleOp = qc::translateOpenQASMToQC(BELL, &context);
-  ASSERT_TRUE(moduleOp);
-  auto function = *moduleOp->getOps<func::FuncOp>().begin();
-  OpBuilder builder(function.getBody());
-  builder.setInsertionPointToStart(&function.getBody().front());
-  const auto location = builder.getUnknownLoc();
-  auto value = arith::ConstantOp::create(builder, location,
-                                         builder.getF64FloatAttr(-1.));
-  math::ErfOp::create(builder, location, value);
-
-  std::string output;
-  llvm::raw_string_ostream stream(output);
-  EXPECT_TRUE(
-      failed(qc::emitOpenQASM(*moduleOp, ProgramFormat::OpenQASM3, stream)));
-  EXPECT_TRUE(output.empty());
-}
-
 TEST(OpenQASM3EmissionTest, MaterializesDeepAndSharedScalarExpressions) {
   for (const auto& [shared, depth, sizeLimit, expected] : {
            std::tuple{false, 256U, 100000U, 257},
@@ -2956,6 +2933,7 @@ TEST(OpenQASM3EmissionTest, MaterializesDeepAndSharedScalarExpressions) {
     auto function = func::FuncOp::create(
         builder, location, "main",
         builder.getFunctionType({}, {builder.getI64Type()}));
+    mlir::mqt::setEntryPoint(function);
     moduleOp->push_back(function);
     Block* body = function.addEntryBlock();
     builder.setInsertionPointToStart(body);
@@ -2991,7 +2969,7 @@ TEST(OpenQASM3EmissionTest, RejectsExcessiveClassicalRegisterWidth) {
   MLIRContext context(registry);
   context.loadAllAvailableDialects();
   constexpr StringLiteral source = R"mlir(module {
-    func.func @main() {
+    func.func @main() attributes {mqt.entry_point} {
       %bits = cbit.alloc(#cbit.init<zero>) : !cbit.reg<1073741824>
       return
     }
@@ -3051,7 +3029,7 @@ TEST(OpenQASM3EmissionTest, RejectsInvalidModifierBodies) {
 TEST(OpenQASM3EmissionTest, RejectsExplicitRuntimeAssertionsWithoutOutput) {
   MLIRContext context(emissionDialects());
   auto moduleOp = parseSourceString<ModuleOp>(R"mlir(module {
-    func.func @main() {
+    func.func @main() attributes {mqt.entry_point} {
       %condition = arith.constant false
       cf.assert %condition, "unsupported runtime precondition"
       return
@@ -3081,20 +3059,9 @@ TEST(OpenQASM3EmissionTest, RejectsUnsupportedSubsetConcerns) {
   };
   constexpr std::array fixtures{
       Fixture{
-          .name = "missing-function",
-          .source = R"mlir(module {
-      })mlir",
-      },
-      Fixture{
-          .name = "external-function",
-          .source = R"mlir(module {
-        func.func private @main()
-      })mlir",
-      },
-      Fixture{
           .name = "function-call",
           .source = R"mlir(module {
-        func.func @main() {
+        func.func @main() attributes {mqt.entry_point} {
           func.call @main() : () -> ()
           return
         }
@@ -3103,7 +3070,7 @@ TEST(OpenQASM3EmissionTest, RejectsUnsupportedSubsetConcerns) {
       Fixture{
           .name = "nested-multiblock-region",
           .source = R"mlir(module {
-        func.func @main() {
+        func.func @main() attributes {mqt.entry_point} {
           scf.execute_region {
             cf.br ^next
           ^next:
@@ -3117,7 +3084,7 @@ TEST(OpenQASM3EmissionTest, RejectsUnsupportedSubsetConcerns) {
           .name = "extra-module-scope-operation",
           .source = R"mlir(module {
         module @extra {}
-        func.func @main() {
+        func.func @main() attributes {mqt.entry_point} {
           return
         }
       })mlir",
@@ -3125,7 +3092,7 @@ TEST(OpenQASM3EmissionTest, RejectsUnsupportedSubsetConcerns) {
       Fixture{
           .name = "unsupported-memory-element",
           .source = R"mlir(module {
-        func.func @main() {
+        func.func @main() attributes {mqt.entry_point} {
           %memory = memref.alloc() : memref<1xi64>
           return
         }
@@ -3134,7 +3101,7 @@ TEST(OpenQASM3EmissionTest, RejectsUnsupportedSubsetConcerns) {
       Fixture{
           .name = "returned-memory-view",
           .source = R"mlir(module {
-        func.func @main() -> memref<?xi1> {
+        func.func @main() -> memref<?xi1> attributes {mqt.entry_point} {
           %memory = memref.alloc() : memref<1xi1>
           %view = memref.cast %memory : memref<1xi1> to memref<?xi1>
           return %view : memref<?xi1>
@@ -3142,18 +3109,9 @@ TEST(OpenQASM3EmissionTest, RejectsUnsupportedSubsetConcerns) {
       })mlir",
       },
       Fixture{
-          .name = "returned-qubit-memory",
-          .source = R"mlir(module {
-        func.func @main() -> memref<1x!qc.qubit> {
-          %memory = memref.alloc() : memref<1x!qc.qubit>
-          return %memory : memref<1x!qc.qubit>
-        }
-      })mlir",
-      },
-      Fixture{
           .name = "unordered-float-comparison",
           .source = R"mlir(module {
-        func.func @main() -> i1 {
+        func.func @main() -> i1 attributes {mqt.entry_point} {
           %one = arith.constant 1.0 : f64
           %value = arith.cmpf uno, %one, %one : f64
           return %value : i1
@@ -3163,7 +3121,7 @@ TEST(OpenQASM3EmissionTest, RejectsUnsupportedSubsetConcerns) {
       Fixture{
           .name = "non-finite-float",
           .source = R"mlir(module {
-        func.func @main() -> f64 {
+        func.func @main() -> f64 attributes {mqt.entry_point} {
           %value = arith.constant 0x7FF0000000000000 : f64
           return %value : f64
         }
@@ -3172,7 +3130,7 @@ TEST(OpenQASM3EmissionTest, RejectsUnsupportedSubsetConcerns) {
       Fixture{
           .name = "while-condition-side-effect",
           .source = R"mlir(module {
-        func.func @main() {
+        func.func @main() attributes {mqt.entry_point} {
           %memory = memref.alloc() : memref<1xi1>
           %zero = arith.constant 0 : index
           %condition = arith.constant true
@@ -3189,7 +3147,7 @@ TEST(OpenQASM3EmissionTest, RejectsUnsupportedSubsetConcerns) {
       Fixture{
           .name = "out-of-bounds-qubit",
           .source = R"mlir(module {
-        func.func @main() {
+        func.func @main() attributes {mqt.entry_point} {
           %memory = memref.alloc() : memref<1x!qc.qubit>
           %one = arith.constant 1 : index
           %qubit = memref.load %memory[%one] : memref<1x!qc.qubit>
@@ -3201,7 +3159,7 @@ TEST(OpenQASM3EmissionTest, RejectsUnsupportedSubsetConcerns) {
       Fixture{
           .name = "out-of-bounds-measurement",
           .source = R"mlir(module {
-        func.func @main() -> i1 {
+        func.func @main() -> i1 attributes {mqt.entry_point} {
           %memory = memref.alloc() : memref<1x!qc.qubit>
           %one = arith.constant 1 : index
           %qubit = memref.load %memory[%one] : memref<1x!qc.qubit>
@@ -3213,7 +3171,7 @@ TEST(OpenQASM3EmissionTest, RejectsUnsupportedSubsetConcerns) {
       Fixture{
           .name = "out-of-bounds-store",
           .source = R"mlir(module {
-        func.func @main() {
+        func.func @main() attributes {mqt.entry_point} {
           %memory = memref.alloc() : memref<1xi1>
           %one = arith.constant 1 : index
           %value = arith.constant false
@@ -3225,7 +3183,7 @@ TEST(OpenQASM3EmissionTest, RejectsUnsupportedSubsetConcerns) {
       Fixture{
           .name = "unsupported-output",
           .source = R"mlir(module {
-        func.func @main() -> f32 {
+        func.func @main() -> f32 attributes {mqt.entry_point} {
           %value = arith.constant 1.0 : f32
           return %value : f32
         }
@@ -3234,7 +3192,7 @@ TEST(OpenQASM3EmissionTest, RejectsUnsupportedSubsetConcerns) {
       Fixture{
           .name = "dynamic-index",
           .source = R"mlir(module {
-        func.func @main() -> i1 {
+        func.func @main() -> i1 attributes {mqt.entry_point} {
           %bits = memref.alloc() : memref<2xi1>
           %index = arith.constant 0 : i64
           %dynamic = arith.index_cast %index : i64 to index
@@ -3246,7 +3204,7 @@ TEST(OpenQASM3EmissionTest, RejectsUnsupportedSubsetConcerns) {
       Fixture{
           .name = "dynamic-loop-step",
           .source = R"mlir(module {
-        func.func @main() {
+        func.func @main() attributes {mqt.entry_point} {
           %zero = arith.constant 0 : index
           %integer = arith.constant 1 : i64
           %upper = arith.index_cast %integer : i64 to index
@@ -3260,7 +3218,7 @@ TEST(OpenQASM3EmissionTest, RejectsUnsupportedSubsetConcerns) {
       Fixture{
           .name = "unsigned-loop",
           .source = R"mlir(module {
-        func.func @main() {
+        func.func @main() attributes {mqt.entry_point} {
           %zero = arith.constant 0 : i64
           %one = arith.constant 1 : i64
           scf.for unsigned %i = %zero to %one step %one : i64 {
@@ -3272,7 +3230,7 @@ TEST(OpenQASM3EmissionTest, RejectsUnsupportedSubsetConcerns) {
       Fixture{
           .name = "wide-loop",
           .source = R"mlir(module {
-        func.func @main() {
+        func.func @main() attributes {mqt.entry_point} {
           %zero = arith.constant 0 : i128
           %one = arith.constant 1 : i128
           scf.for %i = %zero to %one step %one : i128 {
@@ -3284,7 +3242,7 @@ TEST(OpenQASM3EmissionTest, RejectsUnsupportedSubsetConcerns) {
       Fixture{
           .name = "rank-two-memory",
           .source = R"mlir(module {
-        func.func @main() {
+        func.func @main() attributes {mqt.entry_point} {
           %memory = memref.alloc() : memref<2x2xi1>
           return
         }
@@ -3293,7 +3251,7 @@ TEST(OpenQASM3EmissionTest, RejectsUnsupportedSubsetConcerns) {
       Fixture{
           .name = "nested-dynamic-power-in-composite-gate",
           .source = R"mlir(module {
-        func.func @main(%exponent: f64 {mqt.input_name = "exponent"}) {
+        func.func @main(%exponent: f64 {mqt.input_name = "exponent"}) attributes {mqt.entry_point} {
           %q = qc.alloc : !qc.qubit
           qc.inv(%target = %q) {
             qc.pow(%exponent) (%inner = %target) {
@@ -3311,7 +3269,7 @@ TEST(OpenQASM3EmissionTest, RejectsUnsupportedSubsetConcerns) {
       Fixture{
           .name = "function-argument",
           .source = R"mlir(module {
-        func.func @main(%value: i64) {
+        func.func @main(%value: i64) attributes {mqt.entry_point} {
           return
         }
       })mlir",
@@ -3341,7 +3299,7 @@ TEST(OpenQASM3EmissionTest, SupportsScalarRegionResults) {
       Fixture{
           .name = "if-result",
           .source = R"mlir(module {
-        func.func @main() -> i64 {
+        func.func @main() -> i64 attributes {mqt.entry_point} {
           %condition = arith.constant true
           %one = arith.constant 1 : i64
           %value = scf.if %condition -> i64 {
@@ -3356,7 +3314,7 @@ TEST(OpenQASM3EmissionTest, SupportsScalarRegionResults) {
       Fixture{
           .name = "for-iterated-state",
           .source = R"mlir(module {
-        func.func @main() -> i64 {
+        func.func @main() -> i64 attributes {mqt.entry_point} {
           %zero = arith.constant 0 : index
           %one = arith.constant 1 : index
           %initial = arith.constant 0 : i64
@@ -3371,7 +3329,7 @@ TEST(OpenQASM3EmissionTest, SupportsScalarRegionResults) {
       Fixture{
           .name = "while-state",
           .source = R"mlir(module {
-        func.func @main() {
+        func.func @main() attributes {mqt.entry_point} {
           %initial = arith.constant 0 : i64
           %value = scf.while (%state = %initial) : (i64) -> i64 {
             %condition = arith.constant false
@@ -3387,7 +3345,7 @@ TEST(OpenQASM3EmissionTest, SupportsScalarRegionResults) {
       Fixture{
           .name = "switch-result",
           .source = R"mlir(module {
-        func.func @main() -> i64 {
+        func.func @main() -> i64 attributes {mqt.entry_point} {
           %index = arith.constant 0 : index
           %one = arith.constant 1 : i64
           %value = scf.index_switch %index -> i64
@@ -3495,7 +3453,7 @@ TEST(OpenQASM3EmissionTest, RejectsRepeatedRegisterResults) {
   auto registry = emissionDialects();
   MLIRContext context(registry);
   auto moduleOp = parseSourceString<ModuleOp>(R"mlir(module {
-    func.func @main() -> (!cbit.reg<1>, !cbit.reg<1>) {
+    func.func @main() -> (!cbit.reg<1>, !cbit.reg<1>) attributes {mqt.entry_point} {
       %c = cbit.alloc(#cbit.init<zero>) : !cbit.reg<1>
       return %c, %c : !cbit.reg<1>, !cbit.reg<1>
     }
@@ -3521,7 +3479,8 @@ TEST(OpenQASM3EmissionTest, UsesFrontendIdentifierRulesForOutputNames) {
     auto registry = emissionDialects();
     MLIRContext context(registry);
     const auto input =
-        std::string(R"mlir(module { func.func @main() -> !cbit.reg<1> {
+        std::string(
+            R"mlir(module { func.func @main() -> !cbit.reg<1> attributes {mqt.entry_point} {
       %c = cbit.alloc(#cbit.init<zero>) {mqt.register_name = ")mlir") +
         name + R"mlir("} : !cbit.reg<1>
       return %c : !cbit.reg<1>

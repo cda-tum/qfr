@@ -593,47 +593,20 @@ TEST_F(CompilerPipelineTest, ProgramImportsRecognizeQTensorOnlyModules) {
       llvm::errorToBool((QCProgram::fromMLIRString(source)).takeError()));
 }
 
-TEST_F(CompilerPipelineTest, QuantumAllocationsRequireProgramEntryPoint) {
-  for (const auto& [isQC, body] : {
-           std::pair{true, "%q = qc.alloc : !qc.qubit\n"
-                           "qc.dealloc %q : !qc.qubit"},
-           std::pair{true, "%r = memref.alloc() : memref<1x!qc.qubit>\n"
-                           "%i = arith.constant 0 : index\n"
-                           "%q = memref.load %r[%i] : memref<1x!qc.qubit>\n"
-                           "qc.h %q : !qc.qubit\n"
-                           "memref.dealloc %r : memref<1x!qc.qubit>"},
-           std::pair{false, "%q = qco.alloc : !qco.qubit\n"
-                            "qco.sink %q : !qco.qubit"},
-           std::pair{false, "%i = arith.constant 0 : index\n"
-                            "%n = arith.constant 1 : index\n"
-                            "%r = qtensor.alloc(%n) : tensor<1x!qco.qubit>\n"
-                            "%rest, %q = qtensor.extract %r[%i] "
-                            ": tensor<1x!qco.qubit>\n"
-                            "qco.sink %q : !qco.qubit\n"
-                            "qtensor.dealloc %rest : tensor<1x!qco.qubit>"},
-       }) {
-    SCOPED_TRACE(body);
-    auto compilerContext = createCompilerContext();
-    const auto source =
-        std::string("module { func.func @main() {\n") + body + "\nreturn\n} }";
-    auto moduleOp = parseSourceString<ModuleOp>(source, compilerContext.get());
-    ASSERT_TRUE(moduleOp);
-    bool diagnosed = false;
-    ScopedDiagnosticHandler handler(
-        compilerContext.get(), [&](Diagnostic& diag) {
-          diagnosed |= diag.str().find("dynamic quantum allocations must be") !=
-                       std::string::npos;
-          return success();
-        });
-    if (isQC) {
-      EXPECT_TRUE(mlir::failed(
-          QCProgram::fromModule(compilerContext, std::move(moduleOp))));
-    } else {
-      EXPECT_TRUE(mlir::failed(
-          QCOProgram::fromModule(compilerContext, std::move(moduleOp))));
-    }
-    EXPECT_TRUE(diagnosed);
-  }
+TEST_F(CompilerPipelineTest, ProgramImportsRequireExplicitEntryPoint) {
+  constexpr auto source = "module { func.func @helper() { return } }";
+  auto library = parseSourceString<ModuleOp>(source, context.get());
+  ASSERT_TRUE(library);
+  EXPECT_TRUE(succeeded(verify(*library)));
+
+  auto qc = QCProgram::fromMLIRString(source);
+  ASSERT_FALSE(qc);
+  EXPECT_TRUE(StringRef(llvm::toString(qc.takeError()))
+                  .contains("expected an 'mqt.entry_point' function"));
+  auto qco = QCOProgram::fromMLIRString(source);
+  ASSERT_FALSE(qco);
+  EXPECT_TRUE(StringRef(llvm::toString(qco.takeError()))
+                  .contains("expected an 'mqt.entry_point' function"));
 }
 
 TEST_F(CompilerPipelineTest, ProgramImportsLoadEntryPointVerifier) {

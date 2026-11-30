@@ -444,8 +444,7 @@ protected:
   void runOnOperation() override {
     IRRewriter rewriter(&getContext());
     auto moduleOp = getOperation();
-    auto entry =
-        dropEntryPhase ? getEntryPointOrSingleFunction(moduleOp) : nullptr;
+    auto entry = dropEntryPhase ? getEntryPoint(moduleOp) : nullptr;
     if (failed(GlobalPhaseNormalizer(rewriter, entry).run(moduleOp))) {
       signalPassFailure();
     }

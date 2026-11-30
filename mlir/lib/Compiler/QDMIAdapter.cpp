@@ -1105,7 +1105,8 @@ CompiledProgram::serializeAttached(QCProgram program,
     if (output == ProgramFormat::OpenQASM3) {
       pm.addPass(mqt::createSimplifyClassicalControl());
     }
-    populateCompiledOpenQASMExportPipeline(pm, *output, *context);
+    populateOpenQASMExportPipeline(pm, *output, *context);
+    populateQCStructuralCleanupPipeline(pm);
   };
   if (failed(runWithPassManager(program.module(), prepare,
                                 "failed to prepare native QC", options,
@@ -1118,22 +1119,22 @@ CompiledProgram::serializeAttached(QCProgram program,
     return diagnostics.takeError(
         std::make_error_code(std::errc::invalid_argument));
   }
-  auto entry = openQASM ? mqt::getEntryPointOrSingleFunction(program.module())
-                        : mqt::getEntryPoint(program.module());
+  auto entry = mqt::getEntryPoint(program.module());
+  if (!entry) {
+    return createStringError(
+        std::errc::invalid_argument,
+        "native QC requires an 'mqt.entry_point' function");
+  }
   std::optional<size_t> resultWidth = 0;
-  if (entry) {
-    for (auto type : entry.getResultTypes()) {
-      if (auto reg = dyn_cast<cbit::RegisterType>(type)) {
-        *resultWidth += reg.getWidth();
-      } else if (type.isInteger(1)) {
-        ++*resultWidth;
-      } else {
-        resultWidth.reset();
-        break;
-      }
+  for (auto type : entry.getResultTypes()) {
+    if (auto reg = dyn_cast<cbit::RegisterType>(type)) {
+      *resultWidth += reg.getWidth();
+    } else if (type.isInteger(1)) {
+      ++*resultWidth;
+    } else {
+      resultWidth.reset();
+      break;
     }
-  } else {
-    resultWidth.reset();
   }
   std::optional<ResultLayout> layout;
   auto normalized = normalizeTerminalReadout(entry);
@@ -1143,21 +1144,16 @@ CompiledProgram::serializeAttached(QCProgram program,
   if (*normalized && !(*normalized)->isIdentity()) {
     layout = std::move(**normalized);
   }
-  if (*format == QDMI_PROGRAM_FORMAT_QPY) {
-    const auto exporter = qpyExporter.load();
-    if (exporter == nullptr) {
-      return createStringError(
-          std::make_error_code(std::errc::not_supported),
-          "QPY output requires the Python Qiskit bindings");
-    }
-    auto payload = exporter(std::move(program));
-    if (!payload) {
-      return payload.takeError();
-    }
-    return CompiledProgram(environment, std::move(*payload), *format,
-                           std::move(layout), resultWidth);
-  }
   Expected<std::string> payload = [&]() -> Expected<std::string> {
+    if (*format == QDMI_PROGRAM_FORMAT_QPY) {
+      const auto exporter = qpyExporter.load();
+      if (exporter == nullptr) {
+        return createStringError(
+            std::make_error_code(std::errc::not_supported),
+            "QPY output requires the Python Qiskit bindings");
+      }
+      return exporter(std::move(program));
+    }
     if (openQASM) {
       auto source = qc::emitOpenQASM(program.module(), *output);
       if (succeeded(source)) {

@@ -334,11 +334,10 @@ remains a one-element qubit register.
 
 ## Export OpenQASM
 
-Use `translateQCToOpenQASM3` or `translateQCToOpenQASM2` to prepare and
-translate an owned QC module. Both functions consume the module. When building a
-compiler pipeline, add preparation to your pass manager and use `emitOpenQASM`
-to read the prepared module. You can emit it repeatedly, and the stream receives
-output only after emission succeeds.
+Use `QCProgram::intoOpenQASM3` or `intoOpenQASM2` to prepare and translate a QC
+program. When building a compiler pipeline, add preparation to your pass manager
+and call `emitOpenQASM` with the prepared module. The emitter borrows the module
+and writes to the stream after the complete program succeeds.
 
 ```cpp
 #include "mqt/Target/OpenQASM/TranslateQCToOpenQASM.h"

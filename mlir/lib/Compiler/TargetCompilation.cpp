@@ -15,7 +15,6 @@
 #include "mqt/Compiler/TargetEnvironment.h"
 #include "mqt/Dialect/MQT/IR/MQTAttributes.h"
 #include "mqt/Dialect/MQT/IR/MQTDialect.h"
-#include "mqt/Dialect/MQT/IR/PayloadVersion.h"
 #include "mqt/Dialect/MQT/IR/QubitLayout.h"
 #include "mqt/Dialect/MQT/Transforms/Passes.h"
 #include "mqt/Dialect/QCO/IR/QCOOps.h"
@@ -320,13 +319,7 @@ static void populateTargetPreparationCleanup(OpPassManager& pm) {
   // The module cleanup owns canonicalization and dead symbols.
   pm.addPass(createInlinerPass({}, [](OpPassManager&) {}));
   // Defer tensor shrinking until decomposition and placement.
-  populateQCOCleanupPipeline(pm, /*removeUnusedValues=*/false);
-}
-
-static void populateTargetPayloadSynthesisPipeline(OpPassManager& pm,
-                                                   StringRef payloadFormat) {
-  qco::populateTargetNativeSynthesisPipeline(
-      pm, /*preserveRegionValues=*/payloadFormat == mqt::OPENQASM_FORMAT_ID);
+  populateQCOCleanupPipeline(pm, /*shrinkQubitTensors=*/false);
 }
 
 namespace {
@@ -543,12 +536,7 @@ protected:
     const auto environment =
         moduleOp->getAttrOfType<mqt::TargetEnvAttr>(mqt::TargetEnvAttr::name);
     OpPassManager pm(ModuleOp::getOperationName());
-    const auto format = environment ? environment.getPayloadSpecification()
-                                          .getFormat()
-                                          .getId()
-                                          .getValue()
-                                    : StringRef();
-    populateTargetPayloadSynthesisPipeline(pm, format);
+    qco::populateTargetNativeSynthesisPipeline(pm);
     if (failed(runPipeline(pm, moduleOp))) {
       signalPassFailure();
       return;
@@ -610,7 +598,7 @@ static void populateTargetCompilationPipeline(
   pm.addPass(qco::createUnrollLoopsForPayload());
   pm.addPass(createSCCPPass());
   // Unrolling exposes static register indices and tensor slots.
-  populateQCOCleanupPipeline(pm, /*removeUnusedValues=*/false);
+  populateQCOCleanupPipeline(pm, /*shrinkQubitTensors=*/false);
   pm.addPass(qco::createLegalizeControlFlow());
   populateDecompositionAndPlacement(pm, target);
   pm.addPass(qco::createFuseTwoQubitGates(target));
@@ -637,8 +625,7 @@ static void populateTargetCompilationPipeline(
   case CompilerTarget::Connectivity::Kind::AllToAll:
     break;
   }
-  populateTargetPayloadSynthesisPipeline(
-      pm, environment.payloadSpecification().format().id);
+  qco::populateTargetNativeSynthesisPipeline(pm);
 }
 
 static void populateTargetSynthesisPipeline(
@@ -660,8 +647,7 @@ static void populateTargetSynthesisPipeline(
     pm.addPass(qco::createFuseSingleQubitUnitaryRuns(target));
   }
   pm.addPass(mqt::createUnrollModifiers());
-  populateTargetPayloadSynthesisPipeline(
-      pm, environment.payloadSpecification().format().id);
+  qco::populateTargetNativeSynthesisPipeline(pm);
 }
 
 void populateTargetCompilationPipeline(OpPassManager& pm,

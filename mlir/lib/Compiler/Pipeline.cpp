@@ -255,7 +255,7 @@ LogicalResult QCOProgram::decomposeMultiControlled(uint64_t minQubits) {
       mod(),
       [minQubits](OpPassManager& pm) {
         // Keep unused qubits available as ancillas.
-        populateQCOCleanupPipeline(pm, /*removeUnusedValues=*/false);
+        populateQCOCleanupPipeline(pm, /*shrinkQubitTensors=*/false);
         populateDecomposeMultiControlledPipeline(pm, minQubits);
       },
       "failed to decompose multi-controlled gates");
@@ -407,18 +407,6 @@ static QIRProfile qirProfile(ProgramFormat output) {
                                               : QIRProfile::Base;
 }
 
-void populateCompiledOpenQASMExportPipeline(OpPassManager& pm,
-                                            ProgramFormat output,
-                                            MLIRContext& context) {
-  populateOpenQASMExportPipeline(pm, output, context);
-  // OpenQASM 2 preparation also normalizes the global phase.
-  if (output == ProgramFormat::OpenQASM2) {
-    populateQCResourceCleanupPipeline(pm);
-  } else {
-    populateQCStructuralCleanupPipeline(pm);
-  }
-}
-
 /// Prepare compiled QC for the selected output format.
 static void populateExportPipeline(OpPassManager& pm, ProgramFormat output,
                                    MLIRContext& context) {
@@ -502,35 +490,25 @@ FailureOr<CompilerProgram> exportQCProgram(QCProgram qc, ProgramFormat output,
 ///
 /// A custom pipeline replaces the default optimizations. Its output is
 /// verified because it may not preserve QCO linearity.
-/// Source exporters require defined values on every syntactic loop edge.
 static void populateQCOOptimizationPipeline(OpPassManager& pm,
                                             std::string_view qcoPipeline,
-                                            ProgramFormat output) {
-  if (output == ProgramFormat::QIRBase ||
-      output == ProgramFormat::QIRAdaptive) {
+                                            bool inlineCalls) {
+  if (inlineCalls) {
     pm.addPass(createInlinerPass({}, [](OpPassManager&) {}));
   }
-  const bool preserveRegionValues =
-      output == ProgramFormat::OpenQASM2 || output == ProgramFormat::OpenQASM3;
   // Optimizations need promoted classical values, not compact storage.
-  populateQCOCleanupPipeline(pm, /*removeUnusedValues=*/false);
+  populateQCOCleanupPipeline(pm, /*shrinkQubitTensors=*/false);
   if (qcoPipeline == "mqt-qco-default") {
     // The default optimizations end canonicalized; only compact storage.
     populateDefaultQCOOptimizationPipeline(pm);
     pm.addPass(qtensor::createShrinkQTensorToFitPass());
     pm.addPass(createSymbolDCEPass());
-    if (!preserveRegionValues) {
-      pm.addPass(mqt::createRemoveDeadValues());
-    }
     return;
   }
   // The pipeline was validated before compilation started.
   llvm::cantFail(parseModulePassPipeline(qcoPipeline, pm));
   pm.addPass(qco::createVerifyQCOProgram());
-  populateQCOCleanupPipeline(pm, /*removeUnusedValues=*/!preserveRegionValues);
-  if (preserveRegionValues) {
-    pm.addPass(qtensor::createShrinkQTensorToFitPass());
-  }
+  populateQCOCleanupPipeline(pm);
 }
 
 /// Compile a program in one pass manager run.
@@ -549,6 +527,8 @@ runDefaultPipelineImpl(CompilerInput program, ProgramFormat output,
   const bool fromJeff = std::holds_alternative<JeffProgram>(program);
   const bool openQASMOutput =
       output == ProgramFormat::OpenQASM2 || output == ProgramFormat::OpenQASM3;
+  const bool qirOutput =
+      output == ProgramFormat::QIRBase || output == ProgramFormat::QIRAdaptive;
   auto storage = std::visit(
       // Every program branch forwards the consumed value.
       // NOLINTNEXTLINE(cppcoreguidelines-missing-std-forward)
@@ -582,7 +562,8 @@ runDefaultPipelineImpl(CompilerInput program, ProgramFormat output,
     if (environment != nullptr) {
       pm.addPass(createCompileForTargetPass(options.mapping));
     } else {
-      populateQCOOptimizationPipeline(pm, qcoPipeline, output);
+      populateQCOOptimizationPipeline(pm, qcoPipeline,
+                                      /*inlineCalls=*/qirOutput);
     }
     if (output == ProgramFormat::QCOOptimized) {
       return;
@@ -593,11 +574,9 @@ runDefaultPipelineImpl(CompilerInput program, ProgramFormat output,
       return;
     }
     populateQCOToQCPipeline(pm);
+    populateExportPipeline(pm, output, *moduleOp.getContext());
     if (openQASMOutput) {
-      populateCompiledOpenQASMExportPipeline(pm, output,
-                                             *moduleOp.getContext());
-    } else {
-      populateExportPipeline(pm, output, *moduleOp.getContext());
+      populateQCStructuralCleanupPipeline(pm);
     }
   };
   // Target compilation composes input layouts. The QIR and `jeff` conversions

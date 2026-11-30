@@ -101,7 +101,6 @@ void registerMQTCompilerPasses() {
     mqt::registerNormalizeGlobalPhases();
     mqt::registerLegalizeControlFlow();
     mqt::registerPromoteClassicalMemory();
-    mqt::registerRemoveDeadValues();
     mqt::registerSimplifyClassicalControl();
     mqt::registerUnrollModifiers();
     qc::registerShrinkQubitRegistersPass();
@@ -134,16 +133,6 @@ void populateDefaultQCOOptimizationPipeline(OpPassManager& pm) {
   pm.addPass(createCanonicalizerPass(
       CanonicalizerPassOptions{.cseBetweenIterations = true}));
   pm.addPass(mqt::createRemoveUnusedQubits());
-}
-
-void populateOpenQASM2PreparationPipeline(OpPassManager& pm,
-                                          mqt::PayloadSpecAttr payload) {
-  qco::UnrollLoopsForPayloadOptions options;
-  llvm::raw_string_ostream stream(options.payloadSpec);
-  stream << payload;
-  pm.addPass(qco::createUnrollLoopsForPayload(options));
-  pm.addPass(mqt::createUnrollModifiers());
-  pm.addPass(mqt::createLowerQuantumModifiers());
 }
 
 void populateQIRPreparationPipeline(OpPassManager& pm,
@@ -330,7 +319,7 @@ LogicalResult runWithCompilationOptions(PassManager& pm, ModuleOp moduleOp,
   return pm.run(moduleOp);
 }
 
-void populateQCResourceCleanupPipeline(OpPassManager& pm) {
+void populateQCStructuralCleanupPipeline(OpPassManager& pm) {
   pm.addPass(createCanonicalizerPass(GreedyRewriteConfig{}
                                          .enableCSEBetweenIterations()
                                          .setUseTopDownTraversal()));
@@ -339,36 +328,24 @@ void populateQCResourceCleanupPipeline(OpPassManager& pm) {
   pm.addPass(createSymbolDCEPass());
 }
 
-void populateQCStructuralCleanupPipeline(OpPassManager& pm) {
-  pm.addPass(mqt::createNormalizeGlobalPhases());
-  populateQCResourceCleanupPipeline(pm);
-}
-
-void populateQCExportPipeline(OpPassManager& pm) {
+void populateQCCleanupPipeline(OpPassManager& pm) {
   pm.addPass(mlir::mqt::createSimplifyClassicalControl());
   pm.addPass(mqt::createPromoteClassicalMemory());
+  pm.addPass(mqt::createNormalizeGlobalPhases());
   populateQCStructuralCleanupPipeline(pm);
 }
 
-void populateQCCleanupPipeline(OpPassManager& pm) {
-  populateQCExportPipeline(pm);
-  pm.addPass(mqt::createRemoveDeadValues());
-}
-
-void populateQCOCleanupPipeline(OpPassManager& pm, bool removeUnusedValues) {
+void populateQCOCleanupPipeline(OpPassManager& pm, bool shrinkQubitTensors) {
   pm.addPass(mlir::mqt::createSimplifyClassicalControl());
   pm.addPass(mqt::createPromoteClassicalMemory());
   pm.addPass(mqt::createNormalizeGlobalPhases());
   pm.addPass(createCanonicalizerPass(
       CanonicalizerPassOptions{.cseBetweenIterations = true}));
   pm.addPass(mqt::createRemoveUnusedQubits());
-  if (removeUnusedValues) {
+  if (shrinkQubitTensors) {
     pm.addPass(qtensor::createShrinkQTensorToFitPass());
   }
   pm.addPass(createSymbolDCEPass());
-  if (removeUnusedValues) {
-    pm.addPass(mqt::createRemoveDeadValues());
-  }
 }
 
 void populateQIRCleanupPipeline(OpPassManager& pm, QIRProfile profile) {

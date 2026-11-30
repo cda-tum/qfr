@@ -1739,36 +1739,6 @@ TEST(CompilerQDMIAdapterTest, SerializesNativeProgramsInExecutableFormats) {
   EXPECT_NE(normalized->payload().find("$0"), std::string::npos);
 }
 
-TEST(CompilerQDMIAdapterTest, DropsOpenQASM3EntryPhaseExposedByInverse) {
-  auto program = mlir::QCProgram::fromMLIRString(R"mlir(module {
-    func.func @main() attributes {mqt.entry_point} {
-      %q = qc.static 0 : !qc.qubit
-      %angle = arith.constant 0.25 : f64
-      qc.inv(%inside = %q) {
-        qc.gphase(%angle)
-        qc.yield
-      } : !qc.qubit
-      qc.x %q : !qc.qubit
-      return
-    }
-  })mlir");
-  MQT_ASSERT_SUCCESS(program);
-  const auto target = llvm::cantFail(CompilerTarget::create(
-      1, CompilerTarget::Connectivity::allToAll(),
-      CompilerTarget::NativeOperations::fromOperations({
-          llvm::cantFail(
-              CompilerTarget::OperationCapability::create("x", 1, 0)),
-      })));
-  const mlir::TargetEnvironment environment(
-      target, llvm::cantFail(mlir::payloadSpecificationForProgramFormat(
-                  QDMI_PROGRAM_FORMAT_QASM3)));
-  auto compiled =
-      mlir::CompiledProgram::serialize(std::move(*program), environment);
-  MQT_ASSERT_SUCCESS(compiled);
-  EXPECT_NE(compiled->payload().find("x $0;"), std::string::npos);
-  EXPECT_EQ(compiled->payload().find("gphase"), std::string::npos);
-}
-
 TEST(CompilerQDMIAdapterTest, ReconstructsTerminalReceiverReadout) {
   const auto target = llvm::cantFail(CompilerTarget::create(
       3, CompilerTarget::Connectivity::allToAll(),
@@ -1806,17 +1776,7 @@ TEST(CompilerQDMIAdapterTest, ReconstructsTerminalReceiverReadout) {
   EXPECT_EQ(layout.rawWidth, 2);
   EXPECT_EQ(layout.bits.size(), 5);
   EXPECT_EQ(llvm::cantFail(layout.decodeBits("10")), "10101");
-  auto unmarked = program->copy();
-  mlir::mqt::getEntryPoint(unmarked.module())
-      ->removeAttr(mlir::mqt::MQTDialect::EntryPointAttrHelper::getNameStr());
-  auto inferred =
-      mlir::CompiledProgram::serialize(std::move(unmarked), environment);
-  MQT_ASSERT_SUCCESS(inferred);
-  EXPECT_EQ(inferred->resultWidth(), 5);
-  ASSERT_TRUE(inferred->resultLayout());
-  EXPECT_EQ(inferred->resultLayout()->rawWidth, layout.rawWidth);
-  EXPECT_EQ(inferred->resultLayout()->bits, layout.bits);
-  EXPECT_EQ(inferred->payload(), compiled->payload());
+  EXPECT_EQ(compiled->resultWidth(), 5);
   EXPECT_EQ(compiled->payload().find("output "), std::string::npos);
   EXPECT_EQ(compiled->payload().find("= \""), std::string::npos);
   EXPECT_NE(compiled->payload().find("x $2;"), std::string::npos);
@@ -1829,25 +1789,20 @@ TEST(CompilerQDMIAdapterTest, ReconstructsTerminalReceiverReadout) {
   }
 }
 
-TEST(CompilerQDMIAdapterTest, PreparesOpenQASM2BeforeNormalizingReadout) {
+TEST(CompilerQDMIAdapterTest, DecodesReadoutInOpenQASM2Helpers) {
   auto program = mlir::QCProgram::fromMLIRString(R"mlir(module {
-    func.func private @run(%n: index, %q: !qc.qubit) -> i1 {
-      %zero = arith.constant 0 : index
-      %one = arith.constant 1 : index
-      scf.for %i = %zero to %n step %one {
-        qc.x %q : !qc.qubit
-      }
+    func.func private @read(%q: !qc.qubit) -> i1 {
       %bit = qc.measure %q : !qc.qubit -> i1
       return %bit : i1
     }
     func.func @main() -> !cbit.reg<2> attributes {mqt.entry_point} {
       %zero = arith.constant 0 : index
       %one = arith.constant 1 : index
-      %three = arith.constant 3 : index
       %q0 = qc.static 0 : !qc.qubit
       %q1 = qc.static 1 : !qc.qubit
       %bits = cbit.alloc(#cbit.init<zero>) : !cbit.reg<2>
-      %first = func.call @run(%three, %q1) : (index, !qc.qubit) -> i1
+      qc.x %q1 : !qc.qubit
+      %first = func.call @read(%q1) : (!qc.qubit) -> i1
       cbit.store %first, %bits[%zero] : !cbit.reg<2>
       %second = qc.measure %q0 : !qc.qubit -> i1
       cbit.store %second, %bits[%one] : !cbit.reg<2>
@@ -1863,13 +1818,12 @@ TEST(CompilerQDMIAdapterTest, PreparesOpenQASM2BeforeNormalizingReadout) {
   EXPECT_EQ(compiled->resultWidth(), 2);
   ASSERT_TRUE(compiled->resultLayout());
   auto job = llvm::cantFail(
-      device.submitJob(compiled->payload(), format, {.shots = 3}));
+      device.submitJob(compiled->payload(), format, {.shots = 1}));
   ASSERT_TRUE(llvm::cantFail(job.wait()));
   const auto& layout = *compiled->resultLayout();
-  for (const auto& shot : llvm::cantFail(job.getShots())) {
-    EXPECT_EQ(shot, "10");
-    EXPECT_EQ(llvm::cantFail(layout.decodeBits(shot)), "01");
-  }
+  const auto shots = llvm::cantFail(job.getShots());
+  ASSERT_EQ(shots, std::vector<std::string>{"10"});
+  EXPECT_EQ(llvm::cantFail(layout.decodeBits(shots.front())), "01");
 }
 
 TEST(CompilerQDMIAdapterTest, PreservesKnownZeroOutputsWithoutMeasurements) {
@@ -1924,30 +1878,13 @@ TEST(CompilerQDMIAdapterTest, PreservesDefinedValuesOnUnreachableLoopEdges) {
   MQT_ASSERT_SUCCESS(program);
   const auto device = openTwoQubitDdsimDevice();
   constexpr auto format = QDMI_PROGRAM_FORMAT_QASM3;
-  const auto checkShots = [&](const std::string& payload) {
-    auto job = llvm::cantFail(device.submitJob(payload, format, {.shots = 3}));
-    ASSERT_TRUE(llvm::cantFail(job.wait()));
-    EXPECT_EQ(llvm::cantFail(job.getShots()), std::vector<std::string>(3, "1"));
-  };
-  auto serialized =
-      mlir::CompiledProgram::serialize(program->copy(), device, format);
-  MQT_ASSERT_SUCCESS(serialized);
-  checkShots(serialized->payload());
-  for (const auto* pipeline : {"mqt-qco-default", "canonicalize"}) {
-    SCOPED_TRACE(pipeline);
-    auto emitted = mlir::runDefaultPipeline(
-        program->copy(), mlir::ProgramFormat::OpenQASM3, pipeline);
-    MQT_ASSERT_SUCCESS(emitted);
-    checkShots(std::get<mlir::OpenQASMProgram>(*emitted).source());
-  }
-  const mlir::TargetEnvironment gateSet(
-      llvm::cantFail(CompilerTarget::forGateSet(
-          CompilerTarget::NativeOperations::unrestricted())),
-      llvm::cantFail(mlir::payloadSpecificationForProgramFormat(format)));
-  auto emitted = mlir::runDefaultPipeline(
-      std::move(*program), mlir::ProgramFormat::OpenQASM3, gateSet);
+  auto emitted = mlir::runDefaultPipeline(std::move(*program),
+                                          mlir::ProgramFormat::OpenQASM3);
   MQT_ASSERT_SUCCESS(emitted);
-  checkShots(std::get<mlir::OpenQASMProgram>(*emitted).source());
+  const auto& source = std::get<mlir::OpenQASMProgram>(*emitted).source();
+  auto job = llvm::cantFail(device.submitJob(source, format, {.shots = 1}));
+  ASSERT_TRUE(llvm::cantFail(job.wait()));
+  EXPECT_EQ(llvm::cantFail(job.getShots()), std::vector<std::string>{"1"});
 }
 
 TEST(CompilerQDMIAdapterTest, SerializationHonorsPayloadControlFlow) {

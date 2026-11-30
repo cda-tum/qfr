@@ -130,13 +130,12 @@ matches MLIR's
 [`print-op-stats` pass](https://mlir.llvm.org/docs/Passes/#-print-op-stats).
 
 `num_qubits` counts allocated qubits, or distinct static device site IDs. It is
-`None` when there is no entry point, the width is unknown, or a size calculation
-overflows. Runtime-sized allocations and quantum entry-point inputs have unknown
-width. Site IDs need not be contiguous: a program using only site 5 has one
-qubit and `static_qubits == [5]`. Resource inspection and `has_control_flow`
-include helper functions and exclude nested modules. These resource counts
-describe declared capacity rather than peak live width or the original layout
-width.
+`None` when the width is unknown or a size calculation overflows. Runtime-sized
+allocations and quantum entry-point inputs have unknown width. Site IDs need not
+be contiguous: a program using only site 5 has one qubit and
+`static_qubits == [5]`. Resource inspection and `has_control_flow` include
+helper functions and exclude nested modules. These resource counts describe
+declared capacity rather than peak live width or the original layout width.
 
 ### C++ API
 
@@ -193,6 +192,11 @@ input's program family:
 | `QCOProgram` or QCO `.mlir` file                  | Optimized `QCOProgram` |
 | `JeffProgram` or `.jeff` file                     | `JeffProgram`          |
 | `OpenQASMProgram`, OpenQASM text, or `.qasm` file | `OpenQASMProgram`      |
+
+Mark one public, defined function with `mqt.entry_point` when importing QC or
+QCO MLIR text or bytecode as a program. Circuit and OpenQASM importers set that
+attribute when constructing the module. The compiler reads the native entry
+index from a `.jeff` file.
 
 A QDMI backend, device, registered device ID or `TargetEnvironment` defaults to
 a `CompiledProgram` containing the serialized program and its execution format.

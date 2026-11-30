@@ -92,17 +92,6 @@ def PromoteClassicalMemory
   }];
 }
 
-def RemoveDeadValues : Pass<"mqt-remove-dead-values", "mlir::ModuleOp"> {
-  let summary = "Remove dead values where liveness can find more than DCE";
-  let description = [{
-    Runs the upstream `remove-dead-values` pass only when liveness can remove
-    more than the preceding canonicalizer. SCF and QCO conditionals with live
-    results can skip the analysis. Unused conditional results, other region
-    branches, explicit CFG edges, calls, and non-public function definitions
-    retain the full analysis.
-  }];
-}
-
 def SimplifyClassicalControl
     : Pass<"simplify-classical-control", "mlir::ModuleOp"> {
   let dependentDialects = ["mlir::arith::ArithDialect"];
@@ -138,7 +127,7 @@ def NormalizeGlobalPhases : Pass<"normalize-global-phases", "mlir::ModuleOp"> {
     `2 * atan(tan(angle / 2))` before adding the constant offset.
     Function, CFG, structured-control-flow, and unknown region boundaries are
     preserved. With `drop-entry-phase`, the phase of the marked entry point
-    is discarded. A module with a single function may omit the marker.
+    is discarded.
   }];
 }
 

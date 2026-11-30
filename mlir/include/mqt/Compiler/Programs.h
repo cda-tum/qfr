@@ -217,11 +217,11 @@ class QCProgram final : public Program {
 public:
   explicit QCProgram(Storage storage) : Program(std::move(storage)) {}
 
-  /// Parse QC MLIR assembly.
+  /// Parse QC MLIR assembly with an explicit `mqt.entry_point`.
   [[nodiscard]] static llvm::Expected<QCProgram>
   fromMLIRString(std::string_view source);
 
-  /// Parse QC MLIR assembly from a file.
+  /// Parse QC MLIR assembly with an explicit `mqt.entry_point` from a file.
   [[nodiscard]] static llvm::Expected<QCProgram>
   fromMLIRFile(const std::filesystem::path& path);
 
@@ -246,9 +246,9 @@ public:
   ///
   /// The context must own every dialect referenced by the module and must
   /// remain the module's context. The factory verifies the module and rejects
-  /// QCO and QTensor operations. QC operations are not required. Dynamic
-  /// quantum allocations require an `mqt.entry_point` function and must appear
-  /// directly in its entry block.
+  /// QCO and QTensor operations. QC operations are not required. The module
+  /// must define an `mqt.entry_point` function. Dynamic quantum allocations
+  /// must appear directly in its entry block.
   [[nodiscard]] static FailureOr<QCProgram>
   fromModule(std::shared_ptr<MLIRContext> context,
              OwningOpRef<ModuleOp> moduleOp);
@@ -383,11 +383,11 @@ public:
 /// A QCO program with value semantics.
 class QCOProgram final : public Program {
 public:
-  /// Parse QCO MLIR assembly.
+  /// Parse QCO MLIR assembly with an explicit `mqt.entry_point`.
   [[nodiscard]] static llvm::Expected<QCOProgram>
   fromMLIRString(std::string_view source);
 
-  /// Parse QCO MLIR assembly from a file.
+  /// Parse QCO MLIR assembly with an explicit `mqt.entry_point` from a file.
   [[nodiscard]] static llvm::Expected<QCOProgram>
   fromMLIRFile(const std::filesystem::path& path);
 
@@ -396,8 +396,8 @@ public:
   /// The context must own every dialect referenced by the module and must
   /// remain the module's context. The factory verifies the module and QCO
   /// linearity and rejects QC operations. QCO operations are not required.
-  /// Dynamic quantum allocations require an `mqt.entry_point` function and
-  /// must appear directly in its entry block.
+  /// The module must define an `mqt.entry_point` function. Dynamic quantum
+  /// allocations must appear directly in its entry block.
   [[nodiscard]] static FailureOr<QCOProgram>
   fromModule(std::shared_ptr<MLIRContext> context,
              OwningOpRef<ModuleOp> moduleOp);

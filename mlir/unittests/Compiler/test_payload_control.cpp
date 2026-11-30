@@ -112,9 +112,11 @@ makePayloadSwitchSource(size_t cases, bool quantum,
   if (!lastCaseBody.empty()) {
     source += "func.func private @effect()\n";
   }
-  source += "func.func @select(%selector: index, %condition: i1";
-  source +=
-      quantum ? ", %q: !qco.qubit) -> (i64, !qco.qubit) {\n" : ") -> i64 {\n";
+  source += "func.func @select(%selector: index, %condition: i1) -> i64 "
+            "attributes {mqt.entry_point} {\n";
+  if (quantum) {
+    source += "%q = qco.alloc : !qco.qubit\n";
+  }
   source +=
       quantum
           ? "%result, %out = qco.index_switch %selector -> (i64, !qco.qubit)\n"
@@ -130,13 +132,15 @@ makePayloadSwitchSource(size_t cases, bool quantum,
     source += quantum ? "qco.yield %value, %arg : i64, !qco.qubit\n}\n"
                       : "scf.yield %value : i64\n}\n";
   }
-  source += quantum ? "return %result, %out : i64, !qco.qubit\n"
-                    : "return %result : i64\n";
-  return source + "}\n}\n";
+  if (quantum) {
+    source += "qco.sink %out : !qco.qubit\n";
+  }
+  return source + "return %result : i64\n}\n}\n";
 }
 
 TEST_F(CompilerPipelineTest, PayloadControlRequiresValidSpecification) {
-  auto qc = QCProgram::fromMLIRString("module {}");
+  auto qc = QCProgram::fromMLIRString(
+      "module { func.func @main() attributes {mqt.entry_point} { return } }");
   MQT_ASSERT_SUCCESS(qc);
   for (const auto* pass : {
            "unroll-loops-for-payload",
@@ -385,7 +389,8 @@ TEST_F(CompilerPipelineTest, PayloadControlRecoversStaticWhileState) {
                        .str());
       auto program = QCOProgram::fromMLIRString(
           llvm::formatv(R"mlir(module {{
-            func.func @main(%q: !qco.qubit) -> ({0}, {0}, !qco.qubit) {{
+            func.func @main() -> ({0}, {0}) attributes {{mqt.entry_point} {{
+              %q = qco.alloc : !qco.qubit
               %lb = arith.constant {1} : {0}
               %ub = arith.constant {2} : {0}
               %step = arith.constant {3} : {0}
@@ -402,7 +407,8 @@ TEST_F(CompilerPipelineTest, PayloadControlRecoversStaticWhileState) {
                 %updated = qco.x %wire : !qco.qubit
                 scf.yield %total, %next, %updated : {0}, {0}, !qco.qubit
               }
-              return %out#1, %out#0, %out#2 : {0}, {0}, !qco.qubit
+              qco.sink %out#2 : !qco.qubit
+              return %out#1, %out#0 : {0}, {0}
             }
           })mlir",
                         test.type, test.lower, test.upper, test.step,
@@ -473,7 +479,8 @@ TEST_F(CompilerPipelineTest, PayloadControlLeavesUnprovenWhileLoops) {
            std::tuple{"ult", 0, 3, 1},
        }) {
     auto source = llvm::formatv(R"mlir(module {{
-      func.func @main(%q: !qco.qubit) -> (i8, !qco.qubit) {{
+      func.func @main() -> i8 attributes {{mqt.entry_point} {{
+        %q = qco.alloc : !qco.qubit
         %lb = arith.constant {1} : i8
         %ub = arith.constant {2} : i8
         %step = arith.constant {3} : i8
@@ -487,7 +494,8 @@ TEST_F(CompilerPipelineTest, PayloadControlLeavesUnprovenWhileLoops) {
           %updated = qco.x %wire : !qco.qubit
           scf.yield %next, %updated : i8, !qco.qubit
         }
-        return %out#0, %out#1 : i8, !qco.qubit
+        qco.sink %out#1 : !qco.qubit
+        return %out#0 : i8
       }
     })mlir",
                                 predicate, lower, upper, step)
@@ -548,7 +556,8 @@ TEST_F(CompilerPipelineTest, PayloadControlPromotesNestedSingleIterationState) {
   constexpr llvm::StringLiteral source = R"mlir(
     module {
       func.func private @observe(index, index)
-      func.func @main(%q: !qco.qubit) -> !qco.qubit {
+      func.func @main() attributes {mqt.entry_point} {
+        %q = qco.alloc : !qco.qubit
         %c0 = arith.constant 0 : index
         %c1 = arith.constant 1 : index
         %c2 = arith.constant 2 : index
@@ -570,7 +579,8 @@ TEST_F(CompilerPipelineTest, PayloadControlPromotesNestedSingleIterationState) {
           }
           scf.yield %next : !qco.qubit
         }
-        return %result : !qco.qubit
+        qco.sink %result : !qco.qubit
+        return
       }
     }
   )mlir";
@@ -594,10 +604,12 @@ TEST_F(CompilerPipelineTest, PayloadControlPromotesNestedSingleIterationState) {
     ASSERT_TRUE(matchPattern(operand, m_Constant(&value)));
     EXPECT_EQ(value.getInt(), 2);
   }
-  auto result = cast<func::ReturnOp>(entry.getBody().front().getTerminator());
-  auto gate = result.getOperand(0).getDefiningOp<qco::XOp>();
+  auto sinks = entry.getOps<qco::SinkOp>();
+  ASSERT_TRUE(llvm::hasSingleElement(sinks));
+  auto sink = *sinks.begin();
+  auto gate = sink.getQubit().getDefiningOp<qco::XOp>();
   ASSERT_TRUE(gate);
-  EXPECT_EQ(gate->getOperand(0), entry.getArgument(0));
+  EXPECT_TRUE(gate.getQubitIn().getDefiningOp<qco::AllocOp>());
 }
 
 TEST_F(CompilerPipelineTest,
@@ -1417,7 +1429,13 @@ TEST_F(CompilerPipelineTest, PayloadControlPreservesSwitchSelectionAndState) {
       EXPECT_EQ(returned.getInt(), selector == 99 ? -1 : selector);
       EXPECT_TRUE(succeeded(qco::verifyLinearity(program->module())));
       if (quantum) {
-        EXPECT_EQ(result.getOperand(1), function.getArgument(2));
+        auto allocations = function.getOps<qco::AllocOp>();
+        auto sinks = function.getOps<qco::SinkOp>();
+        ASSERT_TRUE(llvm::hasSingleElement(allocations));
+        ASSERT_TRUE(llvm::hasSingleElement(sinks));
+        auto allocation = *allocations.begin();
+        auto sink = *sinks.begin();
+        EXPECT_EQ(sink.getQubit(), allocation.getResult());
       }
     }
   }
