@@ -108,8 +108,9 @@ designations when every eligible value is an output. See {doc}`OpenQASM` and
 
 Use {py:func}`~mqt.core.mlir.serialize_program` for an already-native Qiskit
 circuit or `QCProgram`. It serializes without synthesis, routing, or quantum
-optimization. The caller is responsible for native gate and placement validity;
-the Qiskit backend checks these before native serialization.
+optimization. Serialization rejects operations, parameter values, and ordered
+placements that the target does not advertise. For a Qiskit circuit, the error
+names the operation, its parameters, and its device qubits.
 
 For programs whose qubits already name physical sites, serialization arranges
 final measurements in ascending site order in one register. The program can

@@ -10,6 +10,7 @@
 
 #include "mqt/Target/OpenQASM/TranslateQCToOpenQASM.h"
 
+#include "mqt/Compiler/NativeGates.h"
 #include "mqt/Compiler/Target.h"
 #include "mqt/Compiler/TargetEnvironment.h"
 #include "mqt/Dialect/CBit/IR/CBitAttributes.h"
@@ -507,8 +508,8 @@ private:
     if (declared == nullptr || !isIncludedGate(*declared)) {
       return true;
     }
-    const auto* canonical =
-        openqasm::frontend::lookupGate(operation.canonicalName());
+    const auto* canonical = openqasm::frontend::lookupGate(conventionalGateName(
+        operation.canonicalName(), operation.numParameters()));
     return canonical != nullptr && declared->gate == canonical->gate &&
            declared->controlCount == canonical->controlCount &&
            declared->inverse == canonical->inverse;

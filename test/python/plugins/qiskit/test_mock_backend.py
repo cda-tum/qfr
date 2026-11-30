@@ -519,14 +519,16 @@ def test_native_sparse_site_addresses(monkeypatch: pytest.MonkeyPatch) -> None:
     sites = [MockQDMIDevice.MockSite(0), MockQDMIDevice.MockSite(2)]
     monkeypatch.setattr(device, "sites", lambda: sites)
     monkeypatch.setattr(device.operations()[0], "sites", lambda: sites)
+    submissions = _record_submissions(device)
     backend = QDMIBackend(device)  # ty: ignore[invalid-argument-type] Device boundary double.
     circuit = QuantumCircuit(3, 1)
     circuit.measure(2, 0)
     assert backend.target.num_qubits == 3
-    backend.validate_circuit(circuit, native=True)
+    backend.run(circuit, shots=1)
     circuit.measure(1, 0)
-    with pytest.raises(UnsupportedOperationError, match=r"native device qubits \(1,\)"):
-        backend.validate_circuit(circuit, native=True)
+    with pytest.raises(UnsupportedOperationError, match=r"native device qubits \(1\)\. Use backend\.compile"):
+        backend.run(circuit, shots=1)
+    assert len(submissions) == 1
 
 
 @pytest.mark.parametrize("program_format", [ProgramFormat.QASM2, ProgramFormat.QASM3, ProgramFormat.QPY])
@@ -749,8 +751,10 @@ def test_qasm3_rejects_empty_register_before_submission() -> None:
 def test_native_opaque_gate_validation() -> None:
     """An opaque native gate remains usable without a Qiskit transpilation mapping."""
     device = MockQDMIDevice(num_qubits=2, operations=["hop", "measure", "x"])
+    submissions = _record_submissions(device)
     backend = QDMIBackend(device)  # ty: ignore[invalid-argument-type] Device boundary double.
     assert "hop" in backend.target.operation_names
     circuit = QuantumCircuit(2)
     circuit.append(Gate("hop", 2, []), [0, 1])
-    backend.validate_circuit(circuit, native=True)
+    backend.run(circuit, shots=1)
+    assert len(submissions) == 1

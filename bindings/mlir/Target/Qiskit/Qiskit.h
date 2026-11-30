@@ -16,8 +16,11 @@
 
 #include "nanobind/nanobind.h"
 
+#include "llvm/ADT/StringRef.h"
+
 #include <cstddef>
 #include <optional>
+#include <stdexcept>
 #include <string>
 #include <string_view>
 
@@ -25,8 +28,20 @@ namespace mqt::bindings::qiskit {
 
 namespace nb = nanobind;
 
-/// Register private QDMI result conversion for Qiskit.
+/// A native circuit uses an operation the target does not advertise on its
+/// device qubits.
+struct UnsupportedNativeOperation : std::runtime_error {
+  using std::runtime_error::runtime_error;
+};
+
+/// Register private QDMI result conversion and native checks for Qiskit.
 void registerResultBindings(nb::module_& m);
+
+/// Return the name of the Qiskit standard gate for a target capability.
+///
+/// The name is the canonical compiler name except where Qiskit names differ.
+[[nodiscard]] llvm::StringRef
+standardGateName(const mlir::CompilerTarget::OperationCapability& capability);
 
 /// Construct a native alias gate with its open parameters, or None for an
 /// unrecognized name or parameter count.
@@ -41,19 +56,25 @@ void registerResultBindings(nb::module_& m);
 /// Ordinary import translates gate definitions and allocates program qubits.
 /// Native import fixes circuit indices to device qubits and uses standard QC
 /// operations or opaque native calls, without reading gate definitions.
-/// The caller validates device support and placements. A complete transpiler
+/// With a target, native import also checks each operation against the
+/// operations the target advertises on its device qubits; otherwise the
+/// caller validates device support and placements. A complete transpiler
 /// layout is retained as metadata; it does not remap circuit indices.
 ///
 /// @param circuit Borrowed Python circuit; it is neither modified nor consumed.
 /// @param native Whether the circuit is already compiled for a device.
 /// @param ignoreLayout Whether to skip importing the transpiler layout.
+/// @param target Device target that native operations must match, if any.
 /// @returns A program owning its MLIR context and translated module.
+/// @throws UnsupportedNativeOperation If the target does not advertise a
+/// native operation on its device qubits.
 /// @throws std::runtime_error If the circuit is outside the supported import
 /// subset.
 /// @throws nanobind::python_error If a Python API call fails.
-[[nodiscard]] mlir::QCProgram importCircuit(nb::handle circuit,
-                                            bool native = false,
-                                            bool ignoreLayout = false);
+[[nodiscard]] mlir::QCProgram
+importCircuit(nb::handle circuit, bool native = false,
+              bool ignoreLayout = false,
+              const mlir::CompilerTarget* target = nullptr);
 
 /// Snapshot a Qiskit Target or BackendV2 into an owned compiler target.
 ///

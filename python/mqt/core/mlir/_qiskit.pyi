@@ -6,13 +6,16 @@
 #
 # Licensed under the MIT License
 
-"""Native QDMI readout for Qiskit."""
+"""Native QDMI readout and operation checks for Qiskit."""
 
 import mqt.core.mlir
 import mqt.core.qdmi
 
 class ResultDecodingError(ValueError):
     """The provider result violates its declared shot count or output layout."""
+
+class UnsupportedNativeOperationError(ValueError):
+    """The target does not advertise a native operation on its device qubits."""
 
 def readout(
     job: mqt.core.qdmi.Job,

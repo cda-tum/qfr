@@ -857,11 +857,7 @@ versionGate(const std::string_view name) {
 
 [[nodiscard]] static const VersionGate*
 versionGate(const mlir::CompilerTarget::OperationCapability& capability) {
-  // Qiskit CU adds a fourth parameter for a phase on the control.
-  if (capability.canonicalName() == "cu" && capability.numParameters() == 3) {
-    return versionGate("cu3");
-  }
-  return versionGate(capability.canonicalName());
+  return versionGate(standardGateName(capability));
 }
 
 [[nodiscard]] static const VersionGate*

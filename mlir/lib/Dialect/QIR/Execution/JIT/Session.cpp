@@ -906,6 +906,14 @@ static Error normalizeNativeQISNames(llvm::Module& module) {
                            : std::nullopt;
     if (alias) {
       canonical = alias->canonicalName.str();
+    } else {
+      canonical =
+          mlir::conventionalGateName(
+              canonical, llvm::count_if(function.getFunctionType()->params(),
+                                        [](llvm::Type* type) {
+                                          return type->isDoubleTy();
+                                        }))
+              .str();
     }
     // Runtime names of the QIR gate table that differ from compiler names.
     canonical = llvm::StringSwitch<std::string>(canonical)

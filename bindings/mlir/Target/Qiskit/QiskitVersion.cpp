@@ -22,6 +22,8 @@
 #include "nanobind/nanobind.h"
 #include "nanobind/stl/string.h"
 
+#include "llvm/ADT/StringRef.h"
+
 #include <cstddef>
 #include <cstdint>
 #include <memory>
@@ -32,6 +34,13 @@
 
 namespace mqt::bindings::qiskit {
 namespace nb = nanobind;
+
+llvm::StringRef
+standardGateName(const mlir::CompilerTarget::OperationCapability& capability) {
+  const auto name = mlir::conventionalGateName(capability.canonicalName(),
+                                               capability.numParameters());
+  return name == "gphase" ? "global_phase" : name;
+}
 
 nb::object nativeGate(const std::string_view name, nb::handle standardGates,
                       const nb::list& parameters) {

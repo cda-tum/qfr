@@ -16,6 +16,7 @@ from types import SimpleNamespace
 import pytest
 from qiskit import transpile
 from qiskit.circuit import Gate, QuantumCircuit
+from qiskit.circuit.library import CU3Gate
 
 from mqt.core.mlir import (
     CompilerTarget,
@@ -43,6 +44,13 @@ def backend_for_snapshot(monkeypatch: pytest.MonkeyPatch, target: CompilerTarget
     )
     device = SimpleNamespace(name=lambda: "snapshot", version=lambda: "1.0", operations=list)
     return QDMIBackend(device)  # ty: ignore[invalid-argument-type] Only identity and snapshot lookup are used.
+
+
+def serialize_native(target: CompilerTarget, circuit: QuantumCircuit) -> None:
+    """Serialize a native circuit to OpenQASM 3 for a prepared snapshot."""
+    serialize_program(
+        circuit, target=TargetEnvironment(target, PayloadSpecification.from_program_format(ProgramFormat.QASM3))
+    )
 
 
 def test_snapshot_properties_variants_and_opaque_operations(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -81,18 +89,43 @@ def test_snapshot_properties_variants_and_opaque_operations(monkeypatch: pytest.
     circuit.rzz(0.8, 2, 1)
     circuit.append(Gate("prx", 1, [0.5, 0.25]), [1])
     circuit.append(Gate("custom_native", 2, [0.2]), [1, 2])
-    circuit.append(Gate("custom_native", 1, [0.2]), [1])
-    backend.validate_circuit(circuit, native=True)
-    backend.validate_circuit(QuantumCircuit(6), native=True)
+    serialize_native(target, circuit)
+    single = QuantumCircuit(3)
+    single.append(Gate("custom_native", 1, [0.2]), [1])
+    serialize_native(target, single)
     with pytest.raises(CircuitValidationError, match="6 addressable positions"):
-        backend.validate_circuit(QuantumCircuit(7), native=True)
+        backend.run(QuantumCircuit(7))
     circuit.append(Gate("custom_native", 2, [2.0]), [1, 2])
     with pytest.raises(UnsupportedOperationError, match="custom_native"):
-        backend.validate_circuit(circuit, native=True)
+        backend.run(circuit)
     invalid = QuantumCircuit(3)
     invalid.append(Gate("mcx", 3, []), [0, 1, 2])
     with pytest.raises(UnsupportedOperationError, match="mcx"):
-        backend.validate_circuit(invalid, native=True)
+        backend.run(invalid)
+
+
+def test_three_parameter_cu_accepts_qiskit_cu3(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A three-parameter cu capability is Qiskit's CU3 gate in the target and in serialization."""
+    capability = CompilerTarget.OperationCapability
+    target = CompilerTarget(
+        2,
+        connectivity=CompilerTarget.Connectivity.all_to_all(),
+        native_operations=CompilerTarget.NativeOperations([
+            capability("cu", 2, 3),
+            capability("x", 1, 0),
+            capability("measure", 1, 0),
+        ]),
+    )
+    backend = backend_for_snapshot(monkeypatch, target)
+    assert isinstance(backend.target.operation_from_name("cu3"), CU3Gate)
+    circuit = QuantumCircuit(2)
+    circuit.append(CU3Gate(0.1, 0.2, 0.3), [0, 1])
+    program = serialize_program(
+        circuit,
+        target=TargetEnvironment(target, PayloadSpecification.from_program_format(ProgramFormat.QIR_BASE_STRING)),
+    )
+    assert isinstance(program.payload, str)
+    assert "@__quantum__qis__cu__body(double 1.000000e-01, double 2.000000e-01, double 3.000000e-01" in program.payload
 
 
 def test_snapshot_star_target_requires_compiler(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -118,7 +151,7 @@ def test_snapshot_star_target_requires_compiler(monkeypatch: pytest.MonkeyPatch)
     circuit = QuantumCircuit(3)
     circuit.cz(0, 2)
     with pytest.raises(UnsupportedOperationError, match=r"backend\.compile"):
-        backend.validate_circuit(circuit, native=True)
+        backend.run(circuit)
 
 
 def test_snapshot_global_operations_stay_global(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -195,10 +228,10 @@ def test_snapshot_fixed_mcx_keeps_its_arity(monkeypatch: pytest.MonkeyPatch) -> 
     backend = backend_for_snapshot(monkeypatch, target)
     circuit = QuantumCircuit(4)
     circuit.append(Gate("mcx", 3, []), [0, 1, 2])
-    backend.validate_circuit(circuit, native=True)
+    serialize_native(target, circuit)
     circuit.append(Gate("mcx", 4, []), [0, 1, 2, 3])
     with pytest.raises(UnsupportedOperationError, match="mcx"):
-        backend.validate_circuit(circuit, native=True)
+        backend.run(circuit)
 
 
 def test_device_snapshot_retains_opaque_native_gates(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -228,7 +261,6 @@ def test_device_snapshot_retains_opaque_native_gates(monkeypatch: pytest.MonkeyP
         assert name in backend.target.operation_names
         assert set(backend.target[name]) == {tuple(sites)}
         circuit.append(Gate(name, len(sites), [0.25] * parameters), sites)
-    backend.validate_circuit(circuit, native=True)
     program = serialize_program(
         circuit, target=TargetEnvironment(target, PayloadSpecification.from_program_format(ProgramFormat.QASM3))
     )
@@ -245,7 +277,7 @@ def test_device_snapshot_retains_opaque_native_gates(monkeypatch: pytest.MonkeyP
     assert "declare void @__quantum__qis__gpi__body(double, ptr)" in qir.payload
     circuit.append(Gate("ms", 2, [0.25] * 3), [1, 0])
     with pytest.raises(UnsupportedOperationError, match="ms"):
-        backend.validate_circuit(circuit, native=True)
+        backend.run(circuit)
 
 
 def test_snapshot_variant_names_preserve_native_names(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -276,7 +308,6 @@ def test_snapshot_variant_names_preserve_native_names(monkeypatch: pytest.Monkey
     circuit.rx(0.8, 1)
     circuit.append(Gate("rx_3", 1, []), [0])
     circuit.append(Gate("zz", 2, []), [0, 1])
-    backend.validate_circuit(circuit, native=True)
     program = serialize_program(
         circuit, target=TargetEnvironment(target, PayloadSpecification.from_program_format(ProgramFormat.QASM3))
     )
@@ -340,7 +371,7 @@ def test_braket_aliases_global_duration_and_native_validation(monkeypatch: pytes
     circuit.sx(0)
     circuit.p(0.3, 0)
     circuit.cx(0, 1)
-    backend.validate_circuit(circuit, native=True)
+    serialize_native(target, circuit)
 
 
 def test_ddsim_target_names_and_native_mcphase() -> None:
@@ -426,10 +457,6 @@ def test_sparse_global_gates_do_not_enumerate_placements(monkeypatch: pytest.Mon
     )
     backend = backend_for_snapshot(monkeypatch, target)
     assert set(backend.target["ccx"]) == {None}
-    circuit = QuantumCircuit(127)
-    circuit.ccx(0, 1, 126)
-    with pytest.raises(UnsupportedOperationError, match="not advertised"):
-        backend.validate_circuit(circuit, native=True)
 
 
 def test_parameter_variant_names_are_local_and_keep_unrestricted_name(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -467,7 +494,7 @@ def test_native_pulse_requires_its_declared_native_name() -> None:
     )
     circuit = QuantumCircuit(1)
     circuit.append(Gate("gpi", 1, [0.25]), [0])
-    with pytest.raises((ValueError, RuntimeError), match="not native"):
+    with pytest.raises(ValueError, match=r"'gpi' with parameters \[0.25\] is not advertised"):
         serialize_program(
             circuit, target=TargetEnvironment(target, PayloadSpecification.from_program_format(ProgramFormat.QASM3))
         )

@@ -908,20 +908,22 @@ payloadForOutput(OutputFormat output) {
 
 [[nodiscard]] static nb::object serializeProgram(const nb::handle program,
                                                  const nb::handle target) {
-  auto native = nb::isinstance<mlir::QCProgram>(program)
-                    ? nb::cast<const mlir::QCProgram&>(program).copy()
-                    : bindings::qiskit::importCircuit(program, true);
-  auto compiled = [&] {
-    if (nb::isinstance<mlir::TargetEnvironment>(target)) {
-      const auto& environment =
-          nb::cast<const mlir::TargetEnvironment&>(target);
-      const nb::gil_scoped_release release;
-      return unwrap(
-          mlir::CompiledProgram::serialize(std::move(native), environment));
-    }
+  std::optional<mlir::TargetEnvironment> snapshot;
+  if (!nb::isinstance<mlir::TargetEnvironment>(target)) {
     const auto device = resolveDevice(target);
     const nb::gil_scoped_release release;
-    return unwrap(mlir::CompiledProgram::serialize(std::move(native), device));
+    snapshot = unwrap(mlir::targetEnvironmentFromDevice(device));
+  }
+  const auto& environment =
+      snapshot ? *snapshot : nb::cast<const mlir::TargetEnvironment&>(target);
+  auto native = nb::isinstance<mlir::QCProgram>(program)
+                    ? nb::cast<const mlir::QCProgram&>(program).copy()
+                    : bindings::qiskit::importCircuit(program, true, false,
+                                                      &environment.target());
+  auto compiled = [&] {
+    const nb::gil_scoped_release release;
+    return unwrap(
+        mlir::CompiledProgram::serialize(std::move(native), environment));
   }();
   return compiledResult(std::move(compiled), program);
 }
@@ -1596,35 +1598,48 @@ Constants use absolute tolerance 1e-15 without angle wrapping.)pb")
                    "The default fidelity, if available.");
 
   m.def(
-      "_native_gate",
+      "_qiskit_gate",
       [](const mlir::CompilerTarget::OperationCapability& capability) {
-        const auto alias = capability.nativeAlias();
-        if (!alias) {
+        const nb::object standard =
+            nb::module_::import_("qiskit.circuit.library")
+                .attr("get_standard_gate_name_mapping")();
+        if (const auto alias = capability.nativeAlias()) {
+          const auto circuit = nb::module_::import_("qiskit.circuit");
+          const auto fixed = capability.fixedParameters();
+          nb::list parameters;
+          for (const auto [index, value] : llvm::enumerate(alias->parameters)) {
+            if (value) {
+              continue;
+            }
+            parameters.append(
+                index < fixed.size() && fixed[index]
+                    ? nb::object(nb::float_(*fixed[index]))
+                    : circuit.attr("Parameter")("p" + std::to_string(index)));
+          }
+          return bindings::qiskit::nativeGate(capability.name().str(), standard,
+                                              parameters);
+        }
+        const auto name = bindings::qiskit::standardGateName(capability);
+        nb::object gate =
+            standard.attr("get")(nb::str(name.data(), name.size()));
+        if (gate.is_none() ||
+            nb::cast<size_t>(gate.attr("num_qubits")) !=
+                capability.arity().value() ||
+            nb::len(nb::object(gate.attr("params"))) !=
+                capability.numParameters()) {
           return nb::object(nb::none());
         }
-        const auto circuit = nb::module_::import_("qiskit.circuit");
-        const auto fixed = capability.fixedParameters();
-        nb::list parameters;
-        for (const auto [index, value] : llvm::enumerate(alias->parameters)) {
-          if (value) {
-            continue;
-          }
-          parameters.append(
-              index < fixed.size() && fixed[index]
-                  ? nb::object(nb::float_(*fixed[index]))
-                  : circuit.attr("Parameter")("p" + std::to_string(index)));
-        }
-        return bindings::qiskit::nativeGate(
-            capability.name().str(),
-            nb::module_::import_("qiskit.circuit.library")
-                .attr("get_standard_gate_name_mapping")(),
-            parameters);
+        return gate;
       },
       "capability"_a,
-      nb::sig("def _native_gate(capability: "
+      nb::sig("def _qiskit_gate(capability: "
               "mqt.core.mlir.CompilerTarget.OperationCapability) "
-              "-> qiskit.circuit.Gate | None"),
-      "Construct the Qiskit definition of a native alias gate, if applicable.");
+              "-> qiskit.circuit.Instruction | None"),
+      R"pb(Return the Qiskit instruction that serialization uses for a capability.
+
+Returns:
+    The standard or native alias instruction with the capability's arity and
+    parameter count, or None if Qiskit has no such instruction.)pb");
 
   nb::enum_<mlir::CompilerTarget::GateKind>(
       compilerTarget, "GateKind", "Recognized native gate capability.")
@@ -3069,7 +3084,9 @@ does not retain hardware placement.)pb");
       R"pb(Serialize an already native circuit without compiling or routing it.
 
 Use this for a circuit that already uses the device's native gates and physical
-sites. The caller must validate those gates and placements. For programs with
+sites. Serialization rejects operations and placements that the target does not
+advertise; for a Qiskit circuit, the error names the operation, its parameters,
+and its device qubits. For programs with
 fixed physical sites, serialization arranges final measurements in site order and
 records how to restore the requested output order. Dynamically allocated programs
 retain their classical outputs. The input remains available after serialization.
@@ -3077,6 +3094,9 @@ retain their classical outputs. The input remains available after serialization.
 Args:
     program: A native Qiskit circuit or QC program with static target sites.
     target: The destination device, registered device ID, or TargetEnvironment.
+
+Raises:
+    ValueError: If the target does not advertise an operation or placement.
 )pb");
 
   m.def("submit_program", PythonInputAdapter<&submitProgram>{inputTypes},

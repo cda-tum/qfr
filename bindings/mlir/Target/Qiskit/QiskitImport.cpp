@@ -67,8 +67,11 @@
 #include "llvm/Support/LogicalResult.h"
 #include "llvm/Support/MathExtras.h"
 #include "llvm/Support/SaveAndRestore.h"
+#include "llvm/Support/raw_ostream.h"
 
 #include <algorithm>
+#include <array>
+#include <charconv>
 #include <cmath>
 #include <complex>
 #include <cstddef>
@@ -105,6 +108,8 @@ using ParameterIdentities = llvm::StringMap<std::optional<std::string>>;
 namespace {
 struct GateImportState {
   bool native = false;
+  /// Device target that native operations must match, if any.
+  const mlir::CompilerTarget* target = nullptr;
   /// Parameter and register names with their input IDs (none for registers).
   ParameterIdentities parameterNames;
   llvm::StringMap<mlir::func::FuncOp> opaqueGates;
@@ -1855,6 +1860,81 @@ static void translateControlFlow(mlir::qc::QCProgramBuilder& builder,
   }
 }
 
+/// Reject a native operation that the target does not advertise on its device
+/// qubits. Barriers, classical assignments and control flow are not checked
+/// here; payload legalization owns control flow.
+static void checkNativeSupport(const mlir::CompilerTarget& target,
+                               const Instruction& instruction,
+                               const llvm::ArrayRef<uint32_t> qubitMap) {
+  llvm::StringRef name = instruction.name;
+  size_t controls = 0;
+  switch (instruction.kind) {
+  case OperationKind::Gate:
+    // Native import keeps CU and CU3 as calls under their own names.
+    if (instruction.standardGate && name != "cu" && name != "cu3") {
+      name = mlir::qc::getStandardGateDescriptor(instruction.standardGate->gate)
+                 .operationSymbol;
+      controls = instruction.standardGate->controls;
+      for (const auto& modifier : instruction.modifiers) {
+        controls += modifier.numControls;
+      }
+    }
+    break;
+  case OperationKind::Measure:
+    name = "measure";
+    break;
+  case OperationKind::Reset:
+    name = "reset";
+    break;
+  case OperationKind::Delay:
+    name = "delay";
+    break;
+  case OperationKind::Unitary:
+    break;
+  default:
+    return;
+  }
+  llvm::SmallVector<mlir::CompilerTarget::SiteId, 4> sites;
+  for (const auto qubit : instruction.qubits) {
+    sites.push_back(qubitMap[qubit]);
+  }
+  // A delay takes its duration as one parameter that matches unrestricted
+  // native delays only.
+  const bool delay = instruction.kind == OperationKind::Delay;
+  llvm::SmallVector<std::optional<double>, 4> values(delay ? 1 : 0);
+  for (const auto& parameter : instruction.parameters) {
+    const auto* number = parameter.getNumber();
+    values.push_back(number != nullptr ? std::optional{number->value}
+                                       : std::nullopt);
+  }
+  if (target.nativeOperationsKind() ==
+          mlir::CompilerTarget::NativeOperations::Kind::Unrestricted ||
+      target.findOperation(name, sites.size(), values, sites, controls)
+              .capability != nullptr) {
+    return;
+  }
+  std::string message;
+  llvm::raw_string_ostream os(message);
+  os << "Operation '" << instruction.name << "' with parameters [";
+  llvm::interleaveComma(
+      llvm::ArrayRef(values).drop_front(delay ? 1 : 0), os,
+      [&](const auto value) {
+        if (value) {
+          // Print the shortest round-trip form, as Python does.
+          std::array<char, 32> buffer{};
+          const auto result = std::to_chars(
+              buffer.data(), buffer.data() + buffer.size(), *value);
+          os << llvm::StringRef(buffer.data(), result.ptr - buffer.data());
+        } else {
+          os << "unbound";
+        }
+      });
+  os << "] is not advertised on native device qubits (";
+  llvm::interleaveComma(sites, os);
+  os << ").";
+  throw UnsupportedNativeOperation(message);
+}
+
 void translateCircuit(mlir::qc::QCProgramBuilder& builder,
                       const CircuitReader& circuit,
                       const llvm::ArrayRef<uint32_t> qubitMap,
@@ -2049,6 +2129,9 @@ void translateCircuit(mlir::qc::QCProgramBuilder& builder,
     }
     auto instruction = circuit.instruction(index, gateState.native);
     validateInstruction(circuit, instruction, gateDefinition, gateState.native);
+    if (gateState.target != nullptr) {
+      checkNativeSupport(*gateState.target, instruction, qubitMap);
+    }
     if (gateState.native && instruction.kind == OperationKind::Gate &&
         !instruction.qubits.empty()) {
       // Keep the distinct native CU/CU3 signatures instead of decomposing them.
@@ -2805,7 +2888,8 @@ static void validateGeneratedControlFlow(mlir::Operation* operation,
 }
 
 mlir::QCProgram importCircuit(const nb::handle circuit, const bool native,
-                              const bool ignoreLayout) {
+                              const bool ignoreLayout,
+                              const mlir::CompilerTarget* target) {
   auto translation = selectTranslation();
   auto view = translation->openCircuit(circuit);
   const auto freeParameters = view->parameters();
@@ -2941,6 +3025,7 @@ mlir::QCProgram importCircuit(const nb::handle circuit, const bool native,
   ImportedVariables variables;
   GateImportState gateState;
   gateState.native = native;
+  gateState.target = native ? target : nullptr;
   gateState.parameterNames = std::move(parameterNames);
   gateState.functionNames.insert(function.getName());
   translateCircuit(builder, *view, qubitMap, clbitMap, qubitMap, clbitMap,

@@ -5319,13 +5319,13 @@ def test_serialize_native_delays(program_format: ProgramFormat) -> None:
     assert program.result_width == 2
     assert program.result_layout is None
     circuit.delay(1, 0)
-    with pytest.raises((RuntimeError, ValueError), match="cannot be emitted as native"):
+    with pytest.raises(ValueError, match=r"'delay' with parameters \[\] is not advertised .* qubits \(0\)\."):
         serialize_program(circuit, target=environment)
 
 
 @pytest.mark.parametrize("program_format", [ProgramFormat.QPY, ProgramFormat.QASM3])
 def test_serialization_rejects_unsupported_native_placement(program_format: ProgramFormat) -> None:
-    """Native exporters enforce the ordered sites of a controlled gate."""
+    """Serialization enforces the ordered sites of a controlled gate."""
     target = CompilerTarget(
         "directed",
         [CompilerTarget.Site(0), CompilerTarget.Site(1)],
@@ -5340,7 +5340,7 @@ def test_serialization_rejects_unsupported_native_placement(program_format: Prog
     assert serialize_program(forward, target=environment).payload
     reverse = QuantumCircuit(2)
     reverse.cx(1, 0)
-    with pytest.raises((ValueError, RuntimeError), match="target operation cannot be emitted as native"):
+    with pytest.raises(ValueError, match=r"'cx' with parameters \[\] is not advertised .* qubits \(1, 0\)"):
         serialize_program(reverse, target=environment)
 
 

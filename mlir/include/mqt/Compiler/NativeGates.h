@@ -104,6 +104,8 @@ nativeGateAlias(llvm::StringRef name) {
 /// Return the compiler operation name of a reported target operation name.
 ///
 /// Names are trimmed and lowercased; native aliases keep their own name.
+/// `cu3` is the three-parameter `cu`, a controlled U gate without a control
+/// phase.
 [[nodiscard]] inline std::string canonicalOperationName(llvm::StringRef name) {
   const auto canonical = name.trim().lower();
   return llvm::StringSwitch<std::string>(canonical)
@@ -113,6 +115,7 @@ nativeGateAlias(llvm::StringRef name) {
       .Case("u3", "u")
       .Case("cnot", "cx")
       .Cases({"cphase", "cphaseshift"}, "cp")
+      .Case("cu3", "cu")
       .Case("cv", "csx")
       .Case("global_phase", "gphase")
       .Case("mcphase", "mcp")
@@ -126,6 +129,14 @@ nativeGateAlias(llvm::StringRef name) {
       .Case("zz", "rzz")
       .Case("ccnot", "ccx")
       .Default(canonical);
+}
+
+/// Return the conventional gate name of a canonical operation name.
+///
+/// OpenQASM 2 and Qiskit name the three-parameter `cu` `cu3`.
+[[nodiscard]] inline llvm::StringRef
+conventionalGateName(llvm::StringRef canonicalName, size_t numParameters) {
+  return canonicalName == "cu" && numParameters == 3 ? "cu3" : canonicalName;
 }
 
 } // namespace mlir

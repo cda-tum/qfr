@@ -692,8 +692,13 @@ class CompilerTarget:
                 unrestricted support.
         """
 
-def _native_gate(capability: CompilerTarget.OperationCapability) -> qiskit.circuit.Gate | None:
-    """Construct the Qiskit definition of a native alias gate, if applicable."""
+def _qiskit_gate(capability: CompilerTarget.OperationCapability) -> qiskit.circuit.Instruction | None:
+    """Return the Qiskit instruction that serialization uses for a capability.
+
+    Returns:
+        The standard or native alias instruction with the capability's arity and
+        parameter count, or None if Qiskit has no such instruction.
+    """
 
 class TargetEnvironment(Generic[_TargetResultT_co]):
     """A compiler target paired with an execution format and its restrictions.
@@ -2052,7 +2057,9 @@ def serialize_program(
     """Serialize an already native circuit without compiling or routing it.
 
     Use this for a circuit that already uses the device's native gates and physical
-    sites. The caller must validate those gates and placements. For programs with
+    sites. Serialization rejects operations and placements that the target does not
+    advertise; for a Qiskit circuit, the error names the operation, its parameters,
+    and its device qubits. For programs with
     fixed physical sites, serialization arranges final measurements in site order and
     records how to restore the requested output order. Dynamically allocated programs
     retain their classical outputs. The input remains available after serialization.
@@ -2060,6 +2067,9 @@ def serialize_program(
     Args:
         program: A native Qiskit circuit or QC program with static target sites.
         target: The destination device, registered device ID, or TargetEnvironment.
+
+    Raises:
+        ValueError: If the target does not advertise an operation or placement.
     """
 
 def submit_program(

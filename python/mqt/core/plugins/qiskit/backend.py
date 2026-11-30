@@ -16,6 +16,7 @@ from __future__ import annotations
 __lazy_modules__ = {
     "mqt.core.mlir",
     "mqt.core.mlir._qdmi",
+    "mqt.core.mlir._qiskit",
     "mqt.core.plugins.qiskit.exceptions",
     "mqt.core.plugins.qiskit.job",
     "mqt.core.qdmi",
@@ -34,7 +35,6 @@ from qiskit.circuit import (
     Barrier,
     BreakLoopOp,
     ContinueLoopOp,
-    ControlFlowOp,
     ControlledGate,
     ForLoopOp,
     Gate,
@@ -58,11 +58,12 @@ from mqt.core.mlir import (
     CompiledProgram,
     CompilerTarget,
     ProgramCapability,
-    _native_gate,
+    _qiskit_gate,
     compile_program,
     serialize_program,
 )
 from mqt.core.mlir._qdmi import Context
+from mqt.core.mlir._qiskit import UnsupportedNativeOperationError
 from mqt.core.plugins.qiskit.exceptions import (
     CircuitValidationError,
     TranslationError,
@@ -285,18 +286,16 @@ class QDMIBackend(BackendV2):
             raise UnsupportedDeviceError(msg)
         self._native_width = max_site_id + 1
         width = self._native_width
-        self._placeable_sites: set[int] | None = None
+        placeable_sites: set[int] | None = None
         if len(placeable) < width:
-            self._placeable_sites = set(placeable)
+            placeable_sites = set(placeable)
             width = max(placeable) + 1
         target = Target(description=f"QDMI device: {self.name}", num_qubits=width)
-        standard: dict[str, Instruction | type[Instruction]] = get_standard_gate_name_mapping()
-        standard.update({"gphase": standard["global_phase"], "mcx": MCXGate, "mcp": MCPhaseGate})
+        standard = get_standard_gate_name_mapping()
         variants: dict[
             tuple[str, int | None, int, tuple[float | None, ...], tuple[tuple[float, float] | None, ...]],
             tuple[Instruction | type[Instruction], dict[tuple[int, ...] | None, InstructionProperties], str],
         ] = {}
-        self._operation_names: dict[str, str] = {}
         reserved_names = {operation.canonical_name for operation in snapshot.operations}
         used_names: set[str] = set()
         projections: list[tuple[CompilerTarget.OperationCapability, Instruction | type[Instruction], str]] = []
@@ -304,25 +303,18 @@ class QDMIBackend(BackendV2):
             name = capability.canonical_name
             if name == "barrier":
                 continue
-            gate = standard.get(name)
             variadic = capability.arity.kind == CompilerTarget.OperationArityKind.VARIADIC
-            if gate is None or (isinstance(gate, type) and not variadic):
-                if variadic:
+            gate: Instruction | type[Instruction] | None = _qiskit_gate(capability)
+            if gate is None and variadic:
+                gate = {"mcx": MCXGate, "mcp": MCPhaseGate}.get(name)
+                if gate is None:
                     msg = f"Qiskit cannot represent variadic native operation {capability.name!r}."
                     raise UnsupportedOperationError(msg)
-                gate = None
-            elif not isinstance(gate, type) and (
-                gate.num_qubits != capability.arity.value or len(gate.params) != capability.num_parameters
-            ):
-                gate = None
-            if gate is None:
+            elif gate is None:
                 gate = Gate(
                     name, capability.arity.value, [Parameter(f"p{i}") for i in range(capability.num_parameters)]
                 )
-            if (native_gate := _native_gate(capability)) is not None:
-                gate = native_gate
-            name = ("mcphase" if name == "mcp" else name) if isinstance(gate, type) else gate.name
-            self._operation_names[capability.name] = name
+            name = ("mcphase" if gate is MCPhaseGate else name) if isinstance(gate, type) else gate.name
             projections.append((capability, gate, name))
             if variadic and not isinstance(gate, type):
                 projections.extend(
@@ -383,7 +375,7 @@ class QDMIBackend(BackendV2):
                 loci = [
                     (tuple(item.sites), item.duration, item.fidelity)
                     for item in placements
-                    if self._placeable_sites is None or self._placeable_sites.issuperset(item.sites)
+                    if placeable_sites is None or placeable_sites.issuperset(item.sites)
                 ]
             else:
                 loci = [(None, None, None)]
@@ -425,20 +417,11 @@ class QDMIBackend(BackendV2):
         if timed_sites := snapshot.sites_with_coherence_times:
             properties = [QubitProperties()] * width
             for site in timed_sites:
-                if self._placeable_sites is None or site.id in self._placeable_sites:
+                if placeable_sites is None or site.id in placeable_sites:
                     properties[site.id] = QubitProperties(
                         t1=self._duration_seconds(site.t1), t2=self._duration_seconds(site.t2)
                     )
             target.qubit_properties = properties
-        self._target_names: dict[str, list[str]] = {}
-        self._target_classes: list[tuple[type[Instruction], str]] = []
-        for name in target.operation_names:
-            operation = target.operation_from_name(name)
-            if isinstance(operation, type):
-                self._target_classes.append((operation, name))
-                self._target_names.setdefault(name, []).append(name)
-            else:
-                self._target_names.setdefault(operation.name, []).append(name)
         return target
 
     def _duration_seconds(self, duration: int | None) -> float | None:
@@ -465,57 +448,6 @@ class QDMIBackend(BackendV2):
         if self._environment.target.connectivity_kind == CompilerTarget.ConnectivityKind.ALL_TO_ALL:
             return None
         return super().coupling_map
-
-    def validate_circuit(self, circuit: QuantumCircuit, *, native: bool = False) -> None:
-        """Check operations and native placements against the snapshot target.
-
-        Args:
-            circuit: Native or unmapped circuit to check.
-            native: Also check physical sites and parameter values.
-
-        Raises:
-            CircuitValidationError: If the circuit exceeds the device width.
-            UnsupportedOperationError: If an instruction is not supported.
-        """
-        if native and circuit.num_qubits > self._native_width:
-            msg = (
-                f"Circuit has {circuit.num_qubits} qubits, "
-                f"but the native device has {self._native_width} addressable positions."
-            )
-            raise CircuitValidationError(msg)
-        pending = [(circuit, tuple(range(circuit.num_qubits)))]
-        while pending:
-            block, indices = pending.pop()
-            for instruction in block.data:
-                operation = instruction.operation
-                if operation.name == "barrier":
-                    continue
-                qargs = tuple(indices[block.find_bit(bit).index] for bit in instruction.qubits)
-                if isinstance(operation, ControlFlowOp):
-                    if operation.name not in self._target.operation_names:
-                        msg = f"Unsupported control flow operation: '{operation.name}'"
-                        raise UnsupportedOperationError(msg)
-                    pending.extend((body, qargs) for body in reversed(operation.blocks))
-                    continue
-                operation_name = self._operation_names.get(operation.name, operation.name)
-                names = self._target_names.get(operation_name)
-                if names is None:
-                    names = [name for gate, name in self._target_classes if isinstance(operation, gate)]
-                supported = (
-                    not native or self._placeable_sites is None or self._placeable_sites.issuperset(qargs)
-                ) and any(
-                    self._target.instruction_supported(
-                        name, **({"qargs": qargs, "parameters": operation.params} if native else {})
-                    )
-                    for name in names
-                )
-                if not supported:
-                    msg = (
-                        f"Operation '{operation.name}' with parameters {operation.params} "
-                        f"is not advertised on native device qubits {qargs}."
-                    )
-                    msg += " Use backend.compile to compile and place logical circuits."
-                    raise UnsupportedOperationError(msg)
 
     def _preprocess_circuit(self, circuit: QuantumCircuit) -> QuantumCircuit:  # ruff:ignore[no-self-use]
         """Rewrite a bound circuit before validation and conversion.
@@ -607,7 +539,7 @@ class QDMIBackend(BackendV2):
             >>> qc2.ry(theta, 0)
             >>> qc2.measure_all()
             >>> job = backend.run([qc1, qc2], parameter_values=[{theta: 0.5}, {theta: 1.5}])
-        """  # ruff:ignore[docstring-extraneous-exception] The validation helper raises operation errors.
+        """  # ruff:ignore[docstring-extraneous-exception] Job submission raises JobSubmissionError.
         self.last_job = None
         circuits = [run_input] if isinstance(run_input, (QuantumCircuit, CompiledProgram)) else run_input
 
@@ -682,10 +614,17 @@ class QDMIBackend(BackendV2):
                 raise CircuitValidationError(msg)
 
             bound_circuit = self._preprocess_circuit(bound_circuit)
-            self.validate_circuit(bound_circuit, native=True)
-
+            if bound_circuit.num_qubits > self._native_width:
+                msg = (
+                    f"Circuit has {bound_circuit.num_qubits} qubits, "
+                    f"but the native device has {self._native_width} addressable positions."
+                )
+                raise CircuitValidationError(msg)
             try:
                 prepared_programs.append(serialize_program(bound_circuit, target=self._environment))
+            except UnsupportedNativeOperationError as exc:
+                msg = f"{exc} Use backend.compile to compile and place logical circuits."
+                raise UnsupportedOperationError(msg) from exc
             except Exception as exc:
                 msg = f"Failed to serialize circuit {idx}: {exc}"
                 raise TranslationError(msg) from exc
