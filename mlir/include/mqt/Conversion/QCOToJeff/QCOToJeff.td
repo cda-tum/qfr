@@ -28,8 +28,7 @@ def QCOToJeff : Pass<"qco-to-jeff", "mlir::ModuleOp"> {
     signed i32. Mutable array arguments in helpers remain unsupported.
 
     Each static qubit uses a `jeff.qubit_alloc` with its site ID stored as
-    decimal text in `mqt.static_site` metadata. Export discards `mqt.layout`,
-    including the routing permutation.
+    decimal text in `mqt.static_site` metadata. Module `mqt.layout` metadata preserves placement and routing.
   }];
 
   let dependentDialects = ["mlir::func::FuncDialect", "mlir::jeff::JeffDialect",

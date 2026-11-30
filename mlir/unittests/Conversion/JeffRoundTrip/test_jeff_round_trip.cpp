@@ -410,6 +410,47 @@ TEST_F(JeffRoundTripTest, PreservesPhysicalGateSites) {
   EXPECT_EQ(hSite.getIndex(), 5U);
 }
 
+TEST_F(JeffRoundTripTest, ReadsExternalLayoutMetadata) {
+  auto program = parseSourceString<ModuleOp>(R"mlir(
+    module { func.func @main() attributes {mqt.entry_point} { return } }
+  )mlir",
+                                             context.get());
+  ASSERT_TRUE(program);
+  ASSERT_TRUE(succeeded(convertQCOToJeff(*program)));
+  OpBuilder builder(context.get());
+  auto textEntry = [&](StringRef name, StringRef text) {
+    auto payload = mlir::jeff::serializeTextMetadata(program->getLoc(), text);
+    return builder.getDictionaryAttr({
+        builder.getNamedAttr("name", builder.getStringAttr(name)),
+        builder.getNamedAttr("value", *payload),
+    });
+  };
+  auto foreign = textEntry("example.annotation", "preserve me");
+  auto layout = textEntry("mqt.layout", R"({"initial":[0],"input_count":1})");
+  auto invalid = textEntry("mqt.layout", R"({"initial":[1],"input_count":1})");
+  for (auto entries : {
+           builder.getArrayAttr({layout, layout}),
+           builder.getArrayAttr({invalid}),
+       }) {
+    auto copy = OwningOpRef<ModuleOp>(program->clone());
+    ASSERT_TRUE(
+        succeeded(mlir::jeff::setMetadata(copy->getOperation(), entries)));
+    EXPECT_TRUE(failed(convertJeffToQCO(*copy)));
+  }
+  ASSERT_TRUE(succeeded(mlir::jeff::setMetadata(
+      program->getOperation(), builder.getArrayAttr({layout, foreign}))));
+  ASSERT_TRUE(succeeded(convertJeffToQCO(*program)));
+  auto attr = (*program)->getAttrOfType<DictionaryAttr>("mqt.layout");
+  ASSERT_TRUE(attr);
+  EXPECT_EQ(attr.get("initial"), builder.getDenseI64ArrayAttr({0}));
+  EXPECT_EQ(attr.get("input_count"), builder.getI64IntegerAttr(1));
+  EXPECT_FALSE(attr.get("routing"));
+  EXPECT_FALSE(attr.get("sites"));
+  auto remaining = mlir::jeff::getMetadata(program->getOperation());
+  ASSERT_TRUE(succeeded(remaining));
+  EXPECT_EQ(*remaining, builder.getArrayAttr({foreign}));
+}
+
 TEST(JeffRoundTripRegressionTest, PreservesOpenQASMArrayStorage) {
   for (const auto* body : {
            R"qasm(array[int, 4] a = {1, 2, 3, 4};

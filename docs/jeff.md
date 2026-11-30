@@ -177,8 +177,16 @@ possible extension. The conversion currently supports:
   identities or parameter-vector grouping.
 - Each static qubit uses a `jeff.qubit_alloc` with its site ID stored as decimal
   text in `mqt.static_site` metadata. Readers that ignore the tag allocate
-  ordinary qubits. Export discards `mqt.layout`, including the routing
-  permutation.
+  ordinary qubits.
+- Direct exchange and device-targeted export preserve qubit layout metadata. The
+  module metadata key `mqt.layout` carries Cap’n Proto Text containing a JSON
+  object. For example,
+  `{"initial":[1,0],"input_count":1,"routing":[1,0],"sites":[3,9]}` places input
+  qubit 0 initially at site 9 and finally at site 3. `initial` and optional
+  `routing` are permutations of device positions. Optional `sites` lists site
+  IDs in position order. `input_count` excludes workspace qubits. All integers
+  are nonnegative signed 64-bit values. Untargeted optimization can invalidate
+  an input layout.
 
 The following limits affect interchange:
 

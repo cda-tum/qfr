@@ -69,6 +69,8 @@
 #include "llvm/ADT/STLExtras.h"
 #include "llvm/ADT/SmallVector.h"
 #include "llvm/ADT/StringSwitch.h"
+#include "llvm/Support/JSON.h"
+#include "llvm/Support/raw_ostream.h"
 
 #include <cassert>
 #include <cstddef>
@@ -123,9 +125,62 @@ createTextMetadata(Location loc, StringRef name, StringRef text) {
   });
 }
 
+/// Preserve unrelated metadata when replacing a named text entry.
+template <typename Owner>
+static LogicalResult setTextMetadata(Owner owner, Location loc, StringRef key,
+                                     StringRef text) {
+  auto existing = jeff::getMetadata(owner);
+  if (failed(existing)) {
+    return failure();
+  }
+  auto replacement = createTextMetadata(loc, key, text);
+  if (failed(replacement)) {
+    return failure();
+  }
+  SmallVector<Attribute> entries;
+  if (*existing) {
+    llvm::copy_if(*existing, std::back_inserter(entries), [&](Attribute entry) {
+      return cast<DictionaryAttr>(entry).getAs<StringAttr>("name").getValue() !=
+             key;
+    });
+  }
+  entries.push_back(*replacement);
+  return jeff::setMetadata(owner, ArrayAttr::get(loc.getContext(), entries));
+}
+
+/// Store the module layout as JSON in a Cap'n Proto Text payload.
+static LogicalResult serializeLayout(ModuleOp moduleOp) {
+  auto attr = moduleOp->getAttr(mqt::kLayoutAttr);
+  if (!attr) {
+    return success();
+  }
+  auto layout =
+      mqt::QubitLayout::fromAttr(attr, [&] { return moduleOp.emitError(); });
+  if (failed(layout)) {
+    return failure();
+  }
+  llvm::json::Object object{
+      {"initial", layout->initial},
+      {"input_count", layout->inputCount},
+  };
+  if (layout->routing) {
+    object["routing"] = *layout->routing;
+  }
+  if (layout->sites) {
+    object["sites"] = *layout->sites;
+  }
+  std::string text;
+  llvm::raw_string_ostream(text) << llvm::json::Value(std::move(object));
+  if (failed(setTextMetadata(moduleOp.getOperation(), moduleOp.getLoc(),
+                             mqt::kLayoutAttr, text))) {
+    return failure();
+  }
+  moduleOp->removeAttr(mqt::kLayoutAttr);
+  return success();
+}
+
 /// Encode input names as jeff text metadata.
 static LogicalResult serializeInputNames(func::FuncOp function) {
-  auto* context = function.getContext();
   const auto key = mqt::MQTDialect::InputNameAttrHelper::getNameStr();
   for (auto argument : function.getArguments()) {
     auto name =
@@ -133,27 +188,8 @@ static LogicalResult serializeInputNames(func::FuncOp function) {
     if (!name) {
       continue;
     }
-    auto existing = jeff::getMetadata(argument);
-    if (failed(existing)) {
-      return failure();
-    }
-    auto nameEntry =
-        createTextMetadata(argument.getLoc(), key, name.getValue());
-    if (failed(nameEntry)) {
-      return failure();
-    }
-    SmallVector<Attribute> metadata;
-    if (*existing) {
-      for (auto entry : *existing) {
-        if (cast<DictionaryAttr>(entry).getAs<StringAttr>("name").getValue() !=
-            key) {
-          metadata.push_back(entry);
-        }
-      }
-    }
-    metadata.push_back(*nameEntry);
-    if (failed(
-            jeff::setMetadata(argument, ArrayAttr::get(context, metadata)))) {
+    if (failed(setTextMetadata(argument, argument.getLoc(), key,
+                               name.getValue()))) {
       return failure();
     }
   }
@@ -2197,8 +2233,10 @@ protected:
   void runOnOperation() override {
     MLIRContext* context = &getContext();
     auto moduleOp = getOperation();
-    // `jeff` has no qubit layout metadata.
-    moduleOp->removeAttr(mqt::kLayoutAttr);
+    if (failed(serializeLayout(moduleOp))) {
+      signalPassFailure();
+      return;
+    }
     const auto modifiers = moduleOp.walk([](Operation* op) {
       if (!isa<CtrlOp, InvOp, PowOp>(op)) {
         return WalkResult::advance();
