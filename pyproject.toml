@@ -357,13 +357,7 @@ docstring-code-format = true
 "test/python/**" = [ "INP001", "PLC0415", "T20", "TID252" ]
 "docs/**" = [ "INP001", "T20" ]
 "noxfile.py" = [ "PLC0415", "T20", "TID251" ]
-"mlir/unittests/**/*.py" = [ "INP001", "T201" ]
 "*.pyi" = [ "D301", "D418", "E501", "PYI011", "PYI021" ]
-"*.ipynb" = [
-  "D",    # pydocstyle
-  "E402", # Allow imports to appear anywhere in Jupyter notebooks
-  "I002", # Allow missing `from __future__ import annotations` import
-]
 
 [tool.ruff.lint.flake8-tidy-imports]
 ban-relative-imports = "all"
@@ -432,7 +426,6 @@ MemCpyOptPass = "MemCpyOptPass"
 
 [tool.typos.default.extend-words]
 wille = "wille"
-anc = "anc"
 braket = "braket"
 mch = "mch"
 ket = "ket"
@@ -444,7 +437,6 @@ olt = "olt"
 [tool.ty.src]
 exclude = [
   "docs/**",
-  "mlir/**",
 ]
 
 [tool.ty.terminal]
