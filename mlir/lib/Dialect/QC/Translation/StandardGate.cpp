@@ -107,15 +107,6 @@ std::string controlledGateName(const llvm::StringRef base,
   if (base == "u" && numControls == 1) {
     return "cu3";
   }
-  if (base == "p" && numControls >= 2) {
-    return "mcp";
-  }
-  if (base == "x" && numControls >= 3) {
-    return "mcx";
-  }
-  if (base == "sx" && numControls == 3) {
-    return "c3sx";
-  }
   if (numControls != 1 && numControls != 2) {
     return {};
   }

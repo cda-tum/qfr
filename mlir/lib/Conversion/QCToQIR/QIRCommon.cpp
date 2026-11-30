@@ -361,14 +361,7 @@ LoweringState::nativeOperation(StringRef name, ValueRange qubits,
       sites.size() == qubits.size()
           ? std::optional<ArrayRef<CompilerTarget::SiteId>>(sites)
           : std::nullopt,
-      numControls, [&](const CompilerTarget::OperationCapability& capability) {
-        // A variadic QIR call takes the control array on the base gate's __ctl
-        // specialization. Named __body calls have a fixed scalar signature.
-        return numControls == 0 ||
-               capability.arity().kind() ==
-                   CompilerTarget::OperationCapability::Arity::Kind::Fixed ||
-               capability.canonicalName() == name;
-      });
+      numControls);
 }
 
 LogicalResult LoweringState::nameNativeCall(LLVM::CallOp call, StringRef name,

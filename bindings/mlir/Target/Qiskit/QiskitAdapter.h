@@ -2538,11 +2538,7 @@ public:
           named != nullptr && named->translation == mapping) {
         gate = named;
       }
-      // Qiskit constructs a multi-controlled phase or X from the control count.
-      if (capability->canonicalName() != "mcp" &&
-          capability->canonicalName() != "mcx") {
-        nativeName = capability->name().str();
-      }
+      nativeName = capability->name().str();
       alias = capability->nativeAlias();
     }
     const auto extraControls = gate == nullptr ? mapping.controls : 0;

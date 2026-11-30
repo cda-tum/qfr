@@ -18,7 +18,7 @@ import numpy as np
 import pytest
 from qiskit import qpy, transpile
 from qiskit.circuit import AnnotatedOperation, ControlModifier, Gate, QuantumCircuit
-from qiskit.circuit.library import CU3Gate, CXGate, MCPhaseGate, MCXGate, U1Gate
+from qiskit.circuit.library import CU3Gate, CXGate, U1Gate
 from qiskit.quantum_info import Operator
 
 from mqt.core.mlir import (
@@ -353,32 +353,6 @@ def test_ddsim_native_cu3_preserves_control_phase() -> None:
     circuit.h(0)
     circuit.measure(0, 0)
     assert backend.run(circuit, shots=16).result().get_counts() == {"0": 16}
-
-
-@pytest.mark.parametrize("family", ["mcx", "mcp"])
-def test_qpy_named_variadic_controls(monkeypatch: pytest.MonkeyPatch, family: str) -> None:
-    """Serialize the projected multi-control family without a generic base gate."""
-    capability = CompilerTarget.OperationCapability
-    target = CompilerTarget(
-        4,
-        connectivity=CompilerTarget.Connectivity.all_to_all(),
-        native_operations=CompilerTarget.NativeOperations([
-            capability(family, CompilerTarget.OperationArity.variadic(4), int(family == "mcp")),
-            capability("h", 1, 0),
-            capability("measure", 1, 0),
-        ]),
-    )
-    backend = backend_for_snapshot(monkeypatch, target)
-    gate = MCXGate(3) if family == "mcx" else MCPhaseGate(0.3, 3)
-    assert backend.target.operation_from_name(gate.name) is gate.base_class
-    environment = TargetEnvironment(target, PayloadSpecification.from_program_format(ProgramFormat.QPY))
-    circuit = QuantumCircuit(4)
-    circuit.append(gate, [1, 2, 3, 0])
-    program = serialize_program(circuit, target=environment)
-    assert isinstance(program.payload, bytes)
-    (restored,) = qpy.load(BytesIO(program.payload))
-    assert restored.count_ops() == {gate.name: 1}
-    np.testing.assert_allclose(Operator(restored).data, Operator(circuit).data, atol=1e-12)
 
 
 @pytest.mark.parametrize(

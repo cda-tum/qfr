@@ -114,10 +114,6 @@ def _target_instructions(
     variadic = capability.arity.kind == CompilerTarget.OperationArityKind.VARIADIC
     if gate is None:
         if variadic:
-            if name == "mcx":
-                yield "mcx", MCXGate
-            elif name == "mcp":
-                yield "mcphase", MCPhaseGate
             return
         gate = Gate(name, capability.arity.value, [Parameter(f"p{i}") for i in range(capability.num_parameters)])
     yield gate.name, gate

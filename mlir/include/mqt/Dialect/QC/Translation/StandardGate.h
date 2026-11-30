@@ -66,8 +66,8 @@ lookupStandardGateByOperationSymbol(llvm::StringRef symbol);
 
 /// Return the canonical name of `base` with `numControls` added controls.
 ///
-/// Use conventional names such as `cx`, `cu3` and `mcx`. Return an empty
-/// string when no named control family is available.
+/// Use one `c` per control, for example `cx` and `ccx`, and `cu3` for a
+/// controlled U. Return an empty string for more than two controls.
 [[nodiscard]] std::string controlledGateName(llvm::StringRef base,
                                              size_t numControls);
 
