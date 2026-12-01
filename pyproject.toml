@@ -458,6 +458,7 @@ possibly-unresolved-reference = "error"
 redundant-condition-strict = "error"
 truthiness-test-of-none-union = "error"
 unsound-assignment = "error"
+unsound-return = "error"
 unsound-yield = "error"
 unsupported-dynamic-base = "error"
 

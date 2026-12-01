@@ -1483,7 +1483,9 @@ def test_compile_program_sequence_qiskit_target_snapshot() -> None:
         def target(self) -> Target:
             self.target_reads += 1
             pending.clear()
-            return super().target
+            target = super().target
+            assert isinstance(target, Target)
+            return target
 
     backend = Backend(2, basis_gates=["u", "cx"], seed=1)
     backend.target_reads = 0

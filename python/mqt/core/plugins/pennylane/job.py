@@ -147,7 +147,7 @@ class PennyLaneJob:
         return measured[0] if len(measured) == 1 else tuple(measured)
 
     @staticmethod
-    def _counts(measurement: CountsMP, wires: Wires, counts: dict[str, int]) -> dict[object, int | np.int64]:
+    def _counts(measurement: CountsMP, wires: Wires, counts: dict[str, int]) -> object:
         # PennyLane needs explicit wires to include unobserved outcomes.
         processor = measurement if measurement.wires else CountsMP(wires=wires, all_outcomes=measurement.all_outcomes)
         return processor.process_counts(counts, wires)

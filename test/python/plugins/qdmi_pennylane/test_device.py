@@ -43,7 +43,7 @@ def ddsim_device() -> partial[QDMIDevice]:
     """
     from mqt.core.plugins.pennylane import QDMIDevice
 
-    return partial(QDMIDevice, "mqt.ddsim.default", session_parameters={"custom1": "16"})
+    return partial[QDMIDevice](QDMIDevice, "mqt.ddsim.default", session_parameters={"custom1": "16"})
 
 
 @pytest.mark.parametrize("installed", ["0.14.1", "0.15.0rc1", "1.0.0rc1", "1.0.0"])

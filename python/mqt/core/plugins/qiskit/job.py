@@ -28,7 +28,7 @@ from typing import TYPE_CHECKING, Any
 
 from qiskit.providers import JobError, JobStatus, JobV1
 from qiskit.result import Result
-from qiskit.result.models import ExperimentResult
+from qiskit.result.models import ExperimentResult, ExperimentResultData
 
 from mqt.core.mlir._qiskit import ResultDecodingError, readout
 from mqt.core.plugins.qdmi_batch import Batch, BatchEntry, FailureStage
@@ -248,12 +248,7 @@ class QDMIJob(JobV1):
             if self._memory:
                 exc.add_note("memory=True and BackendSamplerV2 require valid QDMI SHOTS results.")
             raise
-        return ExperimentResult.from_dict({
-            "success": True,
-            "shots": self._shots,
-            "data": data,
-            "header": header,
-        })
+        return ExperimentResult(shots=self._shots, success=True, data=ExperimentResultData(**data), header=header)
 
     def status(self) -> JobStatus:
         """Get the status of the job.

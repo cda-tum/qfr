@@ -95,6 +95,8 @@ class QDMIBackend(BackendV2):
         >>> backend = QDMIBackend.from_device_id("mqt.ddsim.default")
     """
 
+    _options: Options
+
     def __init__(
         self,
         device: QDMIDevice,
@@ -259,7 +261,7 @@ class QDMIBackend(BackendV2):
         """Explicit coupling constraints, without expanding all-to-all devices."""
         if self._environment.target.connectivity_kind == CompilerTarget.ConnectivityKind.ALL_TO_ALL:
             return None
-        return super().coupling_map
+        return cast("CouplingMap | None", super().coupling_map)
 
     def _preprocess_circuit(self, circuit: QuantumCircuit) -> QuantumCircuit:  # ruff:ignore[no-self-use]
         """Rewrite a bound circuit before validation and conversion.

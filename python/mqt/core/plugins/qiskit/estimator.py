@@ -100,7 +100,7 @@ class DDEstimator(BaseEstimatorV2):
             if not np.all(np.isfinite(pub.parameter_values.as_array())):
                 msg = "parameter values must be finite"
                 raise ValueError(msg)
-        job = PrimitiveJob(self._run, coerced_pubs)
+        job: PrimitiveJob[PrimitiveResult[PubResult]] = PrimitiveJob(self._run, coerced_pubs)
         job._submit()  # ruff: ignore[private-member-access] -- Qiskit's PrimitiveJob exposes submission only through this method.
         return job
 
