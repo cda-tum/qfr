@@ -11,12 +11,14 @@ build-backend = "scikit_build_core.build"
 requires = [
   "nanobind~=3.1.0",
   "scikit-build-core>=1.1",
-  "vcs-versioning>=2.3",
 ]
 
 
 [project]
 name = "mqt-core"
+version = "4.3.0.dev0"
+import-names = [ "mqt.core" ]
+import-namespaces = [ "mqt" ]
 description = "The Backbone of the Munich Quantum Toolkit"
 readme = "README.md"
 keywords = [
@@ -57,7 +59,6 @@ classifiers = [
   "Topic :: Software Development :: Compilers",
   "Typing :: Typed",
 ]
-dynamic = [ "import-names", "import-namespaces", "version" ]
 dependencies = [
   "nanobind-backend>=1",
 ]
@@ -128,7 +129,8 @@ mqt-core = "mqt.core.__main__:main"
 dev = [
   { include-group = "build" },
   { include-group = "test" },
-  "nox>=2025.11.12",
+  "mqt-nox~=1.0.2",
+  "nox>=2026.10.20",
 ]
 test = [
   { include-group = "test-base" },
@@ -155,7 +157,6 @@ build = [
   "cmake>=4.4.1",
   "nanobind~=3.1.0",
   "scikit-build-core>=1.1",
-  "vcs-versioning>=2.3",
 ]
 catalyst = [ "mqt-core[catalyst]" ]
 cpp-lint = [
@@ -171,7 +172,6 @@ test-base = [
   "pytest>=9.0.1",
   "pytest-console-scripts>=1.4.1",
   "pytest-cov>=7.1",
-  "pytest-sugar>=1.1.1",
   "pytest-xdist>=3.8",
   "qiskit>=2.5,<3",
 ]
@@ -206,7 +206,6 @@ version = ">=1.10"
 
 [tool.scikit-build.sdist]
 
-include = [ "python/mqt/core/_version.py" ]
 exclude = [
   "**/.github",
   "**/doc",
@@ -254,7 +253,7 @@ cmake.args = [ "--preset=windows-clang" ]
 required-version = ">=0.13.4"
 cache-keys = [
   { file = "pyproject.toml" },
-  { git = { commit = true, tags = true } },
+  { git = { commit = true } },
   { file = "CMakeLists.txt" },
   { file = "cmake/**/*" },
   { file = "bindings/**/*" },
@@ -391,7 +390,6 @@ PC170 = "We do not use rST files anymore"
 
 
 [tool.check-sdist]
-sdist-only = [ "python/mqt/core/_version.py" ]
 git-only = [
   "docs/*",
   "test/*",
@@ -469,8 +467,6 @@ strict = true
 testpaths = [ "test/python" ]
 
 
-[tool.coverage]
-
 [tool.coverage.run]
 source = [ "mqt.core" ]
 parallel = true
@@ -480,19 +476,14 @@ disable_warnings = [
 core = "sysmon"
 
 [tool.coverage.report]
+precision = 1
 exclude_also = [
   "@overload",                 # Overloads are only for static typing
   '\.\.\.',
   "def __dir__()",             # Ignore __dir__ method that exists mainly for better IDE support
   "if TYPE_CHECKING:",
   "raise AssertionError",
-  "raise NotImplementedError"
+  "raise NotImplementedError",
 ]
-
-
-[[tool.dynamic-metadata]]
-provider = "vcs_versioning"
-
-
-[tool.vcs-versioning]
-write_to = "python/mqt/core/_version.py"
+skip_empty = true
+show_missing = true
