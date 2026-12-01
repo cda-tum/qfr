@@ -290,68 +290,16 @@ def docs(session: nox.Session) -> None:
 @nox.session(reuse_venv=True, venv_backend="uv")
 def stubs(session: nox.Session) -> None:
     """Generate type stubs for Python bindings using nanobind."""
-    env = {
-        "UV_PROJECT_ENVIRONMENT": session.virtualenv.location,
-        # Stub generation only imports the extension modules, so this build
-        # favors compilation speed over optimized code. The settings match the
-        # documentation build, which lets both sessions share a build tree.
-        "SKBUILD_CMAKE_BUILD_TYPE": "MinSizeRel",
-        "SKBUILD_CMAKE_ARGS": "-DBUILD_MQT_CORE_QDMI_SC_DEVICE=OFF",
-    }
-
-    session.run("uv", "sync", "--inexact", "--only-group", "build", env=env)
-    session.run(
-        "uv",
-        "sync",
-        "--no-dev",
-        "--group",
-        "build",
-        "--no-build-isolation-package",
-        "mqt-core",  # build the project without isolation
-        env=env,
+    # Match the documentation build type and omit the superconducting device.
+    session.env.update(
+        SKBUILD_CMAKE_BUILD_TYPE="MinSizeRel",
+        SKBUILD_CMAKE_ARGS="-DBUILD_MQT_CORE_QDMI_SC_DEVICE=OFF",
     )
-
-    package_root = Path(__file__).parent / "python" / "mqt" / "core"
-
-    session.run(
-        "python",
-        "-m",
-        "nanobind.stubgen",
-        "--recursive",
-        "--include-private",
-        "--output-dir",
-        str(package_root),
-        "--module",
-        "mqt.core._core",
-        "--module",
-        "mqt.core.bench",
-        "--module",
-        "mqt.core.dd",
-        "--module",
-        "mqt.core.qdmi",
-        "--module",
-        "mqt.core.mlir",
-        "--pattern-file",
-        "bindings/patterns.txt",
+    mqt.nox.stubs(
+        session,
+        modules=["mqt.core._core", "mqt.core.bench", "mqt.core.dd", "mqt.core.qdmi", "mqt.core.mlir"],
+        stubgen_args=["--pattern-file", "bindings/patterns.txt"],
     )
-
-    pyi_files = list(package_root.glob("**/*.pyi"))
-
-    if not pyi_files:
-        session.warn("No .pyi files found")
-        return
-
-    if shutil.which("prek") is None:
-        session.install("prek")
-
-    # Allow both 0 (no issues) and 1 as success codes for fixing up stubs
-    success_codes = [0, 1]
-    session.run("prek", "run", "license-tools", "--files", *pyi_files, external=True, success_codes=success_codes)
-    session.run("prek", "run", "ruff-check", "--files", *pyi_files, external=True, success_codes=success_codes)
-    session.run("prek", "run", "ruff-format", "--files", *pyi_files, external=True, success_codes=success_codes)
-
-    # Run ruff-check again to ensure everything is clean
-    session.run("prek", "run", "ruff-check", "--files", *pyi_files, external=True)
 
 
 if __name__ == "__main__":
