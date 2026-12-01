@@ -1625,6 +1625,8 @@ for previous changelogs._
 
 <!-- PR links -->
 
+<!-- PR links (sorted by PR number in descending order) -->
+
 [#3019]: https://github.com/munich-quantum-toolkit/core/pull/3019
 [#3018]: https://github.com/munich-quantum-toolkit/core/pull/3018
 [#3015]: https://github.com/munich-quantum-toolkit/core/pull/3015
