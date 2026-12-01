@@ -209,9 +209,7 @@ def qiskit_compat(session: nox.Session, qiskit_minor: str) -> None:
 @nox.session(reuse_venv=True, venv_backend="uv", python=PYTHON_ALL_VERSIONS)
 def qiskit(session: nox.Session) -> None:
     """Test shipping C API adapters against Qiskit main."""
-    mqt.nox.utils.install(session, build_isolation=False, groups=["test"])
-    session.run("uv", "pip", "install", "--reinstall", "qiskit @ git+https://github.com/Qiskit/qiskit.git")
-    mqt.nox.utils.run_pytest(session)
+    mqt.nox.qiskit(session, build_isolation=False)
 
 
 @nox.session(python="3.14", reuse_venv=True)
