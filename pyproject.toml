@@ -443,26 +443,7 @@ exclude = [
 ]
 
 [tool.ty.rules]
-blanket-ignore-comment = "error"
-disjoint-cast = "error"
-division-by-zero = "error"
-dynamic-function-decorator-return = "error"
-invalid-legacy-positional-parameter = "error"
-mismatched-enum-name = "error"
-mismatched-namedtuple-name = "error"
-mismatched-sentinel-name = "error"
-missing-direct-dependency = "error"
-missing-override-decorator = "error"
-missing-type-argument = "error"
-possibly-missing-attribute = "error"
-possibly-missing-import = "error"
-possibly-unresolved-reference = "error"
-redundant-condition-strict = "error"
-truthiness-test-of-none-union = "error"
-unsound-assignment = "error"
-unsound-return = "error"
-unsound-yield = "error"
-unsupported-dynamic-base = "error"
+all = "error"
 
 [tool.ty.analysis]
 strict-equality-semantics = true
