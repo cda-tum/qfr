@@ -29,14 +29,17 @@
 #include "mqt/Support/RandomSeed.h"
 
 #include "mlir/Dialect/Arith/IR/Arith.h" // IWYU pragma: keep (Passes.h.inc)
+#include "mlir/Dialect/Func/IR/FuncOps.h"
 #include "mlir/Dialect/Math/IR/Math.h"
 #include "mlir/Dialect/SCF/IR/SCF.h"
 #include "mlir/IR/Builders.h"
 #include "mlir/IR/BuiltinOps.h"
 #include "mlir/IR/BuiltinTypes.h"
 #include "mlir/IR/DialectRegistry.h"
+#include "mlir/IR/Dominance.h"
 #include "mlir/IR/IRMapping.h"
 #include "mlir/IR/Iterators.h"
+#include "mlir/IR/Location.h"
 #include "mlir/IR/MLIRContext.h"
 #include "mlir/IR/Matchers.h"
 #include "mlir/IR/Operation.h"
@@ -51,11 +54,13 @@
 #include "mlir/Support/LogicalResult.h"
 #include "mlir/Support/TypeID.h"
 #include "mlir/Support/WalkResult.h"
+#include "mlir/Transforms/CSE.h"
 #include "mlir/Transforms/FoldUtils.h"
 #include "mlir/Transforms/GreedyPatternRewriteDriver.h"
 #include "mlir/Transforms/Passes.h"
 
 #include "llvm/ADT/DenseMap.h"
+#include "llvm/ADT/DenseSet.h"
 #include "llvm/ADT/STLExtras.h"
 #include "llvm/ADT/SmallVector.h"
 #include "llvm/ADT/StringRef.h"
@@ -1410,6 +1415,20 @@ fuseGateRuns(IRRewriter& rewriter, ModuleOp moduleOp,
   return twoQubitChanged;
 }
 
+// A single block gives the constant folder one dominance scope.
+static Block* getCleanupBlock(ModuleOp moduleOp) {
+  if (!llvm::hasSingleElement(moduleOp.getBody()->getOperations())) {
+    return nullptr;
+  }
+  auto function = dyn_cast<func::FuncOp>(moduleOp.getBody()->front());
+  if (!function || function.getNumArguments() != 0 ||
+      !function.getBody().hasOneBlock() ||
+      !isa<func::ReturnOp>(function.front().getTerminator())) {
+    return nullptr;
+  }
+  return &function.front();
+}
+
 namespace {
 
 struct FuseTwoQubitGatesPass final
@@ -1462,8 +1481,68 @@ private:
 /// Track generated wire sites and defer folding until builders finish.
 class SynthesisListener final : public RewriterBase::Listener {
 public:
-  SynthesisListener(MLIRContext* context, SiteMap& sites)
-      : folder_(context), sites_(sites) {}
+  SynthesisListener(MLIRContext* context, SiteMap& sites, Block* cleanupBlock)
+      : folder_(context, cleanupBlock != nullptr ? this : nullptr),
+        sites_(sites), cleanupBlock_(cleanupBlock) {}
+
+  // The compiler pipeline has already run CSE. Register source literals as
+  // emission walks backwards through their users. Fold only after the walk,
+  // since the folder may hoist an operation to the front of the block.
+  void observeInput(Operation* operation, IRRewriter& rewriter) {
+    if (cleanupBlock_ == nullptr) {
+      return;
+    }
+    if (auto literal = dyn_cast<arith::ConstantOp>(operation)) {
+      if (literal->getBlock() != cleanupBlock_ ||
+          !literal->getDiscardableAttrs().empty()) {
+        cleanupBlock_ = nullptr;
+      } else if (literal->use_empty()) {
+        rewriter.eraseOp(literal);
+      } else {
+        sourceLiterals_.push_back(literal);
+      }
+      return;
+    }
+    // Existing CSE already shares untouched expressions. Give MLIR the final
+    // cleanup if scope boundaries or a classical result can be affected by
+    // synthesis. Wire operations keep their single-use quantum operands.
+    if ((operation->getNumRegions() != 0 &&
+         !isa<ModuleOp, func::FuncOp>(operation)) ||
+        (operation->getNumResults() != 0 && !isa<WireOpInterface>(operation) &&
+         (isOpTriviallyDead(operation) ||
+          llvm::any_of(operation->getResultTypes(), [](Type type) {
+            return type.isIntOrFloat() || isa<IndexType>(type);
+          })))) {
+      cleanupBlock_ = nullptr;
+    }
+  }
+
+  [[nodiscard]] bool canFinish() const { return cleanupBlock_ != nullptr; }
+
+  void finishEmission() {
+    // Defer source registration until we know the existing IR qualifies.
+    if (canFinish()) {
+      for (auto literal : llvm::reverse(sourceLiterals_)) {
+        addPending(literal);
+      }
+    }
+    sourceLiterals_.clear();
+    foldPending();
+    collectingRetiredConstants_ = true;
+  }
+
+  bool finish(IRRewriter& rewriter) {
+    if (cleanupBlock_ == nullptr) {
+      return false;
+    }
+    foldPending();
+    for (auto constant : std::exchange(retired_, {})) {
+      if (constant->use_empty()) {
+        rewriter.eraseOp(constant);
+      }
+    }
+    return true;
+  }
 
   void notifyOperationInserted(Operation* operation,
                                OpBuilder::InsertPoint previous) override {
@@ -1478,27 +1557,63 @@ public:
             sites_.insert_or_assign(output, site);
           }
         }
-      }
-      if (auto constant = dyn_cast<arith::ConstantOp>(operation)) {
-        if (pendingPositions_.try_emplace(constant, pending_.size()).second) {
-          pending_.push_back(constant);
+      } else if (auto constant = dyn_cast<arith::ConstantOp>(operation)) {
+        if (cleanupBlock_ != nullptr &&
+            !constant->getDiscardableAttrs().empty()) {
+          cleanupBlock_ = nullptr;
+        } else {
+          addPending(constant);
         }
+      } else if (!isa<YieldOp>(operation)) {
+        cleanupBlock_ = nullptr;
       }
     }
   }
 
   void foldPending() {
     pendingPositions_.clear();
+    foldingConstants_ = canFinish();
     for (auto constant : pending_) {
-      if (constant) {
-        folder_.insertKnownConstant(constant, constant.getValue());
+      if (constant &&
+          folder_.insertKnownConstant(constant, constant.getValue()) &&
+          cleanupBlock_ != nullptr && constant->use_empty()) {
+        retired_.insert(constant);
+      }
+      if (mergedLocation_) {
+        // OperationFolder drops the location when replacing a duplicate.
+        // Preserve the representative's source location as MLIR CSE would.
+        auto [representative, loc] = *mergedLocation_;
+        representative->setLoc(loc);
+        mergedLocation_.reset();
       }
     }
     pending_.clear();
+    foldingConstants_ = false;
+  }
+
+  void notifyOperationReplaced(Operation* operation,
+                               ValueRange values) override {
+    if (foldingConstants_) {
+      auto representative = values.front().getDefiningOp<arith::ConstantOp>();
+      auto loc = representative.getLoc();
+      mergedLocation_.emplace(representative,
+                              isa<UnknownLoc>(loc) ? operation->getLoc() : loc);
+    }
   }
 
   void notifyOperationErased(Operation* operation) override {
+    if (cleanupBlock_ != nullptr && collectingRetiredConstants_) {
+      for (auto operand : operation->getOperands()) {
+        if (auto constant = operand.getDefiningOp<arith::ConstantOp>();
+            constant && llvm::all_of(operand.getUsers(), [&](Operation* user) {
+              return user == operation;
+            })) {
+          retired_.insert(constant);
+        }
+      }
+    }
     if (auto constant = dyn_cast<arith::ConstantOp>(operation)) {
+      retired_.erase(constant);
       folder_.notifyRemoval(constant);
       if (auto found = pendingPositions_.find(constant);
           found != pendingPositions_.end()) {
@@ -1510,8 +1625,20 @@ public:
   }
 
 private:
+  void addPending(arith::ConstantOp constant) {
+    if (pendingPositions_.try_emplace(constant, pending_.size()).second) {
+      pending_.push_back(constant);
+    }
+  }
+
   OperationFolder folder_;
   SiteMap& sites_;
+  Block* cleanupBlock_;
+  bool collectingRetiredConstants_ = false;
+  bool foldingConstants_ = false;
+  std::optional<std::pair<arith::ConstantOp, Location>> mergedLocation_;
+  DenseSet<arith::ConstantOp> retired_;
+  SmallVector<arith::ConstantOp> sourceLiterals_;
   SmallVector<arith::ConstantOp> pending_;
   DenseMap<arith::ConstantOp, size_t> pendingPositions_;
 };
@@ -1546,6 +1673,8 @@ struct ComposePauliRotations final
 struct TargetNativeSynthesisPass final
     : impl::TargetNativeSynthesisBase<TargetNativeSynthesisPass> {
   using TargetNativeSynthesisBase::TargetNativeSynthesisBase;
+
+  explicit TargetNativeSynthesisPass(bool cleanup) : cleanup_(cleanup) {}
 
 protected:
   void runOnOperation() override {
@@ -1608,7 +1737,8 @@ protected:
       return;
     }
 
-    SynthesisListener listener(&getContext(), *sites);
+    SynthesisListener listener(&getContext(), *sites,
+                               cleanup_ ? getCleanupBlock(moduleOp) : nullptr);
     IRRewriter rewriter(&getContext(), &listener);
     NativeCostAnalysis analysis(compilationSeed(moduleOp, seed));
     if (targetBasis) {
@@ -1647,7 +1777,11 @@ protected:
     const auto result = moduleOp->walk<WalkOrder::PostOrder, ReverseIterator>(
         [&](Operation* operation) {
           auto unitary = dyn_cast<UnitaryOpInterface>(operation);
-          if (!unitary || !isWalkableUnitaryShell(operation) ||
+          if (!unitary) {
+            listener.observeInput(operation, rewriter);
+            return WalkResult::advance();
+          }
+          if (!isWalkableUnitaryShell(operation) ||
               (!unitary.isSingleQubit() && !unitary.isTwoQubit()) ||
               (equatorial && unitary.isSingleQubit())) {
             return WalkResult::advance();
@@ -1660,7 +1794,7 @@ protected:
                                      : WalkResult::advance();
         });
     // Fold after traversal so constant hoisting cannot skip unvisited gates.
-    listener.foldPending();
+    listener.finishEmission();
     if (result.wasInterrupted()) {
       signalPassFailure();
       return;
@@ -1719,11 +1853,22 @@ protected:
         return;
       }
       listener.foldPending();
-      if (failed(prepareGlobalPhases(moduleOp, dropGlobalPhases))) {
+      if (failed(prepareGlobalPhases(moduleOp, dropGlobalPhases,
+                                     listener.canFinish() ? &rewriter
+                                                          : nullptr))) {
         signalPassFailure();
+        return;
       }
     }
+    if (cleanup_ && !listener.finish(rewriter)) {
+      IRRewriter cleanupRewriter(&getContext());
+      DominanceInfo dominance;
+      eliminateCommonSubExpressions(cleanupRewriter, dominance, moduleOp);
+    }
   }
+
+private:
+  bool cleanup_ = false;
 };
 
 struct VerifyTargetConformancePass final
@@ -1807,8 +1952,7 @@ void populateTargetNativeSynthesisPipeline(OpPassManager& pm) {
   pm.addPass(createCanonicalizerPass());
   // Reuse unchanged classical reads before native synthesis splits their uses.
   pm.addPass(createCSEPass());
-  pm.addPass(createTargetNativeSynthesis());
-  pm.addPass(createCSEPass());
+  pm.addPass(std::make_unique<TargetNativeSynthesisPass>(true));
   pm.addPass(createVerifyTargetConformance());
 }
 
