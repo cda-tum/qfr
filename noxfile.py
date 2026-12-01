@@ -122,6 +122,35 @@ def cpp_lint(session: nox.Session) -> None:
         session.error(f"cpp-linter reported {result[1]} finding(s)")
 
 
+@nox.session(python=PYTHON_ALL_VERSIONS, reuse_venv=True, default=True)
+def tests(session: nox.Session) -> None:
+    """Run the test suite."""
+    mqt.nox.tests(session, build_isolation=False)
+
+
+@nox.session(python=PYTHON_ALL_VERSIONS, reuse_venv=True, venv_backend="uv", default=True)
+def minimums(session: nox.Session) -> None:
+    """Test the minimum versions of dependencies."""
+    mqt.nox.minimums(session, build_isolation=False)
+
+
+@nox.session(name="catalyst", python="3.14", reuse_venv=True)
+def catalyst(session: nox.Session) -> None:
+    """Run the Catalyst integration tests."""
+    mqt.nox.tests(
+        session,
+        build_isolation=False,
+        install_args=["--group", "catalyst"],
+        pytest_args=["-n0", "test/python/plugins/qdmi_pennylane"],
+    )
+
+
+@nox.session(reuse_venv=True, venv_backend="uv", python=PYTHON_ALL_VERSIONS)
+def qiskit(session: nox.Session) -> None:
+    """Test against Qiskit's main branch."""
+    mqt.nox.qiskit(session, build_isolation=False)
+
+
 def _run_tests(
     session: nox.Session,
     *,
@@ -142,26 +171,9 @@ def _run_tests(
     )
 
 
-@nox.session(python=PYTHON_ALL_VERSIONS, reuse_venv=True, default=True)
-def tests(session: nox.Session) -> None:
-    """Run the test suite."""
-    mqt.nox.tests(session, build_isolation=False)
-
-
-@nox.session(name="catalyst", python="3.14", reuse_venv=True)
-def catalyst(session: nox.Session) -> None:
-    """Run the optional Catalyst integration suite."""
-    mqt.nox.tests(
-        session,
-        build_isolation=False,
-        install_args=["--group", "catalyst"],
-        pytest_args=["-n0", "test/python/plugins/qdmi_pennylane"],
-    )
-
-
 @nox.session(name="catalyst-dev", python="3.14", reuse_venv=True)
 def catalyst_dev(session: nox.Session) -> None:
-    """Test current Catalyst with its required PennyLane development wheel.
+    """Run the Catalyst integration tests with development builds of Catalyst and PennyLane.
 
     Set CATALYST_WHEEL to an official wheel artifact on platforms without
     TestPyPI nightly wheels, such as Linux aarch64.
@@ -180,12 +192,6 @@ def catalyst_dev(session: nox.Session) -> None:
     )
 
 
-@nox.session(python=PYTHON_ALL_VERSIONS, reuse_venv=True, venv_backend="uv", default=True)
-def minimums(session: nox.Session) -> None:
-    """Test the minimum versions of dependencies."""
-    mqt.nox.minimums(session, build_isolation=False)
-
-
 @nox.session(name="qiskit-compat", python="3.11", reuse_venv=True, venv_backend="uv")
 @nox.parametrize("qiskit_minor", ["2.5"])
 def qiskit_compat(session: nox.Session, qiskit_minor: str) -> None:
@@ -201,12 +207,6 @@ def qiskit_compat(session: nox.Session, qiskit_minor: str) -> None:
             "test/python/test_mlir_integer_interchange.py",
         ],
     )
-
-
-@nox.session(reuse_venv=True, venv_backend="uv", python=PYTHON_ALL_VERSIONS)
-def qiskit(session: nox.Session) -> None:
-    """Test shipping C API adapters against Qiskit main."""
-    mqt.nox.qiskit(session, build_isolation=False)
 
 
 @nox.session(python="3.14", reuse_venv=True)
