@@ -128,11 +128,11 @@ def cpp_lint(session: nox.Session) -> None:
 def _run_tests(
     session: nox.Session,
     *,
-    groups: Sequence[str] = (),
-    uv_run_args: Sequence[str] = (),
-    pytest_run_args: Sequence[str] = (),
+    uv_run_args: Sequence[str],
+    pytest_run_args: Sequence[str],
 ) -> None:
-    mqt.nox.utils.install(session, build_isolation=False, groups=["test", *groups])
+    """Run tests with dependencies overlaid by uv."""
+    mqt.nox.utils.install(session, build_isolation=False, groups=["test"])
     session.run(
         "uv",
         "run",
@@ -154,7 +154,12 @@ def tests(session: nox.Session) -> None:
 @nox.session(name="catalyst", python="3.14", reuse_venv=True)
 def catalyst(session: nox.Session) -> None:
     """Run the optional Catalyst integration suite."""
-    _run_tests(session, groups=["catalyst"], pytest_run_args=["-n0", "test/python/plugins/qdmi_pennylane"])
+    mqt.nox.tests(
+        session,
+        build_isolation=False,
+        install_args=["--group", "catalyst"],
+        pytest_args=["-n0", "test/python/plugins/qdmi_pennylane"],
+    )
 
 
 @nox.session(name="catalyst-dev", python="3.14", reuse_venv=True)
@@ -204,49 +209,9 @@ def qiskit_compat(session: nox.Session, qiskit_minor: str) -> None:
 @nox.session(reuse_venv=True, venv_backend="uv", python=PYTHON_ALL_VERSIONS)
 def qiskit(session: nox.Session) -> None:
     """Test shipping C API adapters against Qiskit main."""
-    env = {"UV_PROJECT_ENVIRONMENT": session.virtualenv.location}
-    if shutil.which("cmake") is None:
-        session.install("cmake")
-    if shutil.which("ninja") is None:
-        session.install("ninja")
-    session.run(
-        "uv",
-        "sync",
-        "--locked",
-        "--inexact",
-        "--only-group",
-        "build",
-        "--only-group",
-        "test",
-        env=env,
-    )
-    session.run(
-        "uv",
-        "sync",
-        "--locked",
-        "--inexact",
-        "--no-dev",
-        "--no-build-isolation-package",
-        "mqt-core",
-        env=env,
-    )
-    session.run(
-        "uv",
-        "pip",
-        "install",
-        "--reinstall",
-        "qiskit @ git+https://github.com/Qiskit/qiskit.git",
-        env=env,
-    )
-    session.run(
-        "uv",
-        "run",
-        "--no-sync",
-        "pytest",
-        *session.posargs,
-        "--cov-config=pyproject.toml",
-        env=env,
-    )
+    mqt.nox.utils.install(session, build_isolation=False, groups=["test"])
+    session.run("uv", "pip", "install", "--reinstall", "qiskit @ git+https://github.com/Qiskit/qiskit.git")
+    mqt.nox.utils.run_pytest(session)
 
 
 @nox.session(python="3.14", reuse_venv=True)
