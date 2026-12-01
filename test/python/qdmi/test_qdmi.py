@@ -15,7 +15,7 @@ import struct
 import subprocess
 import sys
 from collections import Counter
-from typing import TYPE_CHECKING, cast
+from typing import TYPE_CHECKING
 
 import numpy as np
 import pytest
@@ -97,7 +97,7 @@ def test_custom_property_types(ddsim_device: Device) -> None:
         assert ddsim_device.query_custom_property(CustomProperty.CUSTOM5, value_type) is None
     assert ddsim_device.query_custom_operations(CustomProperty.CUSTOM5) is None
     with pytest.raises(TypeError, match="value_type must be exactly"):
-        ddsim_device.query_custom_property(CustomProperty.CUSTOM1, cast("type[bytes]", list))
+        ddsim_device.query_custom_property(CustomProperty.CUSTOM1, list)  # ty: ignore[no-matching-overload] Exercise an unsupported type.
 
 
 def test_job_lifecycle(ddsim_device: Device) -> None:
