@@ -17,6 +17,8 @@ requires = [
 [project]
 name = "mqt-core"
 version = "4.3.0.dev0"
+import-names = [ "mqt.core" ]
+import-namespaces = [ "mqt" ]
 description = "The Backbone of the Munich Quantum Toolkit"
 readme = "README.md"
 keywords = [
@@ -57,7 +59,6 @@ classifiers = [
   "Topic :: Software Development :: Compilers",
   "Typing :: Typed",
 ]
-dynamic = [ "import-names", "import-namespaces" ]
 dependencies = [
   "nanobind-backend>=1",
 ]
