@@ -911,7 +911,6 @@ static Error normalizeNativeQISNames(llvm::Module& module) {
     canonical = llvm::StringSwitch<std::string>(canonical)
                     .Case("r", "prx")
                     .Case("u", "u3")
-                    .Case("cu1", "cp")
                     .Case("id", "i")
                     .Case("measure", "mz")
                     .Default(canonical);

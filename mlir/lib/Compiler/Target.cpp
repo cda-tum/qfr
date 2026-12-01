@@ -787,23 +787,6 @@ llvm::Error CompilerTarget::Storage::initialize(bool deviceConstraints) {
     return a.arity() == b.arity() && a.numParameters() == b.numParameters() &&
            a.fixedParameters() == b.fixedParameters();
   };
-  for (const auto& family : capabilities) {
-    SmallVector<const OperationCapability*, 1> signatures;
-    for (const auto index : family.second) {
-      const auto& op = operations[index];
-      const auto* const match =
-          llvm::find_if(signatures, [&](const auto* other) {
-            return sameSignature(*other, op);
-          });
-      if (match == signatures.end()) {
-        signatures.push_back(&op);
-      } else if ((*match)->name() != op.name()) {
-        return invalidTarget("Conflicting native names for " +
-                             op.canonicalName() + ": " + (*match)->name() +
-                             " and " + op.name());
-      }
-    }
-  }
 
   allSiteCoverage.resize(operations.size());
   llvm::SmallBitVector coverageComputed(operations.size());
@@ -1672,12 +1655,6 @@ CompilerTarget::OperationMatch CompilerTarget::findOperation(
     if (const auto* operation =
             select(qc::controlledGateName(name, numControls), false)) {
       return {.capability = operation, .genericControls = false};
-    }
-    // A device can advertise both CP and CU1 with the same signature.
-    if (numControls == 1 && name == "p") {
-      if (const auto* operation = select("cu1", false)) {
-        return {.capability = operation, .genericControls = false};
-      }
     }
   }
   return {

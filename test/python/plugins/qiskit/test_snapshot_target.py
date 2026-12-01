@@ -337,9 +337,10 @@ def test_braket_aliases_global_duration_and_native_validation(monkeypatch: pytes
 
 
 def test_ddsim_target_names_and_native_mcphase() -> None:
-    """DDSIM advertises both phase spellings and accepts Qiskit's multi-controlled phase."""
+    """DDSIM's ``cp`` and ``cu1`` spellings form one CP gate that also accepts multi-controlled phases."""
     backend = QDMIBackend(open_ddsim_device(4))
-    assert {"cp", "cu1"} <= backend.target.operation_names
+    assert "cp" in backend.target.operation_names
+    assert "cu1" not in backend.target.operation_names
     circuit = QuantumCircuit(4)
     circuit.mcp(0.3, [0, 1, 2], 3)
     assert transpile(circuit, backend, optimization_level=0).count_ops() == {"mcphase": 1}
