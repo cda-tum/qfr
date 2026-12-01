@@ -67,7 +67,6 @@
 #include "mlir/IR/Value.h"
 #include "mlir/IR/ValueRange.h"
 #include "mlir/Interfaces/SideEffectInterfaces.h"
-#include "mlir/Pass/Pass.h"
 #include "mlir/Pass/PassManager.h"
 #include "mlir/Support/LLVM.h"
 #include "mlir/Transforms/DialectConversion.h"
@@ -141,6 +140,11 @@ void registerQIRClassicalTensorDialects(DialectRegistry& registry) {
   tensor::registerBufferizableOpInterfaceExternalModels(registry);
 }
 
+/// Bufferize classical tensors and expose strided-copy loops before lowering.
+///
+/// Load the dialects registered by `registerQIRClassicalTensorDialects` first.
+static LogicalResult prepareQIRClassicalMemory(ModuleOp moduleOp);
+
 FailureOr<std::optional<PayloadSpecification>>
 prepareQIRTarget(ModuleOp moduleOp, QIRProfile profile, LoweringState& state,
                  function_ref<LogicalResult(OpPassManager&)> runPipeline,
@@ -205,7 +209,7 @@ finalizeQIRMetadata(ModuleOp moduleOp, QIRProfile profile,
   return payload ? qir::validateCapabilities(moduleOp, *payload) : success();
 }
 
-LogicalResult prepareQIRClassicalMemory(ModuleOp moduleOp) {
+static LogicalResult prepareQIRClassicalMemory(ModuleOp moduleOp) {
   // Read-only tensors and explicit destinations need no alias analysis.
   bufferization::BufferizationOptions options;
   options.allowUnknownOps = true;

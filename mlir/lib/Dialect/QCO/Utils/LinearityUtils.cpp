@@ -38,10 +38,6 @@
 using namespace mlir;
 using namespace mlir::qco;
 
-bool mlir::qco::hasCompleteTensorLifetime(Value tensor, unsigned depth) {
-  return TensorLifetimeAnalysis().isComplete(tensor, depth);
-}
-
 bool TensorLifetimeAnalysis::isComplete(Value tensor, unsigned depth) {
   // Bound recursive stack use at nesting depth 64.
   if (depth >= 64) {

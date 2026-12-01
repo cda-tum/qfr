@@ -32,7 +32,6 @@
 namespace qdmi {
 class Device;
 class Job;
-class Operation;
 } // namespace qdmi
 
 namespace mlir {
