@@ -12,9 +12,9 @@
 
 #include "qdmi/common/Common.hpp"
 #include "qdmi/common/DeviceConfiguration.hpp"
-#include "qdmi/driver/DriverExtension.hpp"
 
 #include "qdmi/client.h"
+#include "qdmi/driver/DriverExtension.h"
 
 #include "llvm/ADT/STLExtras.h"
 #include "llvm/ADT/SmallVector.h"

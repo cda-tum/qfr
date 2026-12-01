@@ -9,7 +9,6 @@
  */
 
 #include "qdmi/QDMI.hpp"
-#include "qdmi/driver/DriverExtension.hpp"
 
 #include "Driver.hpp"
 #include "SessionConfig.hpp"
@@ -19,6 +18,7 @@
 #include "gtest/gtest.h"
 #include "qdmi/client.h"
 #include "qdmi/device.h"
+#include "qdmi/driver/DriverExtension.h"
 
 #include "llvm/Support/MemoryBuffer.h"
 
