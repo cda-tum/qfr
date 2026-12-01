@@ -119,6 +119,7 @@
 #include <utility>
 
 namespace mlir::qc {
+
 namespace {
 
 enum class ResourceKind : uint8_t {
@@ -178,17 +179,6 @@ struct GateCall {
   operation->emitError() << "OpenQASM emission error: " << message
                          << " (operation " << operation->getName() << ")";
   return failure();
-}
-
-static FailureOr<func::FuncOp> findEntryFunction(ModuleOp moduleOp) {
-  auto entry = mqt::getEntryPoint(moduleOp);
-  if (!entry) {
-    return fail(moduleOp, "expected an 'mqt.entry_point' function");
-  }
-  if (!entry.getBody().hasOneBlock()) {
-    return fail(entry, "expected an entry function with one block");
-  }
-  return entry;
 }
 
 namespace {
@@ -840,11 +830,8 @@ private:
         supportsDispatch = payload.supportsUnrestrictedMultiwayBranching();
       }
     }
-    auto entry = findEntryFunction(moduleOp);
-    if (failed(entry)) {
-      return failure();
-    }
-    function = *entry;
+    function = mqt::getEntryPoint(moduleOp);
+    assert(function && "OpenQASM export requires a QC program entry point");
     // External QC gate signatures denote operations supplied by the receiver.
     for (auto declaration : moduleOp.getOps<func::FuncOp>()) {
       if (!declaration.isExternal()) {
@@ -3867,13 +3854,13 @@ private:
   /// Return whether the inliner ran.
   [[nodiscard]] FailureOr<bool> inlineHelpers() {
     auto moduleOp = getOperation();
-    auto entry = findEntryFunction(moduleOp);
-    if (failed(entry)) {
-      return failure();
+    auto entry = mqt::getEntryPoint(moduleOp);
+    if (!entry) {
+      return false;
     }
     auto& callGraph = getAnalysis<CallGraph>();
     auto found =
-        OpenQASMEmitter::findGateFunctions(callGraph, *entry, openqasm2_);
+        OpenQASMEmitter::findGateFunctions(callGraph, entry, openqasm2_);
     if (failed(found)) {
       return failure();
     }

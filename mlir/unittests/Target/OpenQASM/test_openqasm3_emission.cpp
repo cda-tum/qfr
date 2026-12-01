@@ -3108,6 +3108,16 @@ TEST(OpenQASM3EmissionTest, RejectsUnsupportedSubsetConcerns) {
       })mlir",
       },
       Fixture{
+          .name = "multiblock-entry",
+          .source = R"mlir(module {
+        func.func @main() attributes {mqt.entry_point} {
+          cf.br ^next
+        ^next:
+          return
+        }
+      })mlir",
+      },
+      Fixture{
           .name = "extra-module-scope-operation",
           .source = R"mlir(module {
         module @extra {}
