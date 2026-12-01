@@ -244,8 +244,9 @@ def ElidePermutations : Pass<"elide-permutations", "mlir::ModuleOp"> {
     permutations where resource identity or region interfaces require them.
     Fixed physical qubits, modifier bodies, regions that capture quantum values,
     and unstructured function bodies retain their wiring. Dynamic tensor
-    accesses reconcile pending permutations on that tensor. Programs without
-    SWAPs that can be elided remain unchanged.
+    accesses reconcile pending permutations on that tensor. At terminal
+    readout, tagged tensor registers can share an output permutation. Their
+    disposal follows the last access to the underlying qubits.
 
     Programs without source labels keep their physical output order:
     permutations are reconciled before measurements and function exits.
