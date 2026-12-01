@@ -148,13 +148,13 @@ class MockQDMIDevice:
 
         def duration(self, sites: list[MockQDMIDevice.MockSite] | None = None) -> float | None:
             """Return custom duration if defined for the provided sites."""
-            if self._duration and sites:
+            if self._duration and bool(sites):
                 return self._duration(sites)
             return None
 
         def fidelity(self, sites: list[MockQDMIDevice.MockSite] | None = None) -> float | None:
             """Return custom fidelity if defined for the provided sites."""
-            if self._fidelity and sites:
+            if self._fidelity and bool(sites):
                 return self._fidelity(sites)
             return None
 

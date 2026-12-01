@@ -30,13 +30,13 @@ class Page(HTMLParser):
     def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
         """Record an element's anchors and hyperlinks."""
         attributes = dict(attrs)
-        if anchor := attributes.get("id"):
+        if bool(anchor := attributes.get("id")):
             self.anchors.add(anchor)
-        if tag == "a" and (anchor := attributes.get("name")):
+        if tag == "a" and bool(anchor := attributes.get("name")):
             self.anchors.add(anchor)
-        if tag in {"a", "link"} and (href := attributes.get("href")):
+        if tag in {"a", "link"} and bool(href := attributes.get("href")):
             self.links.append(href)
-        elif tag == "script" and (src := attributes.get("src")):
+        elif tag == "script" and bool(src := attributes.get("src")):
             self.links.append(src)
 
 

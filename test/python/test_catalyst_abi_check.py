@@ -71,7 +71,7 @@ def test_header_drift(
 
     monkeypatch.setattr(canary.urllib.request, "urlopen", download)
     assert canary.main() == int(changed is not None)
-    if changed:
+    if bool(changed):
         assert changed in caplog.text
 
 

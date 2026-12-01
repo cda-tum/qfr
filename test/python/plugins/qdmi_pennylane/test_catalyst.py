@@ -95,7 +95,7 @@ def test_runtime_gate_sets_match_reference(recwarn: pytest.WarningsRecorder, *, 
 
     expected = qp.QNode(circuit, qp.device("default.qubit", wires=3))()
     node = qp.QNode(circuit, device, shots=20_000)
-    if capture:
+    if capture is True:
         capabilities = qp.devices.DeviceCapabilities.from_toml_file(device.config_filepath, "qjit")
         node = qp.transforms.decompose(node, gate_set=set(capabilities.operations))
     actual = node() if capture is None else qp.qjit(node, capture=capture, skip_preprocess=capture)()

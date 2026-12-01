@@ -103,7 +103,7 @@ class QDMIJob(JobV1):
                 {
                     "name": f"circuit-{index}",
                     "memory_slots": program.result_width,
-                    "creg_sizes": [["c", program.result_width]] if program.result_width else [],
+                    "creg_sizes": [["c", program.result_width]] if bool(program.result_width) else [],
                     "metadata": {},
                 },
             )

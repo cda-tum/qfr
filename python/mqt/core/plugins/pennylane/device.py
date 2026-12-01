@@ -185,8 +185,8 @@ class QDMIDevice(Device):
             raise ConfigurationError(msg)
         self._max_retries = int(max_retries)
         self.last_job: PennyLaneJob | None = None
-        session_parameters = session_parameters.copy() if session_parameters else {}
-        job_parameters = job_parameters.copy() if job_parameters else {}
+        session_parameters = session_parameters.copy() if session_parameters is not None else {}
+        job_parameters = job_parameters.copy() if job_parameters is not None else {}
         _validate_parameter_names(session_parameters, QDMISessionParameters.__optional_keys__, "session")
         _validate_parameter_names(job_parameters, QDMIJobParameters.__optional_keys__, "job")
 
@@ -418,7 +418,7 @@ class DDSIMDevice(QDMIDevice):
             if isinstance(seed, bool) or not isinstance(seed, Integral) or seed not in range(1, _MAX_DDSIM_SEED + 1):
                 msg = f"seed must be None or an integer from 1 to {_MAX_DDSIM_SEED}, got {seed!r}."
                 raise ConfigurationError(msg)
-            if job_parameters and job_parameters.get("custom1") is not None:
+            if job_parameters is not None and job_parameters.get("custom1") is not None:
                 msg = "Specify the DDSIM seed with either seed or job parameter custom1, not both."
                 raise ConfigurationError(msg)
         if wires is not None:

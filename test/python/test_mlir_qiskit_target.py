@@ -336,7 +336,7 @@ def test_compile_program_qiskit_control_flow(unsupported: str | None, output: Ou
     circuit.measure(0, 0)
     source = QCProgram.from_qiskit(circuit)
 
-    if unsupported or output == OutputFormat.QIR_BASE:
+    if bool(unsupported) or output == OutputFormat.QIR_BASE:
         copy = output != OutputFormat.QIR_BASE
         diagnostic = {"if_else": "forward-branching", "store": "classical-assignment"}.get(
             unsupported or "", "scf.while"
@@ -1244,7 +1244,9 @@ def test_native_import_preserves_bounds_without_placement(width: int | None) -> 
     source = Target(num_qubits=width)
     source.add_instruction(RXGate(Parameter("rx")))
     source.add_instruction(RZGate(Parameter("rz")))
-    source.add_instruction(RZZGate(Parameter("rzz")), {(0, 1): None} if width else None, angle_bounds=[(0, pi / 2)])
+    source.add_instruction(
+        RZZGate(Parameter("rzz")), {(0, 1): None} if bool(width) else None, angle_bounds=[(0, pi / 2)]
+    )
     target = CompilerTarget(
         2,
         connectivity=CompilerTarget.Connectivity.all_to_all(),
