@@ -28,7 +28,8 @@ from typing import TYPE_CHECKING, Any
 
 from qiskit.providers import JobError, JobStatus, JobV1
 from qiskit.result import Result
-from qiskit.result.models import ExperimentResult
+from qiskit.result.models import ExperimentResult, ExperimentResultData
+from typing_extensions import override
 
 from mqt.core.mlir._qiskit import ResultDecodingError, readout
 from mqt.core.plugins.qdmi_batch import Batch, BatchEntry, FailureStage
@@ -103,7 +104,7 @@ class QDMIJob(JobV1):
                 {
                     "name": f"circuit-{index}",
                     "memory_slots": program.result_width,
-                    "creg_sizes": [["c", program.result_width]] if program.result_width else [],
+                    "creg_sizes": [["c", program.result_width]] if bool(program.result_width) else [],
                     "metadata": {},
                 },
             )
@@ -166,6 +167,7 @@ class QDMIJob(JobV1):
         self._batch.resubmit(indices, allow_unknown=allow_unknown)
         return self
 
+    @override
     def job_id(self) -> str:
         """Return the first entry's earliest accepted remote job ID.
 
@@ -182,6 +184,7 @@ class QDMIJob(JobV1):
             self._job_id = handle.id
         return self._job_id
 
+    @override
     def cancel(self) -> bool:
         """Disable automatic retries and attempt to cancel every job.
 
@@ -190,6 +193,7 @@ class QDMIJob(JobV1):
         """
         return self._batch.cancel()
 
+    @override
     def result(self) -> Result:
         """Get the result of the job.
 
@@ -248,13 +252,9 @@ class QDMIJob(JobV1):
             if self._memory:
                 exc.add_note("memory=True and BackendSamplerV2 require valid QDMI SHOTS results.")
             raise
-        return ExperimentResult.from_dict({
-            "success": True,
-            "shots": self._shots,
-            "data": data,
-            "header": header,
-        })
+        return ExperimentResult(shots=self._shots, success=True, data=ExperimentResultData(**data), header=header)
 
+    @override
     def status(self) -> JobStatus:
         """Get the status of the job.
 
@@ -307,6 +307,7 @@ class QDMIJob(JobV1):
             return JobStatus.INITIALIZING
         return JobStatus.DONE
 
+    @override
     def submit(self, indices: Sequence[int] | None = None) -> None:
         """Submit selected untouched entries, or all remaining untouched entries.
 

@@ -814,7 +814,7 @@ class CompilationOptions:
         enable_timing: bool = False,
         enable_statistics: bool = False,
         mapping: MappingOptions = ...,
-        trace_file: str | os.PathLike | None = None,
+        trace_file: str | bytes | os.PathLike[str | bytes] | None = None,
     ) -> None: ...
     @property
     def seed(self) -> int | None: ...
@@ -839,9 +839,8 @@ class CompilationOptions:
         The trace records MLIR actions, such as pass runs and pattern applications.
         Each call overwrites the file. Program sequences reject this option.
         """
-
     @trace_file.setter
-    def trace_file(self, arg: str | os.PathLike | None, /) -> None: ...
+    def trace_file(self, arg: str | bytes | os.PathLike[str | bytes] | None, /) -> None: ...
 
 class QuantumProgramInfo:
     """Quantum resources and static IR statistics.
@@ -927,7 +926,7 @@ class QCProgram(Program):
         """Parse QC MLIR with a function marked ``mqt.entry_point``."""
 
     @staticmethod
-    def from_mlir_file(path: str | os.PathLike) -> QCProgram:
+    def from_mlir_file(path: str | bytes | os.PathLike[str | bytes]) -> QCProgram:
         """Read a QC MLIR file with a function marked ``mqt.entry_point``."""
 
     @staticmethod
@@ -938,7 +937,7 @@ class QCProgram(Program):
         """
 
     @staticmethod
-    def from_openqasm_file(path: str | os.PathLike) -> QCProgram:
+    def from_openqasm_file(path: str | bytes | os.PathLike[str | bytes]) -> QCProgram:
         """Translate a supported OpenQASM file to QC MLIR.
 
         Accepts versionless input and versions 2.0, 3.0, and 3.1.
@@ -1145,7 +1144,7 @@ class QCOProgram(Program):
         """Parse QCO MLIR with a function marked ``mqt.entry_point``."""
 
     @staticmethod
-    def from_mlir_file(path: str | os.PathLike) -> QCOProgram:
+    def from_mlir_file(path: str | bytes | os.PathLike[str | bytes]) -> QCOProgram:
         """Read a QCO MLIR file with a function marked ``mqt.entry_point``."""
 
     def copy(self) -> QCOProgram:
@@ -1431,7 +1430,7 @@ class JeffProgram(Program):
         """Deserialize a ``jeff`` program from bytes."""
 
     @staticmethod
-    def from_file(path: str | os.PathLike) -> JeffProgram:
+    def from_file(path: str | bytes | os.PathLike[str | bytes]) -> JeffProgram:
         """Read a ``jeff`` program from a file."""
 
     def copy(self) -> JeffProgram:
@@ -1450,7 +1449,7 @@ class JeffProgram(Program):
     def to_bytes(self) -> bytes:
         """Serialize this program to its ``jeff`` byte representation."""
 
-    def write(self, path: str | os.PathLike) -> None:
+    def write(self, path: str | bytes | os.PathLike[str | bytes]) -> None:
         """Write this program to a ``jeff`` file."""
 
     def to_qco(self, *, copy: bool = False) -> QCOProgram:
@@ -1466,7 +1465,7 @@ class IQMJSONProgram:
     def source(self) -> str:
         """The emitted IQM JSON source."""
 
-    def write(self, path: str | os.PathLike) -> None:
+    def write(self, path: str | bytes | os.PathLike[str | bytes]) -> None:
         """Write the IQM JSON source to a file."""
 
 class OpenQASMProgram:
@@ -1476,7 +1475,7 @@ class OpenQASMProgram:
     def source(self) -> str:
         """The emitted OpenQASM 3 source."""
 
-    def write(self, path: str | os.PathLike) -> None:
+    def write(self, path: str | bytes | os.PathLike[str | bytes]) -> None:
         """Write the emitted source to a file."""
 
 class QIRProgram(Program):
@@ -1520,7 +1519,7 @@ class QIRProgram(Program):
             copy: Preserve the source program by exporting a copy.
         """
 
-    def write_bitcode(self, path: str | os.PathLike, *, copy: bool = False) -> None:
+    def write_bitcode(self, path: str | bytes | os.PathLike[str | bytes], *, copy: bool = False) -> None:
         """Consume this program and write LLVM bitcode to a file.
 
         The source is consumed even on failure. Set ``copy=True`` to preserve it.

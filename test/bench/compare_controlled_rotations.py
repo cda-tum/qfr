@@ -52,11 +52,13 @@ def synthesize_core(source: str, samples: int) -> tuple[QuantumCircuit, float]:
         The synthesized circuit and median synthesis time in milliseconds.
     """
     timings = []
+    program: QCOProgram | None = None
     for _ in range(samples + 1):
         program = QCOProgram.from_mlir_str(source)
         start = perf_counter_ns()
         program.decompose_multi_controlled()
         timings.append((perf_counter_ns() - start) / 1e6)
+    assert program is not None
     return program.to_qc().to_qiskit(), median(timings[1:])
 
 
@@ -67,6 +69,7 @@ def synthesize_qiskit(axis: str, controls: int, angle: float | Parameter, sample
         The synthesized circuit and median synthesis time in milliseconds.
     """
     timings = []
+    circuit: QuantumCircuit | None = None
     for _ in range(samples + 1):
         circuit = QuantumCircuit(controls + 1)
         start = perf_counter_ns()
@@ -75,6 +78,7 @@ def synthesize_qiskit(axis: str, controls: int, angle: float | Parameter, sample
         else:
             getattr(circuit, f"mc{axis}")(angle, list(range(controls)), controls)
         timings.append((perf_counter_ns() - start) / 1e6)
+    assert circuit is not None
     return circuit, median(timings[1:])
 
 

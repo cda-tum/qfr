@@ -17,6 +17,7 @@ from typing import TYPE_CHECKING, cast
 
 import numpy as np
 import pytest
+from typing_extensions import override
 
 from mqt.core import UntestedVersionWarning
 from mqt.core.mlir import CompilationOptions, QCProgram, TargetEnvironment, serialize_program
@@ -43,7 +44,7 @@ def ddsim_device() -> partial[QDMIDevice]:
     """
     from mqt.core.plugins.pennylane import QDMIDevice
 
-    return partial(QDMIDevice, "mqt.ddsim.default", session_parameters={"custom1": "16"})
+    return partial[QDMIDevice](QDMIDevice, "mqt.ddsim.default", session_parameters={"custom1": "16"})
 
 
 @pytest.mark.parametrize("installed", ["0.14.1", "0.15.0rc1", "1.0.0rc1", "1.0.0"])
@@ -290,6 +291,7 @@ def test_subclass_observes_each_compiled_program() -> None:
     class RecordingDevice(QDMIDevice):
         programs: list[CompiledProgram | None]
 
+        @override
         def prepare_program(self, tape: QuantumScript) -> CompiledProgram | None:
             program = super().prepare_program(tape)
             self.programs.append(program)
@@ -393,6 +395,7 @@ def test_custom_measurement_keeps_sample_processing(ddsim_device: partial[QDMIDe
     import pennylane as qp
 
     class TwiceExpectation(qp.measurements.ExpectationMP):
+        @override
         def process_samples(
             self,
             samples: Sequence[complex],

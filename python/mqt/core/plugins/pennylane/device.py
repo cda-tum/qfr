@@ -23,8 +23,8 @@ __lazy_modules__ = {
     "operator",
     "packaging.specifiers",
     "packaging.version",
+    "pennylane",
     "pennylane.transforms",
-    "pennylane.transforms.core",
     "warnings",
 }
 
@@ -40,7 +40,8 @@ from packaging.specifiers import SpecifierSet
 from packaging.version import Version
 from pennylane.devices import Device, ExecutionConfig
 from pennylane.transforms import defer_measurements
-from pennylane.transforms.core import CompilePipeline
+from pennylane.transforms.core import CompilePipeline, Transform
+from typing_extensions import override
 
 from mqt.core import UntestedVersionWarning, mlir
 from mqt.core.mlir import CompiledProgram, QCProgram, compile_program
@@ -82,7 +83,7 @@ def _validate_parameter_names(parameters: Mapping[str, object], allowed: frozens
         raise ConfigurationError(msg)
 
 
-@qp.transform
+@Transform
 def _validate_finite_shots(tape: QuantumScript) -> tuple[tuple[QuantumScript], Any]:
     """Reject analytic execution before program conversion or submission.
 
@@ -98,7 +99,7 @@ def _validate_finite_shots(tape: QuantumScript) -> tuple[tuple[QuantumScript], A
     return (tape,), operator.itemgetter(0)
 
 
-@qp.transform
+@Transform
 def _defer_on_device_wires(tape: QuantumScript, wires: Wires) -> tuple[tuple[QuantumScript], Any]:
     """Defer measurements using unused device wires, including custom labels.
 
@@ -185,8 +186,8 @@ class QDMIDevice(Device):
             raise ConfigurationError(msg)
         self._max_retries = int(max_retries)
         self.last_job: PennyLaneJob | None = None
-        session_parameters = session_parameters.copy() if session_parameters else {}
-        job_parameters = job_parameters.copy() if job_parameters else {}
+        session_parameters = session_parameters.copy() if session_parameters is not None else {}
+        job_parameters = job_parameters.copy() if job_parameters is not None else {}
         _validate_parameter_names(session_parameters, QDMISessionParameters.__optional_keys__, "session")
         _validate_parameter_names(job_parameters, QDMIJobParameters.__optional_keys__, "job")
 
@@ -256,6 +257,7 @@ class QDMIDevice(Device):
         """Cumulative wall-clock time spent submitting and waiting for QDMI jobs."""
         return self._execution_time
 
+    @override
     def preprocess_transforms(self, execution_config: ExecutionConfig | None = None) -> CompilePipeline:
         """Return transforms for finite-shot execution and deferred measurements."""
         pipeline = CompilePipeline()
@@ -363,6 +365,7 @@ class QDMIDevice(Device):
             job.submit()
         return job
 
+    @override
     def execute(
         self,
         circuits: QuantumScriptOrBatch,
@@ -418,7 +421,7 @@ class DDSIMDevice(QDMIDevice):
             if isinstance(seed, bool) or not isinstance(seed, Integral) or seed not in range(1, _MAX_DDSIM_SEED + 1):
                 msg = f"seed must be None or an integer from 1 to {_MAX_DDSIM_SEED}, got {seed!r}."
                 raise ConfigurationError(msg)
-            if job_parameters and job_parameters.get("custom1") is not None:
+            if job_parameters is not None and job_parameters.get("custom1") is not None:
                 msg = "Specify the DDSIM seed with either seed or job parameter custom1, not both."
                 raise ConfigurationError(msg)
         if wires is not None:
@@ -435,6 +438,7 @@ class DDSIMDevice(QDMIDevice):
         )
         self._next_seed = None if seed is None else int(seed)
 
+    @override
     def _batch_submitter(self, count: int) -> Callable[[Sequence[int], Sequence[CompiledProgram], int], Job | None]:
         """Reserve streams and capture DDSIM submission state for a batch.
 

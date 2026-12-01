@@ -61,6 +61,8 @@ classifiers = [
 ]
 dependencies = [
   "nanobind-backend>=1",
+  "typing-extensions>=4.7; python_version<'3.15'",
+  "typing-extensions>=4.14; python_version>='3.15'",
 ]
 
 [[project.authors]]
@@ -104,6 +106,7 @@ catalyst = [
   """,
 ]
 pennylane = [
+  "packaging>=23.2",
   "pennylane>=0.45.1,<1",
 ]
 qiskit = [
@@ -164,9 +167,12 @@ cpp-lint = [
   "nanobind~=3.1.0",
 ]
 test-base = [
+  "coverage>=7.10.6",
+  "networkx>=2.6.2",
   "numpy>=2.1; python_version>='3.13'",
   "numpy>=2.3.2; python_version>='3.14'",
   "numpy>=2.5.2; python_version>='3.15'",
+  "packaging>=23.2",
   "pennylane>=0.45.1,<1",
   "pygraphviz>=2.0.2",
   "pytest>=9.0.1",
@@ -437,9 +443,12 @@ exclude = [
   "docs/**",
 ]
 
-[tool.ty.terminal]
-# Error if ty emits any warning-level diagnostics.
-error-on-warning = true
+[tool.ty.rules]
+all = "error"
+
+[tool.ty.analysis]
+strict-equality-semantics = true
+strict-generic-narrowing = true
 
 
 [tool.pytest]

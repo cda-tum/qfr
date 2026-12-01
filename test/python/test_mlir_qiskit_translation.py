@@ -47,6 +47,7 @@ from qiskit.circuit.parametervector import ParameterVectorElement
 from qiskit.quantum_info import Operator, Statevector, random_unitary
 from qiskit.transpiler import Layout, Target, TranspileLayout
 from qiskit_support import supports_qiskit_translation
+from typing_extensions import override
 
 from mqt.core.mlir import (
     CompilationOptions,
@@ -150,7 +151,7 @@ STANDARD_GATES = (
 def test_native_api_initialization_supports_concurrent_translation() -> None:
     """Initialize and reuse the native Qiskit API from concurrent translations."""
 
-    def _round_trip(_: int) -> str:
+    def _round_trip(_: int) -> object:
         circuit = QuantumCircuit(1)
         circuit.x(0)
         return QCProgram.from_qiskit(circuit).to_qiskit().data[0].operation.name
@@ -4400,7 +4401,7 @@ def test_numeric_import_decodes_parameters_at_most_twice(monkeypatch: pytest.Mon
     original = Instruction.params
     reads = 0
 
-    def parameters(instruction: Instruction) -> list[object]:
+    def parameters(instruction: Instruction) -> object:
         nonlocal reads
         reads += 1
         return original.fget(instruction)
@@ -5033,11 +5034,13 @@ def test_native_import_never_reads_gate_definitions(width: int) -> None:
 
     class DeviceGate(Gate):
         @property
+        @override
         def definition(self) -> QuantumCircuit:
             msg = "native import read a device gate definition"
             raise AssertionError(msg)
 
         @definition.setter
+        @override
         def definition(self, value: object) -> None:
             pass
 

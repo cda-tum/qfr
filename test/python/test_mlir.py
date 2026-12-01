@@ -334,12 +334,13 @@ def test_jeff_segment_round_trip(buffer_type: str) -> None:
     del program, segments
 
     restored = JeffProgram.from_segments(buffers)
-    for buffer in buffers:
+    while buffers:
+        buffer = buffers.pop()
         if isinstance(buffer, bytearray) or (isinstance(buffer, memoryview) and not buffer.readonly):
             buffer[:] = b"\0" * len(buffer)
         if isinstance(buffer, memoryview):
             buffer.release()
-    del buffer, buffers
+        del buffer
     assert set(sample(restored, shots=32, seed=1)) == {"00", "11"}
 
 

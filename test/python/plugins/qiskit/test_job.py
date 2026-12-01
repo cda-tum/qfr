@@ -705,8 +705,8 @@ def test_compiled_unsupported_format_preflight(
     assert not jobs
 
 
-def test_compiled_batch_rejects_non_circuit_inputs(recording_backend: RecordingBackend) -> None:
-    """Invalid later entries and artifact bindings cannot partially dispatch a batch."""
+def test_mixed_batch_parameter_bindings(recording_backend: RecordingBackend) -> None:
+    """Validate all entries before dispatching a mixed batch."""
     backend, jobs, _ = recording_backend
     circuit = QuantumCircuit(1, 1)
     circuit.measure(0, 0)
@@ -714,9 +714,14 @@ def test_compiled_batch_rejects_non_circuit_inputs(recording_backend: RecordingB
     assert isinstance(program, CompiledProgram)
     with pytest.raises(CircuitValidationError, match="Parameter bindings do not apply"):
         backend.run([circuit, program], parameter_values=[{}, {}])
+    with pytest.raises(CircuitValidationError, match="Failed to bind parameters for circuit 0"):
+        backend.run([circuit, program], parameter_values=[None, None])
     with pytest.raises(CircuitValidationError, match="QuantumCircuit or CompiledProgram"):
         backend.run([program, "invalid"])  # ty: ignore[invalid-argument-type] Exercise invalid user input.
     assert not jobs
+
+    result = backend.run([circuit, program], parameter_values=[{}, None], shots=4).result()
+    assert result.get_counts() == [{"0": 4}, {"0": 4}]
 
 
 def test_job_requires_bit_results(recording_backend: RecordingBackend) -> None:

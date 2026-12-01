@@ -28,6 +28,7 @@ from qiskit.circuit import (
 )
 from qiskit.circuit.library import CU3Gate, CUGate
 from qiskit.quantum_info import Operator, SparsePauliOp
+from typing_extensions import override
 
 from mqt.core.mlir import CompiledProgram, serialize_program
 from mqt.core.plugins.qiskit import (
@@ -148,13 +149,13 @@ class MockQDMIDevice:
 
         def duration(self, sites: list[MockQDMIDevice.MockSite] | None = None) -> float | None:
             """Return custom duration if defined for the provided sites."""
-            if self._duration and sites:
+            if self._duration and bool(sites):
                 return self._duration(sites)
             return None
 
         def fidelity(self, sites: list[MockQDMIDevice.MockSite] | None = None) -> float | None:
             """Return custom fidelity if defined for the provided sites."""
-            if self._fidelity and sites:
+            if self._fidelity and bool(sites):
                 return self._fidelity(sites)
             return None
 
@@ -267,7 +268,9 @@ class MockQDMIDevice:
         self._sites = [self.MockSite(i) for i in range(num_qubits)]
 
         if operations is None:
-            operations = ["h", *(["cz"] if num_qubits >= 2 else []), "ry", "rz", "measure"]
+            operations = ["h", "ry", "rz", "measure"]
+            if num_qubits >= 2:
+                operations.insert(1, "cz")
         self._operations = [self.MockOperation(op) for op in operations]
 
         if coupling_map is not None:
@@ -626,12 +629,14 @@ class ExecutionOptionsBackend(QDMIBackend):
     """Test device-specific option encoding without vendor dependencies."""
 
     @classmethod
+    @override
     def _default_options(cls) -> Options:
         options = super()._default_options()
         options.update_options(execution_mode="default")
         return options
 
-    def _job_parameters(self, options: Mapping[str, object]) -> QDMIJobParameters:  # ruff:ignore[no-self-use]
+    @override
+    def _job_parameters(self, options: Mapping[str, object]) -> QDMIJobParameters:
         mode = options["execution_mode"]
         assert options == {"execution_mode": mode}
         if mode not in {"default", "selected"}:
