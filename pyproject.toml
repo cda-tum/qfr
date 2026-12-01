@@ -456,6 +456,7 @@ possibly-missing-attribute = "error"
 possibly-missing-import = "error"
 possibly-unresolved-reference = "error"
 redundant-condition-strict = "error"
+unsound-yield = "error"
 
 [tool.ty.analysis]
 strict-equality-semantics = true
