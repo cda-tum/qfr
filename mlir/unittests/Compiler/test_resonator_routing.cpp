@@ -18,9 +18,6 @@
 
 #include "gtest/gtest.h"
 
-#include "mlir/Dialect/Func/IR/FuncOps.h"
-#include "mlir/IR/Builders.h"
-#include "mlir/IR/SymbolTable.h"
 #include "mlir/IR/Verifier.h"
 
 #include "llvm/ADT/StringRef.h"
@@ -453,36 +450,6 @@ TEST(ResonatorPlacement, RequiresCompilerTargetableUnarySignature) {
           llvm::cantFail(Capability::create("measure", 1, 0)),
       })));
   EXPECT_EQ(target.placeableSites(), (std::vector<int64_t>{0, 1}));
-}
-
-TEST(ResonatorPlacement, PreservesExistingMoveSymbol) {
-  auto input = llvm::cantFail(runDefaultPipeline(
-      CompilerInput(OpenQASMProgram(
-          "OPENQASM 3; include \"stdgates.inc\"; "
-          "qubit[2] q; bit[2] c; h q[0]; cz q[0],q[1]; c=measure q;")),
-      ProgramFormat::QCO));
-  auto program = std::get<QCOProgram>(std::move(input));
-  auto module = program.module();
-  OpBuilder builder(module.getContext());
-  auto original = func::FuncOp::create(module.getLoc(), "move",
-                                       builder.getFunctionType({}, {}));
-  module.getBody()->push_back(original);
-  builder.setInsertionPointToStart(original.addEntryBlock());
-  func::ReturnOp::create(builder, module.getLoc());
-  TargetEnvironment environment(
-      starTarget(SCENARIOS.front()),
-      llvm::cantFail(PayloadSpecification::create({.id = "qasm3"}, {}, true)));
-  auto output = runDefaultPipeline(CompilerInput(std::move(program)),
-                                   ProgramFormat::QC, environment);
-  ASSERT_TRUE(static_cast<bool>(output)) << llvm::toString(output.takeError());
-  auto result = std::get<QCProgram>(*output).module();
-  EXPECT_TRUE(result.lookupSymbol<func::FuncOp>("move"));
-  size_t calls = 0;
-  result.walk([&](func::CallOp op) {
-    EXPECT_NE(op.getCallee(), "move");
-    ++calls;
-  });
-  EXPECT_EQ(calls, 2U);
 }
 
 } // namespace

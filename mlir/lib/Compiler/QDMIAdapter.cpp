@@ -14,8 +14,6 @@
 #include "mqt/Dialect/CBit/IR/CBitOps.h"
 #include "mqt/Dialect/MQT/IR/MQTDialect.h"
 #include "mqt/Dialect/MQT/IR/PayloadVersion.h"
-#include "mqt/Dialect/MQT/Transforms/GlobalPhaseNormalization.h"
-#include "mqt/Dialect/MQT/Transforms/LegalizePayloadControlFlow.h"
 #include "mqt/Dialect/MQT/Transforms/Passes.h"
 #include "mqt/Dialect/QIR/QIRDefinitions.h"
 #include "mqt/Dialect/QIR/Utils/QIRUtils.h"
@@ -27,7 +25,7 @@
 #include "Export.h"
 #include "TerminalReadout.h"
 
-#include "mlir/IR/PatternMatch.h"
+#include "mlir/Pass/PassManager.h"
 #include "mlir/Support/LLVM.h"
 
 #include "llvm/ADT/ArrayRef.h"
@@ -1089,68 +1087,68 @@ CompiledProgram::serializeAttached(QCProgram program,
   if (!format) {
     return format.takeError();
   }
+  const auto output = environment.payloadSpecification().compilerOutput();
+  const bool openQASM =
+      output == ProgramFormat::OpenQASM2 || output == ProgramFormat::OpenQASM3;
   const auto context = program.context();
   CompilerDiagnostics diagnostics(context.get());
   // Native cleanup preserves physical site IDs and their recorded layout.
-  if (failed(runWithPassManager(program.module(), populateQCCleanupPipeline,
-                                "failed to clean up native QC", options,
+  const auto prepare = [&](OpPassManager& pm) {
+    if (output) {
+      populateExportPreparationPipeline(pm, *output, &environment, *context);
+    }
+    if (openQASM) {
+      // OpenQASM preparation owns memory promotion and phase handling.
+      populateQCStructuralCleanupPipeline(pm);
+    } else {
+      populateQCCleanupPipeline(pm);
+    }
+    pm.addPass(mqt::createLegalizeControlFlow());
+  };
+  if (failed(runWithPassManager(program.module(), prepare,
+                                "failed to prepare native QC", options,
                                 true))) {
     return diagnostics.takeError(
         std::make_error_code(std::errc::invalid_argument));
   }
-  if (failed(mqt::legalizePayloadControlFlow(
-          program.module(), environment.payloadSpecification()))) {
-    return diagnostics.takeError(
-        std::make_error_code(std::errc::invalid_argument));
-  }
+  auto entry = mqt::getEntryPoint(program.module());
   std::optional<size_t> resultWidth = 0;
-  if (auto entry = mqt::getEntryPoint(program.module())) {
-    for (auto type : entry.getResultTypes()) {
-      if (auto reg = dyn_cast<cbit::RegisterType>(type)) {
-        *resultWidth += reg.getWidth();
-      } else if (type.isInteger(1)) {
-        ++*resultWidth;
-      } else {
-        resultWidth.reset();
-        break;
-      }
+  for (auto type : entry.getResultTypes()) {
+    if (auto reg = dyn_cast<cbit::RegisterType>(type)) {
+      *resultWidth += reg.getWidth();
+    } else if (type.isInteger(1)) {
+      ++*resultWidth;
+    } else {
+      resultWidth.reset();
+      break;
     }
-  } else {
-    resultWidth.reset();
   }
   std::optional<ResultLayout> layout;
-  auto normalized = normalizeTerminalReadout(program.module());
+  auto normalized = normalizeTerminalReadout(entry);
   if (!normalized) {
     return normalized.takeError();
   }
   if (*normalized && !(*normalized)->isIdentity()) {
     layout = std::move(**normalized);
   }
-  if (*format == QDMI_PROGRAM_FORMAT_QPY) {
-    const auto exporter = qpyExporter.load();
-    if (exporter == nullptr) {
-      return createStringError(
-          std::make_error_code(std::errc::not_supported),
-          "QPY output requires the Python Qiskit bindings");
-    }
-    auto payload = exporter(std::move(program));
-    if (!payload) {
-      return payload.takeError();
-    }
-    return CompiledProgram(environment, std::move(*payload), *format,
-                           std::move(layout), resultWidth);
-  }
-  // qdmiFormatForPayload accepted the format, so the compiler emits it.
-  auto exported = exportQCProgram(
-      std::move(program), *environment.payloadSpecification().compilerOutput(),
-      options);
-  if (failed(exported)) {
-    return diagnostics.takeError(
-        std::make_error_code(std::errc::invalid_argument));
-  }
   Expected<std::string> payload = [&]() -> Expected<std::string> {
-    if (auto* qasm = std::get_if<OpenQASMProgram>(&*exported)) {
-      return std::move(*qasm).intoSource();
+    if (*format == QDMI_PROGRAM_FORMAT_QPY) {
+      const auto exporter = qpyExporter.load();
+      if (exporter == nullptr) {
+        return createStringError(
+            std::make_error_code(std::errc::not_supported),
+            "QPY output requires the Python Qiskit bindings");
+      }
+      return exporter(std::move(program));
+    }
+    // qdmiFormatForPayload accepted the format, so the compiler emits it.
+    auto exported = finishQCExport(std::move(program), *output, options);
+    if (failed(exported)) {
+      return diagnostics.takeError(
+          std::make_error_code(std::errc::invalid_argument));
+    }
+    if (auto* source = std::get_if<OpenQASMProgram>(&*exported)) {
+      return std::move(*source).intoSource();
     }
     if (auto* json = std::get_if<IQMJSONProgram>(&*exported)) {
       return std::move(*json).intoSource();

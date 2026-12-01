@@ -1776,6 +1776,7 @@ TEST(CompilerQDMIAdapterTest, ReconstructsTerminalReceiverReadout) {
   EXPECT_EQ(layout.rawWidth, 2);
   EXPECT_EQ(layout.bits.size(), 5);
   EXPECT_EQ(llvm::cantFail(layout.decodeBits("10")), "10101");
+  EXPECT_EQ(compiled->resultWidth(), 5);
   EXPECT_EQ(compiled->payload().find("output "), std::string::npos);
   EXPECT_EQ(compiled->payload().find("= \""), std::string::npos);
   EXPECT_NE(compiled->payload().find("x $2;"), std::string::npos);
@@ -1785,6 +1786,46 @@ TEST(CompilerQDMIAdapterTest, ReconstructsTerminalReceiverReadout) {
   ASSERT_TRUE(llvm::cantFail(job.wait()));
   for (const auto& shot : llvm::cantFail(job.getShots())) {
     EXPECT_EQ(llvm::cantFail(layout.decodeBits(shot)), "10101");
+  }
+}
+
+TEST(CompilerQDMIAdapterTest, DecodesReadoutInHelpers) {
+  const auto device = openTwoQubitDdsimDevice();
+  for (const auto format :
+       {QDMI_PROGRAM_FORMAT_QASM2, QDMI_PROGRAM_FORMAT_QIRBASESTRING}) {
+    SCOPED_TRACE(format);
+    auto program = mlir::QCProgram::fromMLIRString(R"mlir(module {
+      func.func private @read(%q: !qc.qubit) -> i1 {
+        %bit = qc.measure %q : !qc.qubit -> i1
+        return %bit : i1
+      }
+      func.func @main() -> !cbit.reg<3> attributes {mqt.entry_point} {
+        %zero = arith.constant 0 : index
+        %one = arith.constant 1 : index
+        %q0 = qc.static 0 : !qc.qubit
+        %q1 = qc.static 1 : !qc.qubit
+        %bits = cbit.alloc(#cbit.init<zero>) : !cbit.reg<3>
+        qc.x %q1 : !qc.qubit
+        %first = func.call @read(%q1) : (!qc.qubit) -> i1
+        cbit.store %first, %bits[%zero] : !cbit.reg<3>
+        %second = qc.measure %q0 : !qc.qubit -> i1
+        cbit.store %second, %bits[%one] : !cbit.reg<3>
+        return %bits : !cbit.reg<3>
+      }
+    })mlir");
+    MQT_ASSERT_SUCCESS(program);
+    auto compiled =
+        mlir::CompiledProgram::serialize(std::move(*program), device, format);
+    MQT_ASSERT_SUCCESS(compiled);
+    EXPECT_EQ(compiled->resultWidth(), 3);
+    ASSERT_TRUE(compiled->resultLayout());
+    auto job = llvm::cantFail(
+        device.submitJob(compiled->payload(), format, {.shots = 1}));
+    ASSERT_TRUE(llvm::cantFail(job.wait()));
+    const auto& layout = *compiled->resultLayout();
+    const auto shots = llvm::cantFail(job.getShots());
+    ASSERT_EQ(shots.size(), 1U);
+    EXPECT_EQ(llvm::cantFail(layout.decodeBits(shots.front())), "001");
   }
 }
 
@@ -1868,10 +1909,15 @@ module {
   func.func @main() -> !cbit.reg<1> attributes {mqt.entry_point} {
     %zero = arith.constant 0 : index
     %q = qc.alloc : !qc.qubit
+    %other = qc.alloc : !qc.qubit
     %c = qc.measure %q : !qc.qubit -> i1
     %r = cbit.alloc(#cbit.init<zero>) : !cbit.reg<1>
     cbit.store %c, %r[%zero] : !cbit.reg<1>
-    scf.if %c { func.call @helper(%c, %q) : (i1, !qc.qubit) -> () }
+    scf.if %c {
+      %d = qc.measure %other : !qc.qubit -> i1
+      func.call @helper(%d, %q) : (i1, !qc.qubit) -> ()
+    }
+    qc.dealloc %other : !qc.qubit
     qc.dealloc %q : !qc.qubit
     return %r : !cbit.reg<1>
   }
@@ -1895,6 +1941,9 @@ module {
       std::move(singleBranch), mlir::TargetEnvironment(target, bounded));
   MQT_ASSERT_SUCCESS(acceptedBranch);
   EXPECT_EQ(acceptedBranch->payload().find("if (true)"), std::string::npos);
+  auto acceptedNested = mlir::CompiledProgram::serialize(
+      nested.copy(), mlir::TargetEnvironment(target, full));
+  MQT_ASSERT_SUCCESS(acceptedNested);
   auto rejectedNested = mlir::CompiledProgram::serialize(
       std::move(nested), mlir::TargetEnvironment(target, bounded));
   EXPECT_FALSE(static_cast<bool>(rejectedNested));

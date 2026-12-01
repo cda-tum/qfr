@@ -318,7 +318,7 @@ static void populateTargetPreparationCleanup(OpPassManager& pm) {
   // The module cleanup owns canonicalization and dead symbols.
   pm.addPass(createInlinerPass({}, [](OpPassManager&) {}));
   // Defer tensor shrinking until decomposition and placement.
-  populateQCOCleanupPipeline(pm, /*removeUnusedValues=*/false);
+  populateQCOCleanupPipeline(pm, /*shrinkQubitTensors=*/false);
 }
 
 namespace {
@@ -597,7 +597,7 @@ static void populateTargetCompilationPipeline(
   pm.addPass(qco::createUnrollLoopsForPayload());
   pm.addPass(createSCCPPass());
   // Unrolling exposes static register indices and tensor slots.
-  populateQCOCleanupPipeline(pm, /*removeUnusedValues=*/false);
+  populateQCOCleanupPipeline(pm, /*shrinkQubitTensors=*/false);
   pm.addPass(qco::createLegalizeControlFlow());
   populateDecompositionAndPlacement(pm, target);
   pm.addPass(qco::createFuseTwoQubitGates(target));

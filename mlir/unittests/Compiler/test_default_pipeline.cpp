@@ -546,6 +546,26 @@ ok = measure q;
   EXPECT_EQ(counts->begin()->first, "1");
 }
 
+TEST(OpenQASMCompilerOutputTest, PreservesDefinedValuesOnUnreachableLoopEdges) {
+  auto program = QCProgram::fromOpenQASMString(
+      "OPENQASM 3; include \"stdgates.inc\"; qubit q; output bit[1] c; "
+      "int i = 0; while (true) { i += 1; if (i > 0) { break; } x q; i += 1; } "
+      "c[0] = i == 1;");
+  MQT_ASSERT_SUCCESS(program);
+  auto emitted =
+      runDefaultPipeline(std::move(*program), ProgramFormat::OpenQASM3);
+  MQT_ASSERT_SUCCESS(emitted);
+  auto restored = QCProgram::fromOpenQASMString(
+      std::get<OpenQASMProgram>(*emitted).source());
+  MQT_ASSERT_SUCCESS(restored);
+  auto qco = std::move(*restored).intoQCO();
+  ASSERT_TRUE(mlir::succeeded(qco));
+  auto counts = qco::sample(mlir::mqt::getEntryPoint(qco->module()), 1, 42);
+  ASSERT_TRUE(succeeded(counts));
+  ASSERT_EQ(counts->size(), 1);
+  EXPECT_EQ(counts->begin()->first, "1");
+}
+
 TEST(OpenQASMCompilerOutputTest, LowersAffineQuantumLoopsToJeff) {
   constexpr llvm::StringLiteral source = R"qasm(
 OPENQASM 3.0;

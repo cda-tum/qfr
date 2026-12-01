@@ -931,11 +931,11 @@ class QCProgram(Program):
 
     @staticmethod
     def from_mlir_str(source: str) -> QCProgram:
-        """Parse a QC MLIR source string."""
+        """Parse QC MLIR with a function marked ``mqt.entry_point``."""
 
     @staticmethod
     def from_mlir_file(path: str | os.PathLike) -> QCProgram:
-        """Parse QC MLIR from a file."""
+        """Read a QC MLIR file with a function marked ``mqt.entry_point``."""
 
     @staticmethod
     def from_openqasm_str(source: str) -> QCProgram:
@@ -994,11 +994,12 @@ class QCProgram(Program):
     def to_openqasm2(self, *, copy: bool = False) -> OpenQASMProgram:
         """Emit OpenQASM 2, discarding program-wide global phase.
 
-        Parameters must be bound, indices static, and classical storage limited to
-        output registers written by measurements. Register-equality conditions can guard
-        gates, resets, and measurements. Other runtime control flow and unsupported
-        modifiers raise an error. Use ``compile_program`` to lower static loops before
-        export.
+        Direct export preserves the program qubits. It inlines functions and unrolls
+        bounded loops, including loops with a bound supplied by the caller. Parameters
+        must be bound, indices static, and classical storage limited to output
+        registers written by measurements. Register-equality conditions can guard gates, resets, and
+        measurements. Other runtime control flow and modifiers without an OpenQASM 2
+        form raise an error.
 
         The source is consumed, including on failure. Set ``copy=True`` to preserve it.
 
@@ -1009,8 +1010,8 @@ class QCProgram(Program):
     def to_openqasm3(self, *, copy: bool = False) -> OpenQASMProgram:
         """Emit this QC program as OpenQASM 3.
 
-        Export promotes eligible classical storage to SSA values. Use ``compile_program``
-        for optimization before export.
+        Direct export preserves the program qubits and emits reusable gate definitions.
+        It inlines other helpers. Use ``compile_program`` to optimize before export.
 
         The source is consumed, including when export fails. Set ``copy=True`` to preserve it.
 
@@ -1148,11 +1149,11 @@ class QCOProgram(Program):
 
     @staticmethod
     def from_mlir_str(source: str) -> QCOProgram:
-        """Parse a QCO MLIR source string."""
+        """Parse QCO MLIR with a function marked ``mqt.entry_point``."""
 
     @staticmethod
     def from_mlir_file(path: str | os.PathLike) -> QCOProgram:
-        """Parse QCO MLIR from a file."""
+        """Read a QCO MLIR file with a function marked ``mqt.entry_point``."""
 
     def copy(self) -> QCOProgram:
         """Return an independent copy of this program."""

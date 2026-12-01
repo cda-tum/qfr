@@ -18,8 +18,8 @@
 #include "mqt/Dialect/MQT/IR/MQTDialect.h"
 #include "mqt/Dialect/MQT/IR/PayloadVersion.h"
 #include "mqt/Dialect/MQT/IR/QubitLayout.h"
+#include "mqt/Dialect/MQT/Transforms/GlobalPhaseNormalization.h"
 #include "mqt/Dialect/MQT/Transforms/LegalizePayloadControlFlow.h"
-#include "mqt/Dialect/MQT/Transforms/Passes.h"
 #include "mqt/Dialect/MQT/Utils/ConstantFolding.h"
 #include "mqt/Dialect/MQT/Utils/Parameters.h"
 #include "mqt/Dialect/QC/IR/QCDialect.h"
@@ -3069,10 +3069,6 @@ exportCircuitImpl(mlir::QCProgram program, const mlir::CompilerTarget* target,
                   const TargetUse use) {
   auto moduleOp = program.module();
   auto function = mlir::mqt::getEntryPoint(moduleOp);
-  if (!function) {
-    throw std::runtime_error(
-        "QC to Qiskit export requires an mqt.entry_point function");
-  }
   std::optional<mlir::mqt::QubitLayout> layout;
   if (const auto attr = moduleOp->getAttr(mlir::mqt::kLayoutAttr)) {
     auto parsed = mlir::mqt::QubitLayout::fromAttr(
@@ -3248,8 +3244,9 @@ exportCircuitImpl(mlir::QCProgram program, const mlir::CompilerTarget* target,
     throw nb::value_error(attached.error().str().c_str());
   }
   const auto& environment = attached.environment();
-  if (environment.dropsGlobalPhases()) {
-    mlir::mqt::dropGlobalPhases(program.module());
+  if (environment.dropsGlobalPhases() &&
+      failed(mlir::mqt::normalizeAndDropEntryPhase(program.module()))) {
+    throw std::runtime_error("failed to discard the global phase");
   }
   return exportCircuitImpl(std::move(program), &environment.target(),
                            &environment.payloadSpecification(), use);

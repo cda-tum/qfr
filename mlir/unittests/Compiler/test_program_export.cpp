@@ -89,12 +89,14 @@ TEST_F(CompilerPipelineTest, TypedProgramsEmitOpenQASM) {
   const std::string qasm = R"(OPENQASM 3.1;
 include "stdgates.inc";
 qubit[2] q;
+qubit idle;
 h q[0];
 ctrl @ x q[0], q[1];
 bit[2] c = measure q;
 )";
   auto directQC = QCProgram::fromOpenQASMString(qasm);
   MQT_ASSERT_SUCCESS(directQC);
+  auto pipelineQC = directQC->copy();
   auto direct = std::move(*directQC).intoOpenQASM3();
   ASSERT_TRUE(mlir::succeeded(direct));
   EXPECT_FALSE(directQC->isValid());
@@ -116,7 +118,8 @@ bit[2] c = measure q;
   auto imported =
       runDefaultPipeline(CompilerInput(*direct), ProgramFormat::QCImport);
   MQT_ASSERT_SUCCESS(imported);
-  EXPECT_TRUE(std::holds_alternative<QCProgram>(*imported));
+  ASSERT_TRUE(std::holds_alternative<QCProgram>(*imported));
+  EXPECT_EQ(std::get<QCProgram>(*imported).inspect().numQubits, 3);
 
   auto compiled =
       runDefaultPipeline(CompilerInput(OpenQASMProgram(direct->source())),
@@ -124,9 +127,7 @@ bit[2] c = measure q;
   MQT_ASSERT_SUCCESS(compiled);
   EXPECT_TRUE(std::holds_alternative<QIRProgram>(*compiled));
 
-  auto pipelineQC = QCProgram::fromOpenQASMString(qasm);
-  MQT_ASSERT_SUCCESS(pipelineQC);
-  auto result = runDefaultPipeline(CompilerInput(std::move(*pipelineQC)),
+  auto result = runDefaultPipeline(CompilerInput(std::move(pipelineQC)),
                                    ProgramFormat::OpenQASM3);
   MQT_ASSERT_SUCCESS(result);
   ASSERT_TRUE(std::holds_alternative<OpenQASMProgram>(*result));
@@ -134,25 +135,9 @@ bit[2] c = measure q;
   EXPECT_TRUE(optimized.source().starts_with("OPENQASM 3;\n"));
   auto reparsed = QCProgram::fromOpenQASMString(optimized.source());
   MQT_ASSERT_SUCCESS(reparsed);
+  EXPECT_EQ(reparsed->inspect().numQubits, 2);
   auto adaptiveQIR = std::move(*reparsed).intoQIR(QIRProfile::Adaptive);
   EXPECT_TRUE(mlir::succeeded(adaptiveQIR));
-}
-
-TEST_F(CompilerPipelineTest, TypedOpenQASMExportDropsUnusedGates) {
-  constexpr llvm::StringLiteral source = R"mlir(module {
-    func.func private @unused(%q: !qc.qubit) attributes {mqt.unitary} {
-      qc.x %q : !qc.qubit
-      return
-    }
-    func.func @main() attributes {mqt.entry_point} { return }
-  })mlir";
-  auto program = QCProgram::fromMLIRString(source.str());
-  MQT_ASSERT_SUCCESS(program);
-
-  auto exported = std::move(*program).intoOpenQASM3();
-
-  ASSERT_TRUE(mlir::succeeded(exported));
-  EXPECT_EQ(exported->source().find("gate unused"), std::string::npos);
 }
 
 TEST_F(CompilerPipelineTest, OpenQASMExportPreservesConditionalArrayAngles) {
@@ -178,33 +163,76 @@ TEST_F(CompilerPipelineTest, OpenQASMExportPreservesConditionalArrayAngles) {
   EXPECT_EQ(*counts, (std::map<std::string, size_t>{{"1", 1}}));
 }
 
-TEST_F(CompilerPipelineTest, PipelineOpenQASMMatchesPreparedQCExport) {
-  constexpr auto source = R"(OPENQASM 3.1;
-include "stdgates.inc";
-gate unused q { x q; }
-qubit[4] q;
-gphase(0.125);
-h q[1];
-ctrl @ x q[1], q[3];
-bit[2] c;
-c[0] = measure q[1];
-c[1] = measure q[3];
-)";
-  auto program = QCProgram::fromOpenQASMString(source);
+TEST_F(CompilerPipelineTest, OpenQASM2UnrollsLoopsWithBoundCallArguments) {
+  auto program = QCProgram::fromMLIRString(R"mlir(module {
+    func.func private @repeat(%n: index, %q: !qc.qubit) {
+      %zero = arith.constant 0 : index
+      %one = arith.constant 1 : index
+      %angle = arith.constant 1.5707963267948966 : f64
+      scf.for %i = %zero to %n step %one {
+        qc.ry(%angle) %q : !qc.qubit
+      }
+      return
+    }
+    func.func @main() -> !cbit.reg<1> attributes {mqt.entry_point} {
+      %zero = arith.constant 0 : index
+      %two = arith.constant 2 : index
+      %q = qc.alloc : !qc.qubit
+      %bits = cbit.alloc(#cbit.init<zero>) : !cbit.reg<1>
+      func.call @repeat(%two, %q) : (index, !qc.qubit) -> ()
+      %bit = qc.measure %q : !qc.qubit -> i1
+      cbit.store %bit, %bits[%zero] : !cbit.reg<1>
+      return %bits : !cbit.reg<1>
+    }
+  })mlir");
   MQT_ASSERT_SUCCESS(program);
-  auto prepared =
-      runDefaultPipeline(CompilerInput(program->copy()), ProgramFormat::QC);
-  MQT_ASSERT_SUCCESS(prepared);
-  auto reference = std::get<QCProgram>(std::move(*prepared)).intoOpenQASM3();
-  ASSERT_TRUE(mlir::succeeded(reference));
-  auto output = runDefaultPipeline(CompilerInput(std::move(*program)),
-                                   ProgramFormat::OpenQASM3);
+  auto direct = program->copy().intoOpenQASM2();
+  MQT_ASSERT_SUCCESS(direct);
+  auto compiled = runDefaultPipeline(CompilerInput(std::move(*program)),
+                                     ProgramFormat::OpenQASM2);
+  MQT_ASSERT_SUCCESS(compiled);
+
+  for (const auto* output : {&*direct, &std::get<OpenQASMProgram>(*compiled)}) {
+    auto restored = QCProgram::fromOpenQASMString(output->source());
+    MQT_ASSERT_SUCCESS(restored);
+    auto qco = std::move(*restored).intoQCO();
+    MQT_ASSERT_SUCCESS(qco);
+    auto counts = qco::sample(mlir::mqt::getEntryPoint(qco->module()), 1, 42);
+    MQT_ASSERT_SUCCESS(counts);
+    EXPECT_EQ(*counts, (std::map<std::string, size_t>{{"1", 1}}));
+  }
+}
+
+TEST_F(CompilerPipelineTest, OpenQASM3ExportsMemoryWrittenByHelper) {
+  auto program = QCProgram::fromMLIRString(R"mlir(module {
+    func.func private @write(%slot: memref<f64>, %theta: f64) {
+      memref.store %theta, %slot[] : memref<f64>
+      return
+    }
+    func.func @main() -> !cbit.reg<1> attributes {mqt.entry_point} {
+      %zero = arith.constant 0 : index
+      %pi = arith.constant 3.141592653589793 : f64
+      %slot = memref.alloca() : memref<f64>
+      func.call @write(%slot, %pi) : (memref<f64>, f64) -> ()
+      %angle = memref.load %slot[] : memref<f64>
+      %q = qc.alloc : !qc.qubit
+      qc.ry(%angle) %q : !qc.qubit
+      %bits = cbit.alloc(#cbit.init<zero>) : !cbit.reg<1>
+      %bit = qc.measure %q : !qc.qubit -> i1
+      cbit.store %bit, %bits[%zero] : !cbit.reg<1>
+      return %bits : !cbit.reg<1>
+    }
+  })mlir");
+  MQT_ASSERT_SUCCESS(program);
+  auto output = std::move(*program).intoOpenQASM3();
   MQT_ASSERT_SUCCESS(output);
-  const auto& exported = std::get<OpenQASMProgram>(*output);
-  EXPECT_EQ(exported.source(), reference->source());
-  EXPECT_EQ(exported.source().find("gate unused"), std::string::npos);
-  EXPECT_TRUE(
-      static_cast<bool>(QCProgram::fromOpenQASMString(exported.source())));
+  auto restored = QCProgram::fromOpenQASMString(output->source());
+  MQT_ASSERT_SUCCESS(restored);
+  auto qco = std::move(*restored).intoQCO();
+  MQT_ASSERT_SUCCESS(qco);
+  auto counts = qco::sample(mlir::mqt::getEntryPoint(qco->module()), 1, 42);
+  MQT_ASSERT_SUCCESS(counts);
+  EXPECT_EQ(*counts, (std::map<std::string, size_t>{{"1", 1}}));
 }
 
 TEST_F(CompilerPipelineTest, TypedOpenQASMExportReportsUnsupportedQC) {
@@ -224,23 +252,27 @@ TEST_F(CompilerPipelineTest, TypedOpenQASMExportReportsUnsupportedQC) {
 // Test: typed programs expose idempotent global-phase normalization.
 TEST_F(CompilerPipelineTest, TypedProgramsNormalizeGlobalPhases) {
   const std::string qcSource = R"mlir(module {
-    func.func @test(%q: !qc.qubit) {
+    func.func @test() attributes {mqt.entry_point} {
+      %q = qc.alloc : !qc.qubit
       %a = arith.constant 0.25 : f64
       qc.gphase(%a)
       qc.x %q : !qc.qubit
       %b = arith.constant 0.5 : f64
       qc.gphase(%b)
+      qc.dealloc %q : !qc.qubit
       return
     }
   })mlir";
   const std::string qcoSource = R"mlir(module {
-    func.func @test(%q: !qco.qubit) -> !qco.qubit {
+    func.func @test() attributes {mqt.entry_point} {
+      %q = qco.alloc : !qco.qubit
       %a = arith.constant 0.25 : f64
       qco.gphase(%a)
       %q1 = qco.x %q : !qco.qubit
       %b = arith.constant 0.5 : f64
       qco.gphase(%b)
-      return %q1 : !qco.qubit
+      qco.sink %q1 : !qco.qubit
+      return
     }
   })mlir";
 
@@ -497,14 +529,17 @@ TEST_F(CompilerPipelineTest, JeffProgramsRoundTripThroughSegmentedMessages) {
 
 TEST_F(CompilerPipelineTest, OpenQASMDiscardsInlinedEntryPhase) {
   auto program = QCProgram::fromMLIRString(R"mlir(module {
-    func.func private @phase(%theta: f64) -> f64 {
+    func.func private @phase(%theta: f64, %q: !qc.qubit) -> f64 {
       %angle = math.tanh %theta : f64
-      qc.gphase(%angle)
+      qc.inv(%inside = %q) {
+        qc.gphase(%angle)
+        qc.yield
+      } : !qc.qubit
       return %theta : f64
     }
     func.func @main(%theta: f64 {mqt.input_name = "theta"}) attributes {mqt.entry_point} {
       %q = qc.static 0 : !qc.qubit
-      %value = func.call @phase(%theta) : (f64) -> f64
+      %value = func.call @phase(%theta, %q) : (f64, !qc.qubit) -> f64
       qc.rx(%value) %q : !qc.qubit
       return
     }

@@ -845,10 +845,9 @@ TEST_F(QCTest, UnitaryVerifierRejectsInvalidFunctionAndCallContracts) {
   EXPECT_TRUE(failed(call.verifySymbolUses(symbols)));
 }
 
-TEST_F(QCTest, CleanupPrunesUnitaryFunctionsAndSignatures) {
+TEST_F(QCTest, CleanupPrunesUnreachableUnitaryFunctions) {
   auto moduleOp = parseSourceString<ModuleOp>(R"mlir(module {
-    func.func private @used(%theta: f64, %unusedTheta: f64,
-                            %q: !qc.qubit, %unusedQubit: !qc.qubit)
+    func.func private @used(%theta: f64, %q: !qc.qubit)
         attributes {mqt.unitary} {
       qc.rz(%theta) %q : !qc.qubit
       return
@@ -863,17 +862,13 @@ TEST_F(QCTest, CleanupPrunesUnitaryFunctionsAndSignatures) {
     }
     func.func @main() attributes {mqt.entry_point} {
       %theta = arith.constant 1.0 : f64
-      %unusedTheta = arith.constant 2.0 : f64
       %q = qc.alloc : !qc.qubit
-      %unusedQubit = qc.alloc : !qc.qubit
       %false = arith.constant false
       scf.if %false {
         qc.call @conditional(%q) : !qc.qubit
       }
-      qc.call @used(%theta, %unusedTheta, %q, %unusedQubit)
-          : f64, f64, !qc.qubit, !qc.qubit
+      qc.call @used(%theta, %q) : f64, !qc.qubit
       qc.dealloc %q : !qc.qubit
-      qc.dealloc %unusedQubit : !qc.qubit
       return
     }
   })mlir",
@@ -882,15 +877,14 @@ TEST_F(QCTest, CleanupPrunesUnitaryFunctionsAndSignatures) {
   ASSERT_TRUE(succeeded(verify(*moduleOp)));
   ASSERT_TRUE(succeeded(runQCCleanupPipeline(*moduleOp)));
   EXPECT_TRUE(succeeded(verify(*moduleOp)));
-  auto used = moduleOp->lookupSymbol<func::FuncOp>("used");
-  ASSERT_TRUE(used);
-  EXPECT_EQ(used.getNumArguments(), 2);
-  auto call =
-      *mlir::mqt::getEntryPoint(*moduleOp).getBody().getOps<CallOp>().begin();
-  EXPECT_EQ(call.getNumOperands(), 2);
+  auto entry = mlir::mqt::getEntryPoint(*moduleOp);
+  ASSERT_TRUE(entry);
+  auto calls = entry.getBody().getOps<CallOp>();
+  ASSERT_TRUE(llvm::hasSingleElement(calls));
+  auto call = *calls.begin();
+  EXPECT_EQ(call.getCallee(), "used");
   EXPECT_FALSE(moduleOp->lookupSymbol<func::FuncOp>("unused"));
   EXPECT_FALSE(moduleOp->lookupSymbol<func::FuncOp>("conditional"));
-  EXPECT_TRUE(mlir::mqt::getEntryPoint(*moduleOp));
 }
 
 TEST_F(QCTest, DirectSingleQubitPowBuilder) {

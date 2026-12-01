@@ -189,10 +189,11 @@ verifyProgramModule(const std::shared_ptr<MLIRContext>& context,
                                  << " program with a different MLIR context";
   }
   context->getOrLoadDialect<mqt::MQTDialect>();
-  if (failed(verify(moduleOp)) ||
-      (!mqt::getEntryPoint(moduleOp) &&
-       failed(mqt::verifyQuantumAllocations(moduleOp)))) {
+  if (failed(verify(moduleOp))) {
     return failure();
+  }
+  if (!mqt::getEntryPoint(moduleOp)) {
+    return moduleOp.emitError("expected an 'mqt.entry_point' function");
   }
   if (dialect == ProgramDialect::QC) {
     if (containsProgramOperations(moduleOp, ProgramDialect::QCO)) {
