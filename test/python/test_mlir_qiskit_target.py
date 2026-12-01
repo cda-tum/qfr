@@ -894,10 +894,10 @@ def test_default_controlled_gate_discovery_preserves_routing(gate: Gate) -> None
         target = CompilerTarget.from_qiskit(source)
     assert target.couplings == [(0, 1), (1, 2)]
     assert gate.name not in {operation.name for operation in target.operations}
-    if isinstance(gate, CPhaseGate):
+    if isinstance(gate, (CPhaseGate, CUGate)):
         selected = CompilerTarget.from_qiskit(source, operation_names=list(source.operation_names))
-        assert selected.supports_operation("cp", 2, 1, [0, 2])
-        assert "cp" in {op.name for op in CompilerTarget.NativeOperations.from_qiskit(source).operations}
+        assert selected.supports_operation(gate.name, 2, len(gate.params), [0, 2])
+        assert gate.name in {op.name for op in CompilerTarget.NativeOperations.from_qiskit(source).operations}
     else:
         with pytest.raises(ValueError, match=f"unsupported operation for '{gate.name}'"):
             CompilerTarget.from_qiskit(source, operation_names=[gate.name])
@@ -1444,6 +1444,7 @@ def test_device_executes_controlled_qir_with_exact_phase() -> None:
     circuit.append(library.SwapGate().control(annotated=False), [0, 3, 4])
     circuit.append(library.RCCXGate().control(annotated=False), [0, 1, 2, 3])
     circuit.mcx([0, 1], 4)
+    circuit.mcx([0, 1, 4], 2)
     circuit.mcp(0.41, [0, 1], 4)
     expected = Statevector.from_instruction(circuit).data
 

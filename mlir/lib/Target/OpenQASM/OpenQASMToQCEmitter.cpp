@@ -1034,19 +1034,12 @@ private:
         resolveQubit(reference, gateQubits, indices.front()));
   }
 
-  static Value
-  emitOpenQASM3Phase(OpBuilder& opBuilder, const Location loc,
-                     ValueRange uParameters,
-                     const std::optional<Value> extraPhase = std::nullopt) {
+  static Value emitOpenQASM3Phase(OpBuilder& opBuilder, const Location loc,
+                                  ValueRange uParameters) {
     assert(uParameters.size() == 3);
     auto half = arith::ConstantFloatOp::create(
         opBuilder, loc, opBuilder.getF64Type(), APFloat(0.5));
-    Value result =
-        opBuilder.createOrFold<arith::MulFOp>(loc, uParameters[0], half);
-    if (extraPhase) {
-      result = opBuilder.createOrFold<arith::AddFOp>(loc, result, *extraPhase);
-    }
-    return result;
+    return opBuilder.createOrFold<arith::MulFOp>(loc, uParameters[0], half);
   }
 
   static Value emitOpenQASM2UPhase(OpBuilder& opBuilder, const Location loc,
@@ -1120,24 +1113,12 @@ private:
     if (qubits.size() != catalog->qubitCount()) {
       return failure();
     }
-    const size_t controls = catalog->controlCount;
+    // emitStandardGate owns the controls intrinsic to the gate (e.g. CU).
+    const auto controls =
+        catalog->controlCount -
+        qc::getStandardGateDescriptor(catalog->gate).controlCount;
     auto controlValues = qubits.take_front(controls);
     auto targets = qubits.drop_front(controls);
-    if (catalog->gate == qc::StandardGate::CU) {
-      if (controls != 1 || parameters.size() != 4 || targets.size() != 1) {
-        return failure();
-      }
-      auto relativePhase = emitOpenQASM3Phase(
-          opBuilder, loc, parameters.take_front(3), parameters.back());
-      qc::POp::create(opBuilder, loc, controlValues.front(), relativePhase);
-      LogicalResult result = success();
-      qc::CtrlOp::create(
-          opBuilder, loc, controlValues, targets, [&](ValueRange aliases) {
-            result = qc::emitStandardGate(opBuilder, loc, qc::StandardGate::U,
-                                          parameters.take_front(3), aliases);
-          });
-      return result;
-    }
 
     const auto emitCatalogLowering = [&](ValueRange primitiveQubits) {
       const auto emitBody = [&](ValueRange bodyQubits) {
@@ -1155,9 +1136,11 @@ private:
               opBuilder, loc, catalog->gate,
               alias->expandParameters<Value>(native, constant), bodyQubits);
         }
+        // `u` and the `qelib1.inc` CU3 decomposition apply the exact QC U.
         if (catalog->gate == qc::StandardGate::BuiltinU ||
             catalog->gate == qc::StandardGate::U2 ||
-            (catalog->gate == qc::StandardGate::U && catalog->name != "u")) {
+            (catalog->gate == qc::StandardGate::U && catalog->name != "u" &&
+             catalog->name != "cu3")) {
           Value phase;
           if (catalog->gate == qc::StandardGate::BuiltinU &&
               !program.openQASM2) {

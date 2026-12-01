@@ -3134,18 +3134,19 @@ private:
           ++arity;
         }
       }
-      const auto selected = nativeTarget_->findOperation(
+      const auto* selected = nativeTarget_->findNativeCall(
           call.symbol, arity, values,
           sites.size() == arity
               ? std::optional<ArrayRef<CompilerTarget::SiteId>>(sites)
               : std::nullopt,
-          0, [this](const auto& capability) {
+          [this](const auto& capability) {
             return hasCompatibleNativeMeaning(capability);
           });
-      if (selected.capability == nullptr) {
-        return fail(operation, "external gate is not native for the target");
+      if (selected == nullptr) {
+        return fail(operation, "external gate is not native for the target: " +
+                                   call.symbol);
       }
-      call.symbol = selected.capability->name().str();
+      call.symbol = selected->name().str();
     }
     for (const auto [operand, type] :
          llvm::zip_equal(operands, callee.getArgumentTypes())) {
@@ -3237,7 +3238,7 @@ private:
       }
       // Standard U-family spellings differ from QC by a phase.
       return operation.name() != "U" && operation.name() != "u2" &&
-             operation.name() != "u3" && operation.name() != "cu3" &&
+             operation.name() != "u3" &&
              hasCompatibleNativeMeaning(operation) &&
              (isValidIdentifier(operation.name()) ||
               (symbol == "gphase" && operation.name() == "gphase"));

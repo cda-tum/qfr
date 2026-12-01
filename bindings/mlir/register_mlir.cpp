@@ -1211,6 +1211,9 @@ exportQPY(mlir::QCProgram program) {
     auto circuit = bindings::qiskit::exportCircuitForQPY(std::move(program));
     auto data = nb::cast<nb::bytes>(writeQPY(circuit));
     return std::string(data.c_str(), data.size());
+  } catch (const nb::python_error& error) {
+    // A Python failure does not mean that the target rejects the program.
+    return llvm::createStringError(error.what());
   } catch (const std::exception& error) {
     return llvm::createStringError(
         std::make_error_code(std::errc::invalid_argument), error.what());
@@ -1595,36 +1598,22 @@ Constants use absolute tolerance 1e-15 without angle wrapping.)pb")
                    &mlir::CompilerTarget::OperationCapability::fidelity,
                    "The default fidelity, if available.");
 
-  m.def(
-      "_native_gate",
-      [](const mlir::CompilerTarget::OperationCapability& capability) {
-        const auto alias = capability.nativeAlias();
-        if (!alias) {
-          return nb::object(nb::none());
-        }
-        const auto circuit = nb::module_::import_("qiskit.circuit");
-        const auto fixed = capability.fixedParameters();
-        nb::list parameters;
-        for (const auto [index, value] : llvm::enumerate(alias->parameters)) {
-          if (value) {
-            continue;
-          }
-          parameters.append(
-              index < fixed.size() && fixed[index]
-                  ? nb::object(nb::float_(*fixed[index]))
-                  : circuit.attr("Parameter")("p" + std::to_string(index)));
-        }
-        return bindings::qiskit::nativeGate(
-            capability.name().str(),
-            nb::module_::import_("qiskit.circuit.library")
-                .attr("get_standard_gate_name_mapping")(),
-            parameters);
-      },
-      "capability"_a,
-      nb::sig("def _native_gate(capability: "
-              "mqt.core.mlir.CompilerTarget.OperationCapability) "
-              "-> qiskit.circuit.Gate | None"),
-      "Construct the Qiskit definition of a native alias gate, if applicable.");
+  auto qiskit = m.def_submodule("_qiskit", "Qiskit backend integration.");
+  qiskit.def("backend_target", &bindings::qiskit::backendTarget,
+             "environment"_a, "description"_a,
+             nb::sig("def backend_target(environment: "
+                     "mqt.core.mlir.TargetEnvironment, description: str) -> "
+                     "qiskit.transpiler.Target | None"),
+             R"pb(Build the Qiskit transpiler target of a device environment.
+
+Args:
+    environment: Device target and payload capabilities.
+    description: Description of the Qiskit target.
+
+Returns:
+    The native operations on computational sites with their calibration, and
+    the supported control flow, or None if no site supports single-qubit gates
+    and measurement.)pb");
 
   nb::enum_<mlir::CompilerTarget::GateKind>(
       compilerTarget, "GateKind", "Recognized native gate capability.")
@@ -1903,9 +1892,6 @@ Raises:
       .def_prop_ro(
           "max_site_id", &mlir::CompilerTarget::maxSiteId,
           "The largest physical site ID, or None for a gate-set target.")
-      .def_prop_ro("sites_with_coherence_times",
-                   &mlir::CompilerTarget::sitesWithCoherenceTimes,
-                   "Sites that report T1 or T2, in compiler-vertex order.")
       .def_prop_ro("num_sites", &mlir::CompilerTarget::numSites,
                    "The number of target sites.")
       .def_prop_ro(
@@ -3069,14 +3055,20 @@ does not retain hardware placement.)pb");
       R"pb(Serialize an already native circuit without compiling or routing it.
 
 Use this for a circuit that already uses the device's native gates and physical
-sites. The caller must validate those gates and placements. For programs with
-fixed physical sites, serialization arranges final measurements in site order and
-records how to restore the requested output order. Dynamically allocated programs
-retain their classical outputs. The input remains available after serialization.
+sites. Serialization rejects unknown physical sites and operations, parameter
+values, or ordered placements that the device does not advertise. For programs
+with fixed physical sites, serialization arranges final measurements in site
+order and records how to restore the requested output order. Dynamically
+allocated programs retain their classical outputs. The input remains available
+after serialization.
 
 Args:
     program: A native Qiskit circuit or QC program with static target sites.
     target: The destination device, registered device ID, or TargetEnvironment.
+
+Raises:
+    ValueError: If the device or the selected payload format does not support
+        an operation, its placement, or a physical site.
 )pb");
 
   m.def("submit_program", PythonInputAdapter<&submitProgram>{inputTypes},
@@ -3126,6 +3118,6 @@ compile it explicitly and keep the resulting :class:`CompiledProgram`.)pb");
 
   bindings::registerQDMIRuntime(m);
   bindings::pennylane::registerBindings(m);
-  bindings::qiskit::registerResultBindings(m);
+  bindings::qiskit::registerResultBindings(qiskit);
 }
 } // namespace mqt

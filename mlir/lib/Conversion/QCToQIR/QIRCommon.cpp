@@ -428,7 +428,7 @@ static LogicalResult convertUnitaryToCallOp(
 
   std::string nativeName;
   SmallVector<Value> callParameters(parameters);
-  bool aliasCall = false;
+  bool nativeDeclaration = false;
   if (state.nativeTarget) {
     auto unitary = cast<UnitaryOpInterface>(op.getOperation());
     SmallVector<Value> qubits(controls);
@@ -454,11 +454,16 @@ static LogicalResult convertUnitaryToCallOp(
           callParameters.push_back(parameter);
         }
       }
-      fnName = nativeName;
-      aliasCall = true;
+      nativeDeclaration = true;
       if (alias->globalPhase != 0.) {
         emitNativePhase(rewriter, op, -alias->globalPhase, state);
       }
+    }
+    if (!genericControls && !controls.empty() && fnName == genericName) {
+      nativeDeclaration = true;
+    }
+    if (nativeDeclaration) {
+      fnName = nativeName;
     }
   }
   auto call = qir::emitQISCall(rewriter, op, op.getLoc(), callParameters,
@@ -467,7 +472,7 @@ static LogicalResult convertUnitaryToCallOp(
     call->setAttr(qir::QIR_NATIVE_NAME_ATTR,
                   rewriter.getStringAttr(nativeName));
   }
-  if (aliasCall) {
+  if (nativeDeclaration) {
     auto declaration = SymbolTable::lookupNearestSymbolFrom<LLVM::LLVMFuncOp>(
         call, call.getCalleeAttr());
     for (auto index = callParameters.size();
@@ -858,9 +863,10 @@ nameOpaqueQIRGates(ModuleOp moduleOp,
         }
       }
       const auto* capability =
-          target->findOperation(name, sites.size(), values, sites).capability;
+          target->findNativeCall(name, sites.size(), values, sites);
       if (capability == nullptr) {
-        return call.emitError("external gate is not native for the target");
+        return call.emitError("external gate is not native for the target: ")
+               << name;
       }
       call->setAttr(qir::QIR_NATIVE_NAME_ATTR,
                     StringAttr::get(ctx, (Twine("__quantum__qis__") +

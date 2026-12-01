@@ -637,10 +637,6 @@ class CompilerTarget:
         """The largest physical site ID, or None for a gate-set target."""
 
     @property
-    def sites_with_coherence_times(self) -> list[CompilerTarget.Site]:
-        """Sites that report T1 or T2, in compiler-vertex order."""
-
-    @property
     def num_sites(self) -> int:
         """The number of target sites."""
 
@@ -691,9 +687,6 @@ class CompilerTarget:
             parameters: Known parameter values. Omitted or None values require
                 unrestricted support.
         """
-
-def _native_gate(capability: CompilerTarget.OperationCapability) -> qiskit.circuit.Gate | None:
-    """Construct the Qiskit definition of a native alias gate, if applicable."""
 
 class TargetEnvironment(Generic[_TargetResultT_co]):
     """A compiler target paired with an execution format and its restrictions.
@@ -2052,14 +2045,20 @@ def serialize_program(
     """Serialize an already native circuit without compiling or routing it.
 
     Use this for a circuit that already uses the device's native gates and physical
-    sites. The caller must validate those gates and placements. For programs with
-    fixed physical sites, serialization arranges final measurements in site order and
-    records how to restore the requested output order. Dynamically allocated programs
-    retain their classical outputs. The input remains available after serialization.
+    sites. Serialization rejects unknown physical sites and operations, parameter
+    values, or ordered placements that the device does not advertise. For programs
+    with fixed physical sites, serialization arranges final measurements in site
+    order and records how to restore the requested output order. Dynamically
+    allocated programs retain their classical outputs. The input remains available
+    after serialization.
 
     Args:
         program: A native Qiskit circuit or QC program with static target sites.
         target: The destination device, registered device ID, or TargetEnvironment.
+
+    Raises:
+        ValueError: If the device or the selected payload format does not support
+            an operation, its placement, or a physical site.
     """
 
 def submit_program(

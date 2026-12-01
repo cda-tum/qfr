@@ -77,16 +77,22 @@ Discovery opens fresh sessions without explicit authentication parameters.
 
 ## Device Capabilities and Target
 
-`backend.target` projects MQT Core's device snapshot into Qiskit instructions,
-ordered placements, parameter constraints, and calibration. Qubit indices remain
-physical site IDs. Only sites with single-qubit gates and measurement are
-placeable; disabled sites leave holes. Durations and coherence times use the
-snapshot's timing unit and scale factor.
+Use `backend.target` to inspect the gates and placements available to Qiskit's
+transpiler. Qubit indices are physical site IDs and can have gaps. Placement
+requires a native single-qubit gate on the site. If the device supports
+measurement, that site must also support readout. Qiskit reports durations and
+coherence times in seconds when the device supplies a physical time unit.
 
-MQT Core resolves device aliases. Fixed parameter variants retain separate
-Target names, and unrecognized native operations become opaque Qiskit gates.
-Control flow and classical assignment follow the selected execution format's
-capabilities. All-to-all devices do not materialize a coupling map.
+The target gives distinct names to fixed-parameter variants. It represents
+unrecognized fixed-arity operations as opaque gates. Control flow and classical
+assignment follow the capabilities of the selected payload format. Query an
+instruction with `backend.target.instruction_supported(...)`.
+
+To check an already-placed circuit and prepare its payload and readout layout,
+use {py:func}`~mqt.core.mlir.serialize_program` with `target=backend.device`.
+Pass the resulting program to `backend.run` to submit it. Native circuits can
+use device operations that Qiskit's transpiler cannot represent, including
+device-specific gates with a variable number of operands.
 
 Devices with computational resonators expose single-qubit gates and measurement
 in the Qiskit target. Use `backend.run(backend.compile(qc))` for circuits with
@@ -215,15 +221,18 @@ The backend keeps one device environment and uses MQT Core's format selection.
 returns an ordered list of programs. The lower-level
 {py:func}`~mqt.core.mlir.compile_program` also accepts `target=backend`.
 
-`run()` also accepts native `QuantumCircuit` inputs. It validates their gates,
-parameters and placements, then uses {py:func}`~mqt.core.mlir.serialize_program`
-without synthesis or routing. For devices that advertise `delay`, native Qiskit
-circuits can be serialized to QPY or OpenQASM 3 with constant delays in device
-clock ticks or SI time units. Bind the duration before submission. Use `run()`
-directly to preserve an existing physical schedule. `compile()` can also map a
-circuit that contains explicit delays. Compiled programs retain their exact
-serialized program and result layout. Programs from another environment are
-checked for compatibility before any job in the batch is submitted.
+`run()` also accepts native `QuantumCircuit` inputs. It serializes them with
+{py:func}`~mqt.core.mlir.serialize_program` without synthesis or routing.
+Serialization checks operations, parameter values, and placements against the
+device snapshot, including operations on resonators that Qiskit cannot place. An
+unsupported operation raises `UnsupportedOperationError`. For devices that
+advertise `delay`, native Qiskit circuits can be serialized to QPY or OpenQASM 3
+with constant delays in device clock ticks or SI time units. Bind the duration
+before submission. Use `run()` directly to preserve an existing physical
+schedule. `compile()` can also map a circuit that contains explicit delays.
+Compiled programs retain their exact serialized program and result layout.
+Programs from another environment are checked for compatibility before any job
+in the batch is submitted.
 
 Serialized programs, result layouts, and copied circuit headers survive retries
 without reserialization. Persist all three for cross-process recovery; a remote
