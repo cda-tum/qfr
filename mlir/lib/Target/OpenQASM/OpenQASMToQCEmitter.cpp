@@ -22,6 +22,7 @@
 #include "mqt/Support/IntegerExpressions.h"
 #include "mqt/Target/OpenQASM/Frontend.h"
 #include "mqt/Target/OpenQASM/GateCatalog.h"
+#include "mqt/Target/OpenQASM/TranslateOpenQASMToQC.h"
 
 #include "mlir/Dialect/Arith/IR/Arith.h"
 #include "mlir/Dialect/Bufferization/IR/Bufferization.h"
@@ -1109,7 +1110,16 @@ private:
       return success();
     }
 
-    const auto* catalog = std::get<const GateCatalogEntry*>(application.callee);
+    return emitCatalogGate(
+        opBuilder, std::get<const GateCatalogEntry*>(application.callee), loc,
+        parameters, qubits, program.openQASM2);
+  }
+
+public:
+  [[nodiscard]] static LogicalResult
+  emitCatalogGate(OpBuilder& opBuilder, const GateCatalogEntry* catalog,
+                  Location loc, ValueRange parameters, ValueRange qubits,
+                  bool openQASM2) {
     if (qubits.size() != catalog->qubitCount()) {
       return failure();
     }
@@ -1142,8 +1152,7 @@ private:
             (catalog->gate == qc::StandardGate::U && catalog->name != "u" &&
              catalog->name != "cu3")) {
           Value phase;
-          if (catalog->gate == qc::StandardGate::BuiltinU &&
-              !program.openQASM2) {
+          if (catalog->gate == qc::StandardGate::BuiltinU && !openQASM2) {
             phase = emitOpenQASM3Phase(opBuilder, loc, parameters);
           } else {
             phase = emitOpenQASM2UPhase(opBuilder, loc, parameters);
@@ -1177,6 +1186,7 @@ private:
     return result;
   }
 
+private:
   LogicalResult
   emitModifiers(OpBuilder& opBuilder,
                 const frontend::GateApplication& application,
@@ -2941,6 +2951,53 @@ OwningOpRef<ModuleOp> emitOpenQASMToQC(const frontend::TypedProgram& program,
                                        MLIRContext& context,
                                        size_t operationLimit) {
   return OpenQASMToQCEmitter(program, context, operationLimit).emit();
+}
+
+LogicalResult defineNativeOpenQASM2OpaqueGates(
+    ModuleOp moduleOp,
+    llvm::function_ref<bool(StringRef, size_t, size_t)> supportsGate) {
+  for (auto function : moduleOp.getOps<func::FuncOp>()) {
+    if (!function.isExternal()) {
+      continue;
+    }
+    const auto name = function.getName();
+    // The importer emits opaque parameters as f64 followed by qubits.
+    const auto parameterCount = static_cast<size_t>(llvm::count_if(
+        function.getArgumentTypes(), [](Type type) { return type.isF64(); }));
+    const auto qubitCount = function.getNumArguments() - parameterCount;
+    if (!supportsGate(name, parameterCount, qubitCount)) {
+      continue;
+    }
+    const auto* catalog = frontend::lookupGate(name);
+    size_t extraControls = 0;
+    if (catalog == nullptr) {
+      const auto base = name.ltrim('c');
+      extraControls = name.size() - base.size();
+      catalog = frontend::lookupGate(canonicalOperationName(base));
+    }
+    if (catalog == nullptr || catalog->variadicControls) {
+      continue;
+    }
+    auto signature = *catalog;
+    signature.controlCount += extraControls;
+    if (parameterCount != signature.parameterCount ||
+        qubitCount != signature.qubitCount()) {
+      continue;
+    }
+    auto* block = function.addEntryBlock();
+    auto opBuilder = OpBuilder::atBlockBegin(block);
+    ValueRange arguments(block->getArguments());
+    auto parameters = arguments.take_front(parameterCount);
+    auto qubits = arguments.drop_front(parameterCount);
+    const auto loc = function.getLoc();
+    if (failed(OpenQASMToQCEmitter::emitCatalogGate(opBuilder, &signature, loc,
+                                                    parameters, qubits,
+                                                    /*openQASM2=*/true))) {
+      return function.emitError("failed to define native OpenQASM gate");
+    }
+    func::ReturnOp::create(opBuilder, loc);
+  }
+  return success();
 }
 
 } // namespace mlir::qc::detail
