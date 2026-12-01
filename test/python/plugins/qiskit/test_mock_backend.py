@@ -267,7 +267,9 @@ class MockQDMIDevice:
         self._sites = [self.MockSite(i) for i in range(num_qubits)]
 
         if operations is None:
-            operations = ["h", *(["cz"] if num_qubits >= 2 else []), "ry", "rz", "measure"]
+            operations = ["h", "ry", "rz", "measure"]
+            if num_qubits >= 2:
+                operations.insert(1, "cz")
         self._operations = [self.MockOperation(op) for op in operations]
 
         if coupling_map is not None:

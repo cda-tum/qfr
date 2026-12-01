@@ -127,10 +127,12 @@ def test_repeated_calls_and_observable_lowering(decomposition_options: dict[str,
         return qp.expval(0.5 * qp.Y(0) + qp.Z(1))
 
     if capture:
-        circuit = qp.transform(
+        transformed = qp.transform(
             pass_name="split-non-commuting"  # ruff:ignore[hardcoded-password-func-arg] Compiler pass identifier.
         )(circuit)
-        circuit = import_module("catalyst").passes.diagonalize_measurements(circuit)
+        transformed = import_module("catalyst").passes.diagonalize_measurements(transformed)
+        assert isinstance(transformed, qp.QNode)
+        circuit = transformed
 
     def compiled(angle: float) -> tuple[Result, Result, Result]:
         return circuit(angle), circuit(np.pi), circuit(angle)

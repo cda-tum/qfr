@@ -102,9 +102,11 @@ def test_compile_program_qiskit_output(target_kind: str | None) -> None:
         backend = GenericBackendV2(
             5, basis_gates=["sx", "x", "rz", "cx"], coupling_map=[[0, 1], [1, 2], [2, 3], [3, 4]], seed=1
         )
+        qiskit_target = backend.target
+        assert isinstance(qiskit_target, Target)
         target: GenericBackendV2 | Target | CompilerTarget | TargetEnvironment = {
             "backend": backend,
-            "qiskit": backend.target,
+            "qiskit": qiskit_target,
             "compiler": CompilerTarget.from_qiskit(backend),
             "environment": TargetEnvironment.from_qiskit(backend, strict=True),
         }[target_kind]
