@@ -23,15 +23,10 @@ import os
 import re
 import shutil
 from pathlib import Path
-from typing import TYPE_CHECKING
 
 import mqt.nox
 import mqt.nox.utils
 import nox
-
-if TYPE_CHECKING:
-    from collections.abc import Sequence
-
 
 nox.needs_version = ">=2026.10.20"
 nox.options.default_venv_backend = "uv"
@@ -151,26 +146,6 @@ def qiskit(session: nox.Session) -> None:
     mqt.nox.qiskit(session, build_isolation=False)
 
 
-def _run_tests(
-    session: nox.Session,
-    *,
-    uv_run_args: Sequence[str],
-    pytest_run_args: Sequence[str],
-) -> None:
-    """Run tests with dependencies overlaid by uv."""
-    mqt.nox.utils.install(session, build_isolation=False, groups=["test"])
-    session.run(
-        "uv",
-        "run",
-        "--no-sync",  # do not sync as everything is already installed
-        *uv_run_args,
-        "pytest",
-        *pytest_run_args,
-        *session.posargs,
-        "--cov-config=pyproject.toml",
-    )
-
-
 @nox.session(name="catalyst-dev", python="3.14", reuse_venv=True)
 def catalyst_dev(session: nox.Session) -> None:
     """Run the Catalyst integration tests with development builds of Catalyst and PennyLane.
@@ -178,17 +153,22 @@ def catalyst_dev(session: nox.Session) -> None:
     Set CATALYST_WHEEL to an official wheel artifact on platforms without
     TestPyPI nightly wheels, such as Linux aarch64.
     """
-    _run_tests(
-        session,
-        uv_run_args=[
-            "--prerelease=allow",
-            "--with",
-            os.environ.get("CATALYST_WHEEL", "pennylane-catalyst>=0.16.0.dev0"),
-            "--index=https://test.pypi.org/simple",
-            # TestPyPI also contains stale releases of dependencies such as xdsl.
-            "--index-strategy=unsafe-best-match",
-        ],
-        pytest_run_args=["-n0", "test/python/plugins/qdmi_pennylane"],
+    mqt.nox.utils.install(session, build_isolation=False, groups=["test"])
+    session.run(
+        "uv",
+        "run",
+        "--no-sync",
+        "--prerelease=allow",
+        "--with",
+        os.environ.get("CATALYST_WHEEL", "pennylane-catalyst>=0.16.0.dev0"),
+        "--index=https://test.pypi.org/simple",
+        # TestPyPI also contains stale releases of dependencies such as xdsl.
+        "--index-strategy=unsafe-best-match",
+        "pytest",
+        "-n0",
+        "test/python/plugins/qdmi_pennylane",
+        *session.posargs,
+        "--cov-config=pyproject.toml",
     )
 
 
@@ -196,16 +176,21 @@ def catalyst_dev(session: nox.Session) -> None:
 @nox.parametrize("qiskit_minor", ["2.5"])
 def qiskit_compat(session: nox.Session, qiskit_minor: str) -> None:
     """Test compiler integration against older supported Qiskit minors."""
-    _run_tests(
-        session,
-        uv_run_args=["--with", f"qiskit~={qiskit_minor}.0"],
-        pytest_run_args=[
-            "test/python/test_mlir_qiskit_translation.py",
-            "test/python/test_mlir_qiskit_target.py",
-            "test/python/test_mlir_parameter_binding.py",
-            "test/python/test_mlir_loops.py",
-            "test/python/test_mlir_integer_interchange.py",
-        ],
+    mqt.nox.utils.install(session, build_isolation=False, groups=["test"])
+    session.run(
+        "uv",
+        "run",
+        "--no-sync",
+        "--with",
+        f"qiskit~={qiskit_minor}.0",
+        "pytest",
+        "test/python/test_mlir_qiskit_translation.py",
+        "test/python/test_mlir_qiskit_target.py",
+        "test/python/test_mlir_parameter_binding.py",
+        "test/python/test_mlir_loops.py",
+        "test/python/test_mlir_integer_interchange.py",
+        *session.posargs,
+        "--cov-config=pyproject.toml",
     )
 
 
