@@ -303,7 +303,7 @@ class QDMIBackend(BackendV2):
     def run(
         self,
         run_input: QuantumCircuit | CompiledProgram | Sequence[QuantumCircuit | CompiledProgram],
-        parameter_values: Sequence[ParametersType] | None = None,
+        parameter_values: Sequence[ParametersType | None] | None = None,
         **options: Any,  # ruff:ignore[any-type]
     ) -> QDMIJob:
         """Submit native circuits without running compilation or routing.
@@ -316,8 +316,8 @@ class QDMIBackend(BackendV2):
         Args:
             run_input: Native circuits or compiled programs, individually or in a sequence.
             parameter_values: Optional parameter values to bind to the circuits. If provided, must be a sequence
-                with one entry per circuit. Each entry can be either a dictionary mapping parameters to values,
-                or a sequence of values in the order of circuit.parameters.
+                with one entry per circuit or compiled program. For a circuit, supply a mapping from parameters to
+                values or a sequence of values in circuit parameter order. Use ``None`` for a compiled program.
             **options: Execution options: nonnegative integer ``shots`` and ``max_retries``, and boolean ``memory``.
                 Memory requires genuine QDMI SHOTS results. Simulator seeds are unsupported.
                 Subclasses may declare additional options and encode them in ``_job_parameters``.
@@ -411,11 +411,16 @@ class QDMIBackend(BackendV2):
             bound_circuit = circuit
             if parameter_values is not None:
                 try:
-                    bound_circuit = circuit.assign_parameters(parameter_values[idx])
-                    bound_circuit.name = circuit.name
+                    bindings = parameter_values[idx]
+                    if bindings is not None:
+                        bound_circuit = circuit.assign_parameters(bindings)
+                        bound_circuit.name = circuit.name
                 except Exception as exc:
                     msg = f"Failed to bind parameters for circuit {idx}: {exc}"
                     raise CircuitValidationError(msg) from exc
+                if bindings is None:
+                    msg = f"Failed to bind parameters for circuit {idx}: expected a mapping or sequence."
+                    raise CircuitValidationError(msg)
 
             # Validate circuit has no unbound parameters
             if bound_circuit.parameters:
