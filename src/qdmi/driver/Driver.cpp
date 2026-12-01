@@ -12,13 +12,13 @@
 
 #include "qdmi/common/Common.hpp"
 #include "qdmi/common/Diagnostics.hpp"
-#include "qdmi/driver/DriverExtension.hpp"
 
 #include "DeviceRegistry.hpp"
 #include "SessionConfig.hpp"
 
 #include "qdmi/client.h"
 #include "qdmi/device.h"
+#include "qdmi/driver/DriverExtension.h"
 
 #include "llvm/ADT/ArrayRef.h"
 #include "llvm/ADT/DenseMap.h"
@@ -997,7 +997,7 @@ uint32_t QDMI_driver_get_client_abi_version() {
   return QDMI_CLIENT_ABI_VERSION;
 }
 
-// The private C ABI fixes these exported symbol names.
+// The driver C ABI fixes these exported symbol names.
 // NOLINTBEGIN(readability-identifier-naming)
 extern "C" QDMI_DRIVER_EXPORT int
 MQT_CORE_QDMI_driver_add_manifest_v1(const char* const manifestPath) {
