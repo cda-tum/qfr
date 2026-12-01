@@ -782,12 +782,6 @@ llvm::Error CompilerTarget::Storage::initialize(bool deviceConstraints) {
     }
   }
 
-  const auto sameSignature = [](const OperationCapability& a,
-                                const OperationCapability& b) {
-    return a.arity() == b.arity() && a.numParameters() == b.numParameters() &&
-           a.fixedParameters() == b.fixedParameters();
-  };
-
   allSiteCoverage.resize(operations.size());
   llvm::SmallBitVector coverageComputed(operations.size());
   for (const auto& [index, operation] : llvm::enumerate(operations)) {
@@ -830,7 +824,9 @@ llvm::Error CompilerTarget::Storage::initialize(bool deviceConstraints) {
     bool unrestricted = false;
     for (const auto candidateIndex : found->second) {
       const auto& candidate = operations[candidateIndex];
-      if (!sameSignature(candidate, operation) ||
+      if (candidate.arity() != operation.arity() ||
+          candidate.numParameters() != operation.numParameters() ||
+          candidate.fixedParameters() != operation.fixedParameters() ||
           candidate.parameterBounds() != operation.parameterBounds()) {
         continue;
       }

@@ -856,11 +856,6 @@ versionGate(const std::string_view name) {
 }
 
 [[nodiscard]] static const VersionGate*
-versionGate(const mlir::CompilerTarget::OperationCapability& capability) {
-  return versionGate(standardGateName(capability));
-}
-
-[[nodiscard]] static const VersionGate*
 versionGate(const StandardGateMapping mapping) {
   for (const auto& gate : gateMap()) {
     if (gate.translation == mapping) {
@@ -2502,20 +2497,11 @@ public:
   void addGate(const StandardGateMapping mapping,
                const std::vector<uint32_t>& qubits,
                const std::vector<Parameter>& parameters) override {
-    addGate(mapping, qubits, parameters,
-            namedCapability(mapping, qubits, parameters));
-  }
-
-  /// Return the named target capability for a standard gate, or null for a
-  /// generic spelling.
-  [[nodiscard]] const mlir::CompilerTarget::OperationCapability*
-  namedCapability(const StandardGateMapping mapping,
-                  const std::vector<uint32_t>& qubits,
-                  const std::vector<Parameter>& parameters) const {
     if (target_ == nullptr ||
         target_->nativeOperationsKind() !=
             mlir::CompilerTarget::NativeOperations::Kind::Explicit) {
-      return nullptr;
+      addGate(mapping, qubits, parameters, nullptr);
+      return;
     }
     llvm::SmallVector<mlir::CompilerTarget::SiteId, 4> sites(qubits.begin(),
                                                              qubits.end());
@@ -2539,7 +2525,8 @@ public:
               ", ") +
           ")");
     }
-    return selected.genericControls ? nullptr : selected.capability;
+    addGate(mapping, qubits, parameters,
+            selected.genericControls ? nullptr : selected.capability);
   }
 
   void addGate(const StandardGateMapping mapping,
@@ -2695,7 +2682,7 @@ public:
       }
       const auto& capability = *selected;
       const auto alias = capability.nativeAlias();
-      if (const auto* standard = versionGate(capability);
+      if (const auto* standard = versionGate(capability.canonicalName());
           !alias && standard != nullptr &&
           qk_gate_num_qubits(standard->native) == qubits.size() &&
           qk_gate_num_params(standard->native) == parameters.size()) {
@@ -3610,9 +3597,6 @@ private:
     }
     const auto name = pythonStringAttribute(
         identity, "name", "Qiskit standard gate has an invalid name");
-    if (name == "global_phase") {
-      return "gphase";
-    }
     const auto* gate = versionGate(name);
     if (gate == nullptr) {
       return std::nullopt;
@@ -3620,14 +3604,14 @@ private:
     const auto& base =
         mlir::qc::getStandardGateDescriptor(gate->translation.gate);
     const auto controls = gate->translation.controls + base.controlCount;
-    if (controls != 0 && (controls != 1 || base.targetCount != 1 ||
-                          (!selectNamedControls && name != "cx" &&
-                           name != "cy" && name != "cz"))) {
+    // Default device discovery keeps routing edges to controlled Paulis.
+    if (controls != 0 &&
+        (controls != 1 || base.targetCount != 1 ||
+         (!selectNamedControls &&
+          !llvm::is_contained({"x", "y", "z"}, base.operationSymbol)))) {
       return std::nullopt;
     }
-    return gate->translation.controls == 0
-               ? std::string(gate->name)
-               : mlir::qc::controlledGateName(base.operationSymbol, controls);
+    return mlir::canonicalOperationName(name);
   }
 
   SharedPythonTypes python_ = std::make_shared<const PythonTypes>();
