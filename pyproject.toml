@@ -61,7 +61,8 @@ classifiers = [
 ]
 dependencies = [
   "nanobind-backend>=1",
-  "typing-extensions>=4.7",
+  "typing-extensions>=4.7; python_version<'3.15'",
+  "typing-extensions>=4.14; python_version>='3.15'",
 ]
 
 [[project.authors]]

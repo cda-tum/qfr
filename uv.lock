@@ -1897,7 +1897,8 @@ requires-dist = [
     { name = "pennylane", marker = "extra == 'pennylane'", specifier = ">=0.45.1,<1" },
     { name = "pennylane-catalyst", marker = "python_full_version < '3.15' and ((platform_machine == 'arm64' and sys_platform == 'darwin' and extra == 'catalyst') or (platform_machine == 'aarch64' and sys_platform == 'linux' and extra == 'catalyst') or (platform_machine == 'x86_64' and sys_platform == 'linux' and extra == 'catalyst'))", specifier = ">=0.15,<1" },
     { name = "qiskit", marker = "extra == 'qiskit'", specifier = ">=2.5,<3" },
-    { name = "typing-extensions", specifier = ">=4.7" },
+    { name = "typing-extensions", marker = "python_full_version < '3.15'", specifier = ">=4.7" },
+    { name = "typing-extensions", marker = "python_full_version >= '3.15'", specifier = ">=4.14" },
 ]
 provides-extras = ["catalyst", "pennylane", "qiskit"]
 
