@@ -45,7 +45,7 @@ OperandRange mlir::qco::getYieldedValues(Block& block) {
   return block.getTerminator()->getOperands();
 }
 
-// Argument continued by a synthetic trailing result of an ordinary call.
+/// Find the quantum argument continued by a synthetic trailing call result.
 static FailureOr<unsigned> getCallArgumentForResult(func::CallOp call,
                                                     unsigned result) {
   if (!SymbolTable::lookupNearestSymbolFrom<func::FuncOp>(

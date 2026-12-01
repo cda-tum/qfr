@@ -45,7 +45,7 @@ static StringRef getSpaces() {
   return SPACES;
 }
 
-// Count UTF-8 display columns rather than bytes.
+/// Estimate the display width of a UTF-8 string in columns.
 static int calculateDisplayWidth(StringRef str) {
   auto displayWidth = 0;
   for (size_t i = 0; i < str.size();) {
@@ -73,7 +73,7 @@ static int calculateDisplayWidth(StringRef str) {
   return displayWidth;
 }
 
-// Wrap a line to `maxWidth` columns, preferring whitespace breaks.
+/// Wrap a line to @p maxWidth columns, preferring whitespace breaks.
 static void wrapLine(StringRef line, const int maxWidth,
                      SmallVectorImpl<SmallString<128>>& result,
                      const int indent) {

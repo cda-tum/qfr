@@ -140,8 +140,9 @@ void registerQIRClassicalTensorDialects(DialectRegistry& registry) {
   tensor::registerBufferizableOpInterfaceExternalModels(registry);
 }
 
-// Bufferize classical tensors and expose strided-copy loops before lowering.
-// The dialects of `registerQIRClassicalTensorDialects` must be loaded.
+/// Bufferize classical tensors and expose strided-copy loops before lowering.
+///
+/// Load the dialects registered by `registerQIRClassicalTensorDialects` first.
 static LogicalResult prepareQIRClassicalMemory(ModuleOp moduleOp);
 
 FailureOr<std::optional<PayloadSpecification>>
