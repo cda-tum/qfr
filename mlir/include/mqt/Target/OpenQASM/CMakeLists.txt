@@ -9,3 +9,4 @@
 set(LLVM_TARGET_DEFINITIONS Passes.td)
 mlir_tablegen(Passes.h.inc -gen-pass-decls -name OpenQASM)
 add_public_tablegen_target(MLIROpenQASMTransformsIncGen)
+add_mlir_doc(Passes OpenQASMTransforms Passes/ -gen-pass-doc)
