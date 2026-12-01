@@ -1623,8 +1623,6 @@ for previous changelogs._
 [3.0.0]: https://github.com/munich-quantum-toolkit/core/releases/tag/v3.0.0
 [2.7.0]: https://github.com/munich-quantum-toolkit/core/releases/tag/v2.7.0
 
-<!-- PR links -->
-
 <!-- PR links (sorted by PR number in descending order) -->
 
 [#3019]: https://github.com/munich-quantum-toolkit/core/pull/3019
