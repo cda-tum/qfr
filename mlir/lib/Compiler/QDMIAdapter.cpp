@@ -1044,6 +1044,29 @@ CompiledProgram::compile(CompilerInput program,
       });
 }
 
+// Some payload formats and barriers accept any static site, so reject sites
+// outside the target once before serialization.
+static Error checkPhysicalSites(ModuleOp moduleOp,
+                                const CompilerTarget& target) {
+  std::string message;
+  moduleOp.walk([&](qc::StaticOp wire) {
+    if (target.vertexForSite(
+            static_cast<CompilerTarget::SiteId>(wire.getIndex()))) {
+      return WalkResult::advance();
+    }
+    llvm::raw_string_ostream stream(message);
+    if (!isa<UnknownLoc>(wire.getLoc())) {
+      stream << wire.getLoc() << ": ";
+    }
+    stream << "target does not contain physical site " << wire.getIndex();
+    return WalkResult::interrupt();
+  });
+  return message.empty()
+             ? Error::success()
+             : createStringError(
+                   std::make_error_code(std::errc::invalid_argument), message);
+}
+
 Expected<CompiledProgram>
 CompiledProgram::serialize(QCProgram program,
                            const TargetEnvironment& environment,
@@ -1052,21 +1075,8 @@ CompiledProgram::serialize(QCProgram program,
     return createStringError(std::errc::invalid_argument,
                              "Executable programs require a device target");
   }
-  // The handler must not outlive the context that serialization consumes.
-  if (CompilerDiagnostics diagnostics(program.context().get());
-      program.module()
-          .walk([&](qc::StaticOp wire) {
-            if (environment.target().vertexForSite(
-                    static_cast<CompilerTarget::SiteId>(wire.getIndex()))) {
-              return WalkResult::advance();
-            }
-            wire.emitError("target does not contain physical site ")
-                << wire.getIndex();
-            return WalkResult::interrupt();
-          })
-          .wasInterrupted()) {
-    return diagnostics.takeError(
-        std::make_error_code(std::errc::invalid_argument));
+  if (auto error = checkPhysicalSites(program.module(), environment.target())) {
+    return std::move(error);
   }
   attachTargetEnvironment(program.module(), environment);
   return serializeAttached(std::move(program), environment, options);
