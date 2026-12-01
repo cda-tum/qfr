@@ -412,7 +412,7 @@ def test_native_pulse_requires_its_declared_native_name() -> None:
     )
     circuit = QuantumCircuit(1)
     circuit.append(Gate("gpi", 1, [0.25]), [0])
-    with pytest.raises(ValueError, match=r'"qiskit":0:0.*not native for the target'):
+    with pytest.raises(ValueError, match="not native for the target"):
         serialize_program(
             circuit, target=TargetEnvironment(target, PayloadSpecification.from_program_format(ProgramFormat.QASM3))
         )

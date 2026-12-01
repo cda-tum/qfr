@@ -111,8 +111,6 @@ circuit or `QCProgram`. It serializes without synthesis, routing, or quantum
 optimization. Physical site IDs must exist on the target. The payload exporter
 rejects operations, parameter values, and ordered placements that the device
 does not advertise, with the same checks for a Qiskit circuit and a `QCProgram`.
-For a Qiskit circuit, the location `"qiskit":i:0` in an error message refers to
-`circuit.data[i]` of the circuit or control-flow block that contains it.
 
 For programs whose qubits already name physical sites, serialization arranges
 final measurements in ascending site order in one register. The program can

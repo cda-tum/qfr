@@ -5366,10 +5366,8 @@ def test_serialization_rejects_unsupported_native_placement(program_format: Prog
     assert serialize_program(forward, target=environment).payload
     reverse = QuantumCircuit(2)
     reverse.cx(1, 0)
-    with pytest.raises(ValueError, match="cannot be emitted as native") as error:
+    with pytest.raises(ValueError, match="cannot be emitted as native"):
         serialize_program(reverse, target=environment)
-    # The error locates the source instruction.
-    assert ("cx on qubits (1, 0)" if program_format == ProgramFormat.QPY else '"qiskit":0:0') in str(error.value)
 
 
 def test_qpy_serialization_requires_physical_site_ids() -> None:

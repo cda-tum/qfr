@@ -490,8 +490,7 @@ def test_native_serialization_rejects_invalid_native_placements_before_submittin
     invalid.cx(1, 0)
     invalid.measure_all()
 
-    # The error locates the source instruction.
-    with pytest.raises(UnsupportedOperationError, match=r'"qiskit":0:0|cx on qubits \(1, 0\)'):
+    with pytest.raises(UnsupportedOperationError, match=r"backend\.compile"):
         backend.run([valid, invalid], shots=2)
     assert not submissions
     backend.run(valid, shots=2)
@@ -511,7 +510,7 @@ def test_native_sparse_site_addresses(monkeypatch: pytest.MonkeyPatch) -> None:
     assert backend.target.num_qubits == 3
     backend.run(circuit, shots=1)
     circuit.measure(1, 0)
-    with pytest.raises(UnsupportedOperationError, match=r'"qiskit":1:0|measure on qubit 1'):
+    with pytest.raises(UnsupportedOperationError, match=r"backend\.compile"):
         backend.run(circuit, shots=1)
     circuit.data.pop()
     circuit.barrier(6)
@@ -542,7 +541,7 @@ def test_builtin_preflight_maps_control_flow_operands(
     invalid = QuantumCircuit(3, 1)
     invalid.measure(1, 0)
     invalid.if_else((invalid.clbits[0], True), body, QuantumCircuit(2), [0, 2], [])
-    with pytest.raises(UnsupportedOperationError, match=r'"qiskit":0:0|cx on qubits \(0, 2\)'):
+    with pytest.raises(UnsupportedOperationError, match=r"backend\.compile"):
         backend.run(invalid, shots=2)
     assert len(submissions) == 1
 

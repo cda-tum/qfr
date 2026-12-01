@@ -2003,19 +2003,11 @@ void translateCircuit(mlir::qc::QCProgramBuilder& builder,
   const auto instructionCount = circuit.numInstructions();
   const auto numQubits = circuit.numQubits();
   const auto numClbits = circuit.numClbits();
-  const auto circuitLoc = builder.getLoc();
-  llvm::scope_exit restoreLoc([&] { builder.setLoc(circuitLoc); });
-  const auto source = builder.getStringAttr("qiskit");
   for (size_t index = 0; index < instructionCount; ++index) {
     if (!variables.reachable) {
       break;
     }
     auto instruction = circuit.instruction(index, gateState.native);
-    if (gateState.native) {
-      // Serialization diagnostics locate the instruction in circuit.data.
-      builder.setLoc(
-          mlir::FileLineColLoc::get(source, static_cast<unsigned>(index), 0));
-    }
     validateInstruction(instruction, numQubits, numClbits, gateDefinition,
                         gateState.native);
     switch (instruction.kind) {
