@@ -453,6 +453,7 @@ mismatched-sentinel-name = "error"
 missing-direct-dependency = "error"
 missing-type-argument = "error"
 possibly-missing-attribute = "error"
+possibly-missing-import = "error"
 possibly-unresolved-reference = "error"
 redundant-condition-strict = "error"
 
