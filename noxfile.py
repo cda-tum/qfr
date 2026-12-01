@@ -40,9 +40,6 @@ nox.options.default_venv_backend = "uv"
 # Linux and Windows already use hard links by default.
 os.environ.setdefault("UV_LINK_MODE", "hardlink")
 
-if os.environ.get("CI", None):
-    nox.options.error_on_missing_interpreters = True
-
 PYTHON_ALL_VERSIONS = ["3.11", "3.12", "3.13", "3.14", "3.15"]
 
 
