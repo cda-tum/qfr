@@ -9,7 +9,7 @@ on:
   workflow_dispatch:
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.head_ref || github.run_id }}
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
   cancel-in-progress: true
 
 permissions: {}
@@ -31,7 +31,7 @@ jobs:
         [".github/workflows/ci.yml", "**/CMakeLists.txt", "!{test,mlir/unittests}/**/CMakeLists.txt",
          "cmake/**", "pyproject.toml", "scripts/check_wheel_runtime.py", "docs/cpp_api.md"]
     permissions:
-      pull-requests: read # List changed paths
+      pull-requests: read
 
   docs:
     name: 📚 Docs
@@ -106,7 +106,7 @@ jobs:
     uses: munich-quantum-toolkit/workflows/.github/workflows/reusable-cpp-coverage.yml@ffe0f2765a034310f50e3e17715e744daf9789b1 # v3.0.0
     permissions:
       contents: read
-      id-token: write # Authenticate coverage uploads with Codecov
+      id-token: write
 
   cpp-linter:
     name: 🇨 Lint
@@ -118,8 +118,8 @@ jobs:
       build-target: mqt-core-lint-headers
       use-sccache-gha: false
       files-changed-only: true
-      setup-python: true
       install-pkgs: "nanobind==3.1.0"
+      setup-python: true
       cpp-linter-extra-args: "-std=c++20 -Wunused-template"
       # Vendored third-party headers are checked upstream and are not maintained
       # according to MQT Core's clang-tidy configuration.
@@ -150,7 +150,7 @@ jobs:
     uses: munich-quantum-toolkit/workflows/.github/workflows/reusable-python-coverage.yml@ffe0f2765a034310f50e3e17715e744daf9789b1 # v3.0.0
     permissions:
       contents: read
-      id-token: write # Authenticate coverage uploads with Codecov
+      id-token: write
 
   python-linter:
     name: 🐍 Lint
@@ -193,7 +193,7 @@ jobs:
       - python-coverage
       - python-linter
       - packaging
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-slim
     steps:
       - name: Decide whether the needed jobs succeeded or failed
         uses: re-actors/alls-green@b5b5b37504aa4183270bd3d855c52a67f212be35 # v1.3.0
