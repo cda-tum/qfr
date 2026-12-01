@@ -444,6 +444,7 @@ exclude = [
 [tool.ty.rules]
 blanket-ignore-comment = "error"
 missing-direct-dependency = "error"
+missing-type-argument = "error"
 
 [tool.ty.analysis]
 strict-equality-semantics = true

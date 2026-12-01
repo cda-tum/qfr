@@ -24,9 +24,9 @@ class Session:
     def __init__(
         self,
         *,
-        driver_path: str | os.PathLike | None = None,
+        driver_path: str | bytes | os.PathLike[str | bytes] | None = None,
         token: str | None = None,
-        auth_file: str | os.PathLike | None = None,
+        auth_file: str | bytes | os.PathLike[str | bytes] | None = None,
         auth_url: str | None = None,
         username: str | None = None,
         password: str | None = None,
@@ -51,9 +51,9 @@ class Session:
 def open_device(
     device_id: str,
     *,
-    driver_path: str | os.PathLike | None = None,
+    driver_path: str | bytes | os.PathLike[str | bytes] | None = None,
     token: str | None = None,
-    auth_file: str | os.PathLike | None = None,
+    auth_file: str | bytes | os.PathLike[str | bytes] | None = None,
     auth_url: str | None = None,
     username: str | None = None,
     password: str | None = None,
