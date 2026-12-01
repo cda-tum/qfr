@@ -543,12 +543,12 @@ public:
 
   /// Select a capability for a compiler operation and its operands.
   ///
-  /// Prefer named controlled operations, then variadic base
-  /// operations. Reported names with the same compiler name and signature, such
-  /// as `cp` and `cu1`, are aliases; the first reported one that supports the
-  /// sites is selected. Unknown sites require support at every legal ordered
-  /// placement. The capability is null for unsupported operations and
-  /// unrestricted native-operation sets.
+  /// Prefer named controlled operations, then variadic base operations.
+  /// Reported names with the same compiler name and signature, such as `cp` and
+  /// `cu1`, are aliases; the first reported one that supports the sites is
+  /// selected. Unknown sites require support at every legal ordered placement.
+  /// The capability is null for unsupported operations and unrestricted
+  /// native-operation sets.
   [[nodiscard]] OperationMatch
   findOperation(llvm::StringRef name, size_t arity,
                 llvm::ArrayRef<std::optional<double>> parameters,
