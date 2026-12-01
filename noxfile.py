@@ -288,11 +288,6 @@ def docs(session: nox.Session) -> None:
 @nox.session(reuse_venv=True, venv_backend="uv")
 def stubs(session: nox.Session) -> None:
     """Generate type stubs for Python bindings using nanobind."""
-    # Match the documentation build type and omit the superconducting device.
-    session.env.update(
-        SKBUILD_CMAKE_BUILD_TYPE="MinSizeRel",
-        SKBUILD_CMAKE_ARGS="-DBUILD_MQT_CORE_QDMI_SC_DEVICE=OFF",
-    )
     mqt.nox.stubs(
         session,
         modules=["mqt.core._core", "mqt.core.bench", "mqt.core.dd", "mqt.core.qdmi", "mqt.core.mlir"],
