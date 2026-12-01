@@ -23,46 +23,19 @@ __lazy_modules__ = {
     "mqt.core.qdmi.builtin_driver",
     "numbers",
     "qiskit.circuit",
-    "qiskit.circuit.library",
     "qiskit.primitives",
-    "qiskit.transpiler",
 }
 
 from numbers import Integral
 from typing import TYPE_CHECKING, Any, cast
 
-from qiskit.circuit import (
-    Barrier,
-    BreakLoopOp,
-    ContinueLoopOp,
-    ControlledGate,
-    ForLoopOp,
-    Gate,
-    IfElseOp,
-    Parameter,
-    QuantumCircuit,
-    Store,
-    SwitchCaseOp,
-    WhileLoopOp,
-)
-from qiskit.circuit.library import (
-    MCPhaseGate,
-    MCXGate,
-    get_standard_gate_name_mapping,
-)
+from qiskit.circuit import Parameter, QuantumCircuit
 from qiskit.primitives import BackendEstimatorV2, BackendSamplerV2
-from qiskit.providers import BackendV2, Options, QubitProperties
-from qiskit.transpiler import Target
+from qiskit.providers import BackendV2, Options
 
-from mqt.core.mlir import (
-    CompiledProgram,
-    CompilerTarget,
-    ProgramCapability,
-    compile_program,
-    serialize_program,
-)
+from mqt.core.mlir import CompiledProgram, CompilerTarget, compile_program, serialize_program
 from mqt.core.mlir._qdmi import Context
-from mqt.core.mlir._qiskit import target_projection
+from mqt.core.mlir._qiskit import backend_target
 from mqt.core.plugins.qiskit.exceptions import (
     CircuitValidationError,
     TranslationError,
@@ -74,12 +47,11 @@ from mqt.core.qdmi import open_ddsim_device
 from mqt.core.qdmi.builtin_driver import open_device
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
+    from collections.abc import Callable, Iterable, Mapping, Sequence
     from typing import Unpack
 
-    from qiskit.circuit import Instruction
     from qiskit.circuit.parameterexpression import ParameterValueType
-    from qiskit.transpiler import CouplingMap, InstructionProperties
+    from qiskit.transpiler import CouplingMap, Target
 
     from mqt.core.mlir import CompilationOptions, TargetEnvironment
     from mqt.core.plugins.qiskit.provider import QDMIProvider
@@ -98,39 +70,6 @@ _MAX_SEED = 2**31 - 1
 
 def __dir__() -> list[str]:
     return __all__
-
-
-def _target_instructions(
-    capability: CompilerTarget.OperationCapability, gate: Instruction | None, standard: dict[str, Instruction]
-) -> Iterator[tuple[str, Instruction | type[Instruction]]]:
-    """Yield the Qiskit instructions represented by one native capability.
-
-    Yields:
-        The target name and instruction, including closed controls of variadic gates.
-    """
-    name = capability.canonical_name
-    if name == "barrier":
-        return
-    variadic = capability.arity.kind == CompilerTarget.OperationArityKind.VARIADIC
-    if gate is None:
-        if variadic:
-            return
-        gate = Gate(name, capability.arity.value, [Parameter(f"p{i}") for i in range(capability.num_parameters)])
-    yield gate.name, gate
-    if variadic:
-        for controlled in standard.values():
-            if (
-                isinstance(controlled, ControlledGate)
-                and controlled.base_gate is not None
-                and controlled.base_gate.name == gate.name
-                and len(controlled.params) == capability.num_parameters
-                and controlled.ctrl_state == (1 << controlled.num_ctrl_qubits) - 1
-            ):
-                yield controlled.name, controlled
-        if gate.name == "x":
-            yield "mcx", MCXGate
-        elif gate.name == "p":
-            yield "mcphase", MCPhaseGate
 
 
 class QDMIBackend(BackendV2):
@@ -309,88 +248,10 @@ class QDMIBackend(BackendV2):
         Raises:
             UnsupportedDeviceError: If no computational sites remain.
         """
-        snapshot = self._environment.target
-        standard = get_standard_gate_name_mapping()
-        width, operations, coherence = target_projection(snapshot, standard)
-        if not width:
+        target = backend_target(self._environment, f"QDMI device: {self.name}")
+        if target is None:
             msg = "The device has no sites with single-qubit gates and measurement."
             raise UnsupportedDeviceError(msg)
-        qubit_properties = None
-        if coherence:
-            qubit_properties = [QubitProperties()] * width
-            for site, t1, t2 in coherence:
-                qubit_properties[site] = QubitProperties(t1=t1, t2=t2)
-        target = Target(description=f"QDMI device: {self.name}", num_qubits=width, qubit_properties=qubit_properties)
-        variants: dict[
-            str,
-            dict[
-                tuple[int | None, int, tuple[float | None, ...], tuple[tuple[float, float] | None, ...]],
-                tuple[Instruction | type[Instruction], dict[tuple[int, ...] | None, InstructionProperties | None]],
-            ],
-        ] = {}
-        for capability, base_gate, placements in operations:
-            for name, instruction in _target_instructions(capability, base_gate, standard):
-                gate = instruction
-                group = variants.setdefault(name, {})
-                fixed = capability.fixed_parameters
-                bounds = capability.parameter_bounds
-                if not isinstance(gate, type):
-                    offset = capability.num_parameters - len(gate.params)
-                    fixed = fixed[offset:]
-                    bounds = bounds[offset:]
-                key = (
-                    None if isinstance(gate, type) else gate.num_qubits,
-                    capability.num_parameters,
-                    tuple(fixed),
-                    tuple(bounds),
-                )
-                if key not in group:
-                    if fixed and not isinstance(gate, type):
-                        gate = gate.copy()
-                        gate.params = [
-                            value if value is not None else parameter
-                            for parameter, value in zip(gate.params, fixed, strict=True)
-                        ]
-                    group[key] = (gate, placements.copy())
-                else:
-                    _, properties = group[key]
-                    for locus, value in placements.items():
-                        properties.setdefault(locus, value)
-        for name, group in variants.items():
-            suffix = 0
-            # Give the unrestricted signature the conventional name.
-            for (*_, bounds), (gate, properties) in sorted(group.items(), key=lambda item: any(item[0][2:])):
-                if not properties:
-                    continue
-                variant = name
-                if suffix:
-                    while f"{name}_{suffix}" in variants:
-                        suffix += 1
-                    variant = f"{name}_{suffix}"
-                suffix += 1
-                if isinstance(gate, type):
-                    target.add_instruction(gate, name=variant)
-                else:
-                    target.add_instruction(
-                        gate,
-                        {None: properties[None]} if None in properties else properties,
-                        name=variant,
-                        angle_bounds=list(bounds) or None,
-                    )
-        capabilities = {capability.capability_id for capability in self._environment.payload_specification.capabilities}
-        for capability, name, instruction in (
-            (ProgramCapability.FORWARD_BRANCHING, "if_else", IfElseOp),
-            (ProgramCapability.COUNTED_ITERATION, "for_loop", ForLoopOp),
-            (ProgramCapability.CONDITIONAL_LOOP, "while_loop", WhileLoopOp),
-            (ProgramCapability.CONDITIONAL_LOOP, "break_loop", BreakLoopOp),
-            (ProgramCapability.CONDITIONAL_LOOP, "continue_loop", ContinueLoopOp),
-            (ProgramCapability.MULTIWAY_BRANCHING, "switch_case", SwitchCaseOp),
-        ):
-            if capability in capabilities:
-                target.add_instruction(instruction, name=name)
-        if ProgramCapability.CLASSICAL_ASSIGNMENT in capabilities:
-            target.add_instruction(Store, name="store")
-        target.add_instruction(Barrier, name="barrier")
         return target
 
     @property

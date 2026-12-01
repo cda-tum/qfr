@@ -16,8 +16,6 @@
 
 #include "nanobind/nanobind.h"
 
-#include "llvm/ADT/StringRef.h"
-
 #include <cstddef>
 #include <optional>
 #include <string>
@@ -30,11 +28,14 @@ namespace nb = nanobind;
 /// Register QDMI result conversion in the private Qiskit module.
 void registerResultBindings(nb::module_& m);
 
-/// Return the name of the Qiskit standard gate for a target capability.
+/// Build the Qiskit transpiler target of a device environment, or None when no
+/// site supports single-qubit gates and measurement.
 ///
-/// The name is the canonical compiler name except where Qiskit names differ.
-[[nodiscard]] llvm::StringRef
-standardGateName(const mlir::CompilerTarget::OperationCapability& capability);
+/// Calibrated placements on computational sites become instruction properties.
+/// Each signature variant of one Qiskit name gets a numeric suffix.
+[[nodiscard]] nb::object
+backendTarget(const mlir::TargetEnvironment& environment,
+              const std::string& description);
 
 /// Construct a native alias gate with its open parameters, or None for an
 /// unrecognized name or parameter count.

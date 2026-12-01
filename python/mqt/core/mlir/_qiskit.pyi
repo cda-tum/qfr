@@ -8,26 +8,23 @@
 
 """Qiskit backend integration."""
 
-import qiskit.circuit
 import qiskit.transpiler
 
 import mqt.core.mlir
 import mqt.core.qdmi
 
-def target_projection(
-    target: mqt.core.mlir.CompilerTarget, standard: dict[str, qiskit.circuit.Instruction]
-) -> tuple[
-    int,
-    list[
-        tuple[
-            mqt.core.mlir.CompilerTarget.OperationCapability,
-            qiskit.circuit.Instruction | None,
-            dict[tuple[int, ...] | None, qiskit.transpiler.InstructionProperties | None],
-        ]
-    ],
-    list[tuple[int, float | None, float | None]],
-]:
-    """Project ordered placements and coherence times for Qiskit."""
+def backend_target(environment: mqt.core.mlir.TargetEnvironment, description: str) -> qiskit.transpiler.Target | None:
+    """Build the Qiskit transpiler target of a device environment.
+
+    Args:
+        environment: Device target and payload capabilities.
+        description: Description of the Qiskit target.
+
+    Returns:
+        The native operations on computational sites with their calibration, and
+        the supported control flow, or None if no site supports single-qubit gates
+        and measurement.
+    """
 
 class ResultDecodingError(ValueError):
     """The provider result violates its declared shot count or output layout."""

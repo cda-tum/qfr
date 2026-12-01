@@ -1599,16 +1599,21 @@ Constants use absolute tolerance 1e-15 without angle wrapping.)pb")
                    "The default fidelity, if available.");
 
   auto qiskit = m.def_submodule("_qiskit", "Qiskit backend integration.");
-  qiskit.def(
-      "target_projection", &bindings::qiskit::targetProjection, "target"_a,
-      "standard"_a,
-      nb::sig("def target_projection(target: mqt.core.mlir.CompilerTarget, "
-              "standard: dict[str, qiskit.circuit.Instruction]) -> tuple[int, "
-              "list[tuple[mqt.core.mlir.CompilerTarget.OperationCapability, "
-              "qiskit.circuit.Instruction | None, dict[tuple[int, ...] | None, "
-              "qiskit.transpiler.InstructionProperties | None]]], "
-              "list[tuple[int, float | None, float | None]]]"),
-      "Project ordered placements and coherence times for Qiskit.");
+  qiskit.def("backend_target", &bindings::qiskit::backendTarget,
+             "environment"_a, "description"_a,
+             nb::sig("def backend_target(environment: "
+                     "mqt.core.mlir.TargetEnvironment, description: str) -> "
+                     "qiskit.transpiler.Target | None"),
+             R"pb(Build the Qiskit transpiler target of a device environment.
+
+Args:
+    environment: Device target and payload capabilities.
+    description: Description of the Qiskit target.
+
+Returns:
+    The native operations on computational sites with their calibration, and
+    the supported control flow, or None if no site supports single-qubit gates
+    and measurement.)pb");
 
   nb::enum_<mlir::CompilerTarget::GateKind>(
       compilerTarget, "GateKind", "Recognized native gate capability.")
