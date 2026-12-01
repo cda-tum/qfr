@@ -8,7 +8,10 @@
 # Licensed under the MIT License
 
 # /// script
-# dependencies = ["nox"]
+# dependencies = [
+#   "nox>=2026.10.20",
+#   "mqt-nox~=1.0.2",
+# ]
 # ///
 
 """Nox sessions."""
@@ -16,21 +19,21 @@
 from __future__ import annotations
 
 import argparse
-import contextlib
 import os
 import re
 import shutil
-import tempfile
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+import mqt.nox
+import mqt.nox.utils
 import nox
 
 if TYPE_CHECKING:
-    from collections.abc import Generator, Sequence
+    from collections.abc import Sequence
 
 
-nox.needs_version = ">=2025.10.16"
+nox.needs_version = ">=2026.10.20"
 nox.options.default_venv_backend = "uv"
 # uv copies files into environments on macOS, and macOS validates every new native library on its
 # first load. Hard links let later session environments reuse files that were already validated.
@@ -43,24 +46,10 @@ if os.environ.get("CI", None):
 PYTHON_ALL_VERSIONS = ["3.11", "3.12", "3.13", "3.14", "3.15"]
 
 
-@contextlib.contextmanager
-def preserve_lockfile() -> Generator[None]:
-    """Preserve the lockfile by moving it to a temporary directory."""
-    with tempfile.TemporaryDirectory() as temp_dir_name:
-        shutil.move("uv.lock", f"{temp_dir_name}/uv.lock")
-        try:
-            yield
-        finally:
-            shutil.move(f"{temp_dir_name}/uv.lock", "uv.lock")
-
-
 @nox.session(reuse_venv=True, default=True)
 def lint(session: nox.Session) -> None:
     """Run the linter."""
-    if shutil.which("prek") is None:
-        session.install("prek")
-
-    session.run("prek", "run", "--all-files", *session.posargs, external=True)
+    mqt.nox.lint(session)
 
 
 @nox.session(name="cpp-lint", reuse_venv=True, venv_backend="uv")
@@ -139,40 +128,11 @@ def cpp_lint(session: nox.Session) -> None:
 def _run_tests(
     session: nox.Session,
     *,
-    install_args: Sequence[str] = (),
     groups: Sequence[str] = (),
     uv_run_args: Sequence[str] = (),
     pytest_run_args: Sequence[str] = (),
 ) -> None:
-    env = {"UV_PROJECT_ENVIRONMENT": session.virtualenv.location}
-    if shutil.which("cmake") is None:
-        session.install("cmake")
-    if shutil.which("ninja") is None:
-        session.install("ninja")
-
-    # install build and test dependencies on top of the existing environment
-    session.run(
-        "uv",
-        "sync",
-        "--inexact",
-        "--only-group",
-        "build",
-        "--only-group",
-        "test",
-        *install_args,
-        env=env,
-    )
-    session.run(
-        "uv",
-        "sync",
-        "--inexact",
-        "--no-dev",  # do not auto-install dev dependencies
-        "--no-build-isolation-package",
-        "mqt-core",  # build the project without isolation
-        *(arg for group in groups for arg in ("--group", group)),
-        *install_args,
-        env=env,
-    )
+    mqt.nox.utils.install(session, build_isolation=False, groups=["test", *groups])
     session.run(
         "uv",
         "run",
@@ -182,14 +142,13 @@ def _run_tests(
         *pytest_run_args,
         *session.posargs,
         "--cov-config=pyproject.toml",
-        env=env,
     )
 
 
 @nox.session(python=PYTHON_ALL_VERSIONS, reuse_venv=True, default=True)
 def tests(session: nox.Session) -> None:
     """Run the test suite."""
-    _run_tests(session)
+    mqt.nox.tests(session, build_isolation=False)
 
 
 @nox.session(name="catalyst", python="3.14", reuse_venv=True)
@@ -222,14 +181,7 @@ def catalyst_dev(session: nox.Session) -> None:
 @nox.session(python=PYTHON_ALL_VERSIONS, reuse_venv=True, venv_backend="uv", default=True)
 def minimums(session: nox.Session) -> None:
     """Test the minimum versions of dependencies."""
-    with preserve_lockfile():
-        _run_tests(
-            session,
-            install_args=["--resolution=lowest-direct"],
-            pytest_run_args=["-Wdefault"],
-        )
-        env = {"UV_PROJECT_ENVIRONMENT": session.virtualenv.location}
-        session.run("uv", "tree", "--frozen", env=env)
+    mqt.nox.minimums(session, build_isolation=False)
 
 
 @nox.session(name="qiskit-compat", python="3.11", reuse_venv=True, venv_backend="uv")

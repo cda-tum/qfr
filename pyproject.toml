@@ -128,7 +128,8 @@ mqt-core = "mqt.core.__main__:main"
 dev = [
   { include-group = "build" },
   { include-group = "test" },
-  "nox>=2025.11.12",
+  "mqt-nox~=1.0.2",
+  "nox>=2026.10.20",
 ]
 test = [
   { include-group = "test-base" },
