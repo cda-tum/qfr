@@ -49,6 +49,7 @@ from qiskit.providers.fake_provider import GenericBackendV2
 from qiskit.quantum_info import Operator, Statevector
 from qiskit.transpiler import Target
 from qiskit_support import supports_qiskit_translation
+from typing_extensions import override
 
 from mqt.core.mlir import (
     CompilationOptions,
@@ -1480,6 +1481,7 @@ def test_compile_program_sequence_qiskit_target_snapshot() -> None:
         target_reads = 0
 
         @property
+        @override
         def target(self) -> Target:
             self.target_reads += 1
             pending.clear()

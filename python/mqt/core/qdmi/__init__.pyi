@@ -15,6 +15,7 @@ from typing import Annotated, overload
 
 import numpy as np
 from numpy.typing import NDArray
+from typing_extensions import override
 
 from mqt.core.qdmi import builtin_driver as builtin_driver
 
@@ -197,7 +198,9 @@ class Job:
     def queue_position(self) -> int | None:
         """The number of jobs ahead in the queue, or None if unavailable or not applicable in the current state."""
 
+    @override
     def __eq__(self, arg: object, /) -> bool: ...
+    @override
     def __ne__(self, arg: object, /) -> bool: ...
 
     class Status(enum.Enum):
@@ -409,7 +412,9 @@ class Device:
     def retrieve_job_by_id(self, job_id: str) -> Job:
         """Retrieves an existing job by its device-provided ID."""
 
+    @override
     def __eq__(self, arg: object, /) -> bool: ...
+    @override
     def __ne__(self, arg: object, /) -> bool: ...
 
     class Site:
@@ -475,7 +480,9 @@ class Device:
             when the custom slot is unsupported.
             """
 
+        @override
         def __eq__(self, arg: object, /) -> bool: ...
+        @override
         def __ne__(self, arg: object, /) -> bool: ...
 
     class Operation:
@@ -572,5 +579,7 @@ class Device:
             when the custom slot is unsupported.
             """
 
+        @override
         def __eq__(self, arg: object, /) -> bool: ...
+        @override
         def __ne__(self, arg: object, /) -> bool: ...

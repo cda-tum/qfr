@@ -17,6 +17,7 @@ from typing import TYPE_CHECKING, cast
 
 import numpy as np
 import pytest
+from typing_extensions import override
 
 from mqt.core import UntestedVersionWarning
 from mqt.core.mlir import CompilationOptions, QCProgram, TargetEnvironment, serialize_program
@@ -290,6 +291,7 @@ def test_subclass_observes_each_compiled_program() -> None:
     class RecordingDevice(QDMIDevice):
         programs: list[CompiledProgram | None]
 
+        @override
         def prepare_program(self, tape: QuantumScript) -> CompiledProgram | None:
             program = super().prepare_program(tape)
             self.programs.append(program)
@@ -393,6 +395,7 @@ def test_custom_measurement_keeps_sample_processing(ddsim_device: partial[QDMIDe
     import pennylane as qp
 
     class TwiceExpectation(qp.measurements.ExpectationMP):
+        @override
         def process_samples(
             self,
             samples: Sequence[complex],

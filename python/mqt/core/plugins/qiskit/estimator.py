@@ -27,6 +27,7 @@ from qiskit.primitives import BaseEstimatorV2, PrimitiveResult, PubResult
 from qiskit.primitives.containers import DataBin
 from qiskit.primitives.containers.estimator_pub import EstimatorPub
 from qiskit.primitives.primitive_job import PrimitiveJob
+from typing_extensions import override
 
 from mqt.core.mlir import QCProgram, expectation_values
 
@@ -75,6 +76,7 @@ class DDEstimator(BaseEstimatorV2):
         """Default requested precision; execution always remains exact."""
         return self._default_precision
 
+    @override
     def run(
         self, pubs: Iterable[EstimatorPubLike], *, precision: float | None = None
     ) -> PrimitiveJob[PrimitiveResult[PubResult]]:

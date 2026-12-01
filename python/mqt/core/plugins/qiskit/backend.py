@@ -32,6 +32,7 @@ from typing import TYPE_CHECKING, Any, cast
 from qiskit.circuit import Parameter, QuantumCircuit
 from qiskit.primitives import BackendEstimatorV2, BackendSamplerV2
 from qiskit.providers import BackendV2, Options
+from typing_extensions import override
 
 from mqt.core.mlir import CompiledProgram, CompilerTarget, compile_program, serialize_program
 from mqt.core.mlir._qdmi import Context
@@ -176,26 +177,31 @@ class QDMIBackend(BackendV2):
         return BackendEstimatorV2(backend=self, options=dict(options))
 
     @property
+    @override
     def target(self) -> Target:
         """The Target describing the capabilities of the backend."""
         return self._target
 
     @property
-    def provider(self) -> Any | None:  # ruff:ignore[any-type]
+    @override
+    def provider(self) -> Any | None:
         """The provider that created the backend."""
         return self._provider
 
     @property
+    @override
     def max_circuits(self) -> int | None:
         """The maximum number of circuits that can be run in a single job."""
         return None
 
     @property
+    @override
     def options(self) -> Options:
         """The backend options."""
         return self._options
 
     @classmethod
+    @override
     def _default_options(cls) -> Options:
         """Return default backend options.
 
@@ -257,6 +263,7 @@ class QDMIBackend(BackendV2):
         return target
 
     @property
+    @override
     def coupling_map(self) -> CouplingMap | None:
         """Explicit coupling constraints, without expanding all-to-all devices."""
         if self._environment.target.connectivity_kind == CompilerTarget.ConnectivityKind.ALL_TO_ALL:
@@ -302,11 +309,12 @@ class QDMIBackend(BackendV2):
         assert isinstance(result, CompiledProgram)
         return result
 
+    @override
     def run(
         self,
         run_input: QuantumCircuit | CompiledProgram | Sequence[QuantumCircuit | CompiledProgram],
         parameter_values: Sequence[ParametersType | None] | None = None,
-        **options: Any,  # ruff:ignore[any-type]
+        **options: Any,
     ) -> QDMIJob:
         """Submit native circuits without running compilation or routing.
 
@@ -476,12 +484,14 @@ class DDSIMBackend(QDMIBackend):
         super().__init__(device, device_id=device.id)
 
     @classmethod
+    @override
     def _default_options(cls) -> Options:
         options = super()._default_options()
         options.update_options(seed_simulator=None, max_workers=0)
         return options
 
     @staticmethod
+    @override
     def _job_parameters(options: Mapping[str, object]) -> QDMIJobParameters:
         seed = options["seed_simulator"]
         if seed is not None:
@@ -495,6 +505,7 @@ class DDSIMBackend(QDMIBackend):
             raise ValueError(msg)
         return {"custom1": seed, "custom3": int(workers)}
 
+    @override
     def _batch_submitter(self, job_parameters: QDMIJobParameters, count: int) -> SubmitPrograms:
         """Give circuit ``i`` of a run the DDSIM seed ``seed_simulator + i`` in every job.
 

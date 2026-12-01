@@ -28,6 +28,7 @@ from qiskit.circuit import (
 )
 from qiskit.circuit.library import CU3Gate, CUGate
 from qiskit.quantum_info import Operator, SparsePauliOp
+from typing_extensions import override
 
 from mqt.core.mlir import CompiledProgram, serialize_program
 from mqt.core.plugins.qiskit import (
@@ -628,12 +629,14 @@ class ExecutionOptionsBackend(QDMIBackend):
     """Test device-specific option encoding without vendor dependencies."""
 
     @classmethod
+    @override
     def _default_options(cls) -> Options:
         options = super()._default_options()
         options.update_options(execution_mode="default")
         return options
 
-    def _job_parameters(self, options: Mapping[str, object]) -> QDMIJobParameters:  # ruff:ignore[no-self-use]
+    @override
+    def _job_parameters(self, options: Mapping[str, object]) -> QDMIJobParameters:
         mode = options["execution_mode"]
         assert options == {"execution_mode": mode}
         if mode not in {"default", "selected"}:

@@ -15,6 +15,7 @@ from typing import Annotated
 
 import numpy as np
 from numpy.typing import NDArray
+from typing_extensions import override
 
 class Control:
     """Control a raw matrix DD operation with one qubit.
@@ -41,8 +42,11 @@ class Control:
     def type_(self) -> Control.Type:
         """Control polarity."""
 
+    @override
     def __eq__(self, arg: object, /) -> bool: ...
+    @override
     def __ne__(self, arg: object, /) -> bool: ...
+    @override
     def __hash__(self) -> int: ...
 
 class VectorDD:

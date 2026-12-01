@@ -47,6 +47,7 @@ from qiskit.circuit.parametervector import ParameterVectorElement
 from qiskit.quantum_info import Operator, Statevector, random_unitary
 from qiskit.transpiler import Layout, Target, TranspileLayout
 from qiskit_support import supports_qiskit_translation
+from typing_extensions import override
 
 from mqt.core.mlir import (
     CompilationOptions,
@@ -5033,11 +5034,13 @@ def test_native_import_never_reads_gate_definitions(width: int) -> None:
 
     class DeviceGate(Gate):
         @property
+        @override
         def definition(self) -> QuantumCircuit:
             msg = "native import read a device gate definition"
             raise AssertionError(msg)
 
         @definition.setter
+        @override
         def definition(self, value: object) -> None:
             pass
 

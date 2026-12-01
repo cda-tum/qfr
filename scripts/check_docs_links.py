@@ -27,7 +27,9 @@ class Page(HTMLParser):
         self.anchors: set[str] = set()
         self.links: list[str] = []
 
-    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+    def handle_starttag(  # ty: ignore[missing-override-decorator] Keep this standalone script dependency-free.
+        self, tag: str, attrs: list[tuple[str, str | None]]
+    ) -> None:
         """Record an element's anchors and hyperlinks."""
         attributes = dict(attrs)
         if bool(anchor := attributes.get("id")):

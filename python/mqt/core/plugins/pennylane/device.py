@@ -41,6 +41,7 @@ from packaging.version import Version
 from pennylane.devices import Device, ExecutionConfig
 from pennylane.transforms import defer_measurements
 from pennylane.transforms.core import CompilePipeline, Transform
+from typing_extensions import override
 
 from mqt.core import UntestedVersionWarning, mlir
 from mqt.core.mlir import CompiledProgram, QCProgram, compile_program
@@ -256,6 +257,7 @@ class QDMIDevice(Device):
         """Cumulative wall-clock time spent submitting and waiting for QDMI jobs."""
         return self._execution_time
 
+    @override
     def preprocess_transforms(self, execution_config: ExecutionConfig | None = None) -> CompilePipeline:
         """Return transforms for finite-shot execution and deferred measurements."""
         pipeline = CompilePipeline()
@@ -363,6 +365,7 @@ class QDMIDevice(Device):
             job.submit()
         return job
 
+    @override
     def execute(
         self,
         circuits: QuantumScriptOrBatch,
@@ -435,6 +438,7 @@ class DDSIMDevice(QDMIDevice):
         )
         self._next_seed = None if seed is None else int(seed)
 
+    @override
     def _batch_submitter(self, count: int) -> Callable[[Sequence[int], Sequence[CompiledProgram], int], Job | None]:
         """Reserve streams and capture DDSIM submission state for a batch.
 
