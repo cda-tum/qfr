@@ -236,14 +236,11 @@ def docs(session: nox.Session) -> None:
 
     env = {
         "UV_PROJECT_ENVIRONMENT": session.virtualenv.location,
-        "SKBUILD_CMAKE_BUILD_TYPE": "MinSizeRel",
         "MQT_CORE_QDMI_CONFIG_FILE": str(registry.resolve()),
         "MQT_CORE_QDMI_CONFIG_JSON": registry.read_text(encoding="utf-8"),
         # Let scikit-build-core generate the MLIR reference pages while it
         # builds the extension used to execute the documentation examples.
-        # The docs exercise only the DDSIM provider. The common Python package
-        # configuration enables unity builds.
-        "SKBUILD_CMAKE_ARGS": "-DBUILD_MQT_CORE_DOCUMENTATION=ON;-DBUILD_MQT_CORE_QDMI_SC_DEVICE=OFF",
+        "SKBUILD_CMAKE_ARGS": "-DBUILD_MQT_CORE_DOCUMENTATION=ON",
     }
 
     session.run(
