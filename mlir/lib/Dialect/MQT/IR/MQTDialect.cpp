@@ -142,9 +142,17 @@ verifyEntryPoint(Operation* operation, const NamedAttribute attribute) {
   }
 
   for (Operation& candidate : moduleOp.getBody()->getOperations()) {
-    if (&candidate != operation && isEntryPoint(&candidate)) {
+    if (&candidate == operation) {
+      continue;
+    }
+    if (isEntryPoint(&candidate)) {
       return operation->emitError()
              << "module must contain at most one program entry point";
+    }
+    if (auto other = dyn_cast<func::FuncOp>(candidate);
+        other && !other.isPrivate()) {
+      return other.emitError()
+             << "functions other than the program entry point must be private";
     }
   }
   return verifyQuantumAllocations(moduleOp);
@@ -220,7 +228,7 @@ verifyUnitaryFunction(Operation* operation, const NamedAttribute attribute) {
 
   auto function = dyn_cast<func::FuncOp>(operation);
   if (!function || function.isExternal() || !function.isPrivate() ||
-      isEntryPoint(operation) || !function.getBody().hasOneBlock()) {
+      !function.getBody().hasOneBlock()) {
     return operation->emitError()
            << "attribute '" << attribute.getName().getValue()
            << "' requires a private, defined, single-block non-entry function";

@@ -221,7 +221,7 @@ TEST(CompilerProgramOwnershipTest, EnforcesQCOLinearityAtPublicBoundaries) {
     func.func @main() attributes {mqt.entry_point} {
       return
     }
-    func.func @helper() {
+    func.func private @helper() {
       %q = qco.static 1 : !qco.qubit
       qco.sink %q : !qco.qubit
       return
@@ -240,7 +240,7 @@ TEST(CompilerProgramOwnershipTest, EnforcesQCOLinearityAtPublicBoundaries) {
     func.func @main() attributes {mqt.entry_point} {
       return
     }
-    func.func @helper(%a: !qco.qubit, %b: !qco.qubit)
+    func.func private @helper(%a: !qco.qubit, %b: !qco.qubit)
         -> (!qco.qubit, !qco.qubit) {
       return %b, %a : !qco.qubit, !qco.qubit
     }
@@ -252,7 +252,7 @@ TEST(CompilerProgramOwnershipTest, EnforcesQCOLinearityAtPublicBoundaries) {
       qco.sink %result : !qco.qubit
       return
     }
-    func.func @helper(%q: !qco.qubit) -> !qco.qubit {
+    func.func private @helper(%q: !qco.qubit) -> !qco.qubit {
       return %q : !qco.qubit
     }
   })mlir";

@@ -365,7 +365,7 @@ TEST(ProgramInspection, InspectionIncludesHelpersButNotNestedModules) {
   auto qc = mlir::QCProgram::fromMLIRString(R"(
     module {
       func.func @main() attributes {mqt.entry_point} { return }
-      func.func @helper(%condition: i1) {
+      func.func private @helper(%condition: i1) {
         %q = qc.static 5 : !qc.qubit
         scf.if %condition { qc.h %q : !qc.qubit }
         return

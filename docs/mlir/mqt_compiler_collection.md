@@ -38,9 +38,9 @@ typed MLIR programs. Strings, paths, Qiskit circuits, and OpenQASM text programs
 remain reusable.
 
 When writing QC or QCO MLIR, mark one public, top-level function definition with
-`mqt.entry_point`. This identifies where execution starts. The same requirement
-applies to text and bytecode. Circuit and OpenQASM importers set the attribute
-for you.
+`mqt.entry_point`. This identifies where execution starts. Every other function
+in the module must be private. The same requirements apply to text and bytecode.
+Circuit and OpenQASM importers set the attribute and visibility for you.
 
 Install {doc}`MQT Core <../installation>` and import the compiler interface:
 

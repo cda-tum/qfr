@@ -478,15 +478,15 @@ not limit output register widths.
 
 #### Helper functions and control flow
 
-OpenQASM 3 export emits each reachable private gate function before the gates
-that call it. Helpers with integer or register arguments or classical results
-are inlined at their call sites, where their control flow remains structured.
-Export rejects recursive calls and helpers that require inlining but carry
-`no_inline`. Retained gates forward their `f64` parameters directly to gates or
-other retained helpers. Helpers that compute with these parameters, including
-`pow` exponents, are inlined because OpenQASM gate parameters are angles.
-Constant expressions and calculations using loop indices remain supported in
-retained gates. The exporter does not emit OpenQASM `def` subroutines.
+OpenQASM 3 export emits each reachable gate function before the gates that call
+it. Helpers with integer or register arguments or classical results are inlined
+at their call sites, where their control flow remains structured. Export rejects
+recursive calls and helpers that require inlining but carry `no_inline`.
+Retained gates forward their `f64` parameters directly to gates or other
+retained helpers. Helpers that compute with these parameters, including `pow`
+exponents, are inlined because OpenQASM gate parameters are angles. Constant
+expressions and calculations using loop indices remain supported in retained
+gates. The exporter does not emit OpenQASM `def` subroutines.
 
 Signed and unsigned index casts preserve sign extension, zero extension, and
 truncation, including truncation to one bit. Indices use 64 bits. Addition,

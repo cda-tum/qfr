@@ -78,7 +78,7 @@ def MQTDialect : Dialect {
     needed for those behaviors in the explicit attributes above.
 
     `mqt.entry_point` marks the single public, defined `func.func` program entry
-    in a module. QC/QCO entries cannot return quantum values. Their classical
+    in a module. Every other `func.func` in that module is private. QC/QCO entries cannot return quantum values. Their classical
     results are program data; an entry with no outputs returns no values. QIR conversion records supported bit outputs and generates
     an `i64` zero execution status. It rejects other scalar program outputs.
     Dynamic quantum allocations (`qc.alloc`, `qco.alloc`,

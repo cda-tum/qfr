@@ -209,7 +209,7 @@ TEST_F(MQTIRTest, RejectsMalformedLayoutMetadata) {
 TEST_F(MQTIRTest, RejectsUnsupportedLayoutOwners) {
   auto moduleOp = parse(R"mlir(module {
     func.func @main() attributes {mqt.entry_point} { return }
-    func.func @helper() { return }
+    func.func private @helper() { return }
   })mlir");
   ASSERT_TRUE(moduleOp);
   auto helper = moduleOp->lookupSymbol<func::FuncOp>("helper");
@@ -379,7 +379,7 @@ TEST_F(MQTIRTest, RejectsMalformedTargetSyntax) {
 TEST_F(MQTIRTest, ManagesAndFindsEntryPoint) {
   auto moduleOp = parse(R"mlir(
     module {
-      func.func @helper() { return }
+      func.func private @helper() { return }
       func.func @main() attributes {mqt.entry_point} { return }
     }
   )mlir");
@@ -401,6 +401,12 @@ TEST_F(MQTIRTest, ManagesAndFindsEntryPoint) {
 }
 
 TEST_F(MQTIRTest, RejectsInvalidEntryPoints) {
+  EXPECT_FALSE(parse(R"mlir(
+    module {
+      func.func @helper() { return }
+      func.func @main() attributes {mqt.entry_point} { return }
+    }
+  )mlir"));
   EXPECT_FALSE(parse(R"mlir(
     module {
       func.func @main() attributes {mqt.entry_point = "yes"} { return }

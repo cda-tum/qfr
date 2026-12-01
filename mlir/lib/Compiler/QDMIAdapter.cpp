@@ -1092,7 +1092,6 @@ CompiledProgram::serializeAttached(QCProgram program,
       output == ProgramFormat::OpenQASM2 || output == ProgramFormat::OpenQASM3;
   const auto context = program.context();
   CompilerDiagnostics diagnostics(context.get());
-  rootAtEntryPoint(program.module());
   // Native cleanup preserves physical site IDs and their recorded layout.
   const auto prepare = [&](OpPassManager& pm) {
     if (output) {

@@ -407,15 +407,6 @@ static QIRProfile qirProfile(ProgramFormat output) {
                                               : QIRProfile::Base;
 }
 
-void rootAtEntryPoint(ModuleOp moduleOp) {
-  auto entry = mqt::getEntryPoint(moduleOp);
-  for (auto function : moduleOp.getOps<func::FuncOp>()) {
-    if (function != entry) {
-      function.setPrivate();
-    }
-  }
-}
-
 void populateExportPreparationPipeline(OpPassManager& pm, ProgramFormat output,
                                        const TargetEnvironment* environment,
                                        MLIRContext& context) {
@@ -530,7 +521,6 @@ FailureOr<CompilerProgram> exportQCProgram(QCProgram qc, ProgramFormat output,
     }
     environment = &attached.environment();
   }
-  rootAtEntryPoint(moduleOp);
   if (failed(runWithPassManager(
           moduleOp,
           [&](OpPassManager& pm) {

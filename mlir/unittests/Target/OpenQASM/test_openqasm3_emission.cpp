@@ -2096,18 +2096,6 @@ TEST(OpenQASM3EmissionTest, InlinesNonGateBodies) {
         }
       })mlir"},
       llvm::StringLiteral{R"mlir(module {
-        func.func @public_helper(%qubit: !qc.qubit) {
-          qc.x %qubit : !qc.qubit
-          return
-        }
-        func.func @main() attributes {mqt.entry_point} {
-          %qubit = qc.alloc : !qc.qubit
-          func.call @public_helper(%qubit) : (!qc.qubit) -> ()
-          qc.dealloc %qubit : !qc.qubit
-          return
-        }
-      })mlir"},
-      llvm::StringLiteral{R"mlir(module {
         func.func private @integer_parameter(%value: f64, %qubit: !qc.qubit) {
           %integer = arith.fptoui %value : f64 to i64
           %one = arith.constant 1 : i64
@@ -2160,7 +2148,7 @@ TEST(OpenQASM3EmissionTest, InlinesNonGateBodies) {
         }
       })mlir"},
   };
-  constexpr std::array expected{"1", "0", "1", "1", "1", "1"};
+  constexpr std::array expected{"1", "0", "1", "1", "1"};
   for (size_t index = 0; index < sources.size(); ++index) {
     SCOPED_TRACE(index);
     MLIRContext context(emissionDialects());

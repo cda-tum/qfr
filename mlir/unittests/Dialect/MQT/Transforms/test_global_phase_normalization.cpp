@@ -1140,7 +1140,7 @@ TEST_F(GlobalPhaseNormalizationTest, DropsOnlyFinalProgramPhases) {
   for (bool convertToQCO : {false, true}) {
     SCOPED_TRACE(convertToQCO);
     auto moduleOp = parse(R"mlir(
-      func.func @helper(%theta: f64) {
+      func.func private @helper(%theta: f64) {
         qc.gphase(%theta)
         return
       }

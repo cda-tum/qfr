@@ -270,9 +270,8 @@ public:
       if (!gate) {
         return fail(current, "gate calls must target func.func definitions");
       }
-      if (!version2 && gate.isPrivate() && !gate.isExternal() &&
-          gate.getBody().hasOneBlock() && hasGateSignature(gate) &&
-          hasGateBody(gate) &&
+      if (!version2 && !gate.isExternal() && gate.getBody().hasOneBlock() &&
+          hasGateSignature(gate) && hasGateBody(gate) &&
           llvm::all_of(*node, [&](const CallGraphNode::Edge& edge) {
             return result.isGate(edge.getTarget());
           })) {
@@ -851,9 +850,9 @@ private:
       if (!declaration.isExternal()) {
         continue;
       }
-      if (!declaration.isPrivate() || !hasGateSignature(declaration)) {
+      if (!hasGateSignature(declaration)) {
         return fail(declaration,
-                    "external OpenQASM gates require a private gate signature");
+                    "external OpenQASM gates require a gate signature");
       }
       const auto sourceName = declaration->getAttrOfType<StringAttr>(
           mqt::MQTDialect::SourceNameAttrHelper::getNameStr());
@@ -3854,7 +3853,7 @@ protected:
       return;
     }
     if (!openqasm2_ && *attemptedInlining) {
-      // Inlining can expose storage uses across the former call boundary.
+      // Inlined bodies can expose promotable classical storage.
       OpPassManager pipeline(ModuleOp::getOperationName());
       pipeline.addPass(mqt::createPromoteClassicalMemory());
       if (failed(runPipeline(pipeline, getOperation()))) {
