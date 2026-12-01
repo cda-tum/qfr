@@ -16,7 +16,7 @@ requires = [
 
 [project]
 name = "mqt-core"
-version = "4.2.2.dev0"
+version = "4.3.0.dev0"
 description = "The Backbone of the Munich Quantum Toolkit"
 readme = "README.md"
 keywords = [
