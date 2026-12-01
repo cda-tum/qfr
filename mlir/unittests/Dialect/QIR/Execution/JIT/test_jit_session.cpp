@@ -366,6 +366,36 @@ define i64 @bell_entry() #0 { ret i64 7 }
   EXPECT_EQ(value(session.run()), 7);
 }
 
+TEST_F(JitSessionTest, ExecutesVoidEntryPoint) {
+  constexpr std::string_view ir = R"(
+define void @main() #0 {
+  call void @__quantum__qis__x__body(ptr null)
+  call void @__quantum__qis__mz__body(ptr null, ptr null)
+  call void @__quantum__rt__result_record_output(ptr null, ptr null)
+  ret void
+}
+declare void @__quantum__qis__x__body(ptr)
+declare void @__quantum__qis__mz__body(ptr, ptr) #1
+declare void @__quantum__rt__result_record_output(ptr, ptr)
+attributes #0 = { "entry_point" "qir_profiles"="base_profile" "required_num_qubits"="1" "required_num_results"="1" }
+attributes #1 = { "irreversible" }
+)";
+  auto session = value(qir::JitSession::create(
+      ir, "void-entry.ll", qir::Execution::Sampling, 42, &sink));
+  std::vector<std::string> shots;
+  ASSERT_EQ(value(session->sample(2, shots)), 0);
+  EXPECT_THAT(shots, testing::ElementsAre("1", "1"));
+
+  auto stateSession = value(qir::JitSession::create(
+      ir, "void-entry.ll", qir::Execution::StateExtraction));
+  ASSERT_EQ(value(stateSession->run()), 0);
+  EXPECT_TRUE(stateSession->runtime().getMeasurements().empty());
+  auto state = value(stateSession->runtime().takeState());
+  const auto amplitudes = value(dd::getVector(state.edge));
+  state.dd->decRef(state.edge);
+  EXPECT_THAT(amplitudes, testing::ElementsAre(0., 1.));
+}
+
 TEST_F(JitSessionTest, AcceptsFutureMinorVersionsAndRejectsOtherMajors) {
   const std::string program = R"(
 define i64 @main() #0 { ret i64 0 }

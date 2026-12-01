@@ -60,7 +60,8 @@ static bool isIrreversible(const llvm::CallBase& call) {
   return callee != nullptr && callee->hasFnAttribute(IRREVERSIBLE_ATTR);
 }
 
-/// Find the exit code on the unconditional path discarded by Base extraction.
+/// Find the return value on the unconditional path discarded by Base
+/// extraction. A void return has no value.
 static llvm::Expected<llvm::Value*>
 terminalExitCode(llvm::CallInst& boundary,
                  const llvm::DominatorTree& dominators) {
@@ -85,7 +86,7 @@ terminalExitCode(llvm::CallInst& boundary,
     auto* terminator = block->getTerminator();
     if (auto* ret = llvm::dyn_cast<llvm::ReturnInst>(terminator)) {
       auto* code = ret->getReturnValue();
-      if (!dominators.dominates(code, &boundary)) {
+      if (code != nullptr && !dominators.dominates(code, &boundary)) {
         return createStringError(
             std::errc::invalid_argument,
             "QIR exit code depends on discarded instructions");
@@ -167,10 +168,12 @@ static Error validateAdaptiveStateExtraction(llvm::Function& entryPoint) {
 }
 
 llvm::Expected<bool> prepareForStateExtraction(llvm::Function& entryPoint) {
-  if (!entryPoint.getReturnType()->isIntegerTy(64) || !entryPoint.arg_empty()) {
+  const auto* returnType = entryPoint.getReturnType();
+  if ((!returnType->isIntegerTy(64) && !returnType->isVoidTy()) ||
+      !entryPoint.arg_empty()) {
     return createStringError(
         std::make_error_code(std::errc::invalid_argument),
-        "QIR state extraction requires an i64() entry point");
+        "QIR state extraction requires an i64 () or void () entry point");
   }
 
   const auto profile = entryPoint.getFnAttribute(QIR_PROFILES_ATTR);

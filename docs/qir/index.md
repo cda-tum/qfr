@@ -321,10 +321,12 @@ contain execution failures in a worker process and keep the host usable.
 
 ### Runtime and QIS compatibility
 
-QIR entry points take no arguments and return an `i64` exit code. Bind named
-program parameters before lowering to either supported profile. Runtime and QIS
-declarations are checked before JIT compilation; a mismatched or unsupported
-declaration is reported with its actual and accepted LLVM function types.
+QIR profiles specify an entry point with no arguments and an `i64` exit code.
+For compatibility with exporters such as CUDA-Q 0.17, the JIT also accepts a
+zero-argument `void` entry point and treats a normal return as exit code 0. Bind
+named program parameters before lowering to either supported profile. The JIT
+checks runtime and QIS declarations before compilation and reports the actual
+and accepted LLVM function types for mismatched or unsupported declarations.
 
 QC-to-QIR conversion records direct measurement and CBit-register returns in
 source order, including repetitions, and emits exit code 0 for successful

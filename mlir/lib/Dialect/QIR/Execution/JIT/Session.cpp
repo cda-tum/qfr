@@ -157,11 +157,13 @@ static auto selectEntryPoint(llvm::Module& module)
   }
   const auto* type = entryPoint.getFunctionType();
   if (type->isVarArg() || type->getNumParams() != 0 ||
-      !type->getReturnType()->isIntegerTy(64)) {
+      (!type->getReturnType()->isIntegerTy(64) &&
+       !type->getReturnType()->isVoidTy())) {
     return createStringError(
         std::make_error_code(std::errc::invalid_argument),
         llvm::formatv(
-            "QIR entry point '{0}' must have type i64 (), but has type {1}",
+            "QIR entry point '{0}' must have type i64 () or void (), but has "
+            "type {1}",
             entryPoint.getName(), *type)
             .str());
   }
@@ -528,7 +530,12 @@ Expected<int64_t> JitSession::runWithRuntime(Runtime& runtime) {
   auto* previous = Runtime::bind(&runtime);
   const auto restoreRuntime =
       llvm::scope_exit([previous] { Runtime::bind(previous); });
-  const auto code = entryPointFn_();
+  int64_t code = 0;
+  if (voidEntryPointFn_ != nullptr) {
+    voidEntryPointFn_();
+  } else {
+    code = entryPointFn_();
+  }
   if (runtime.invalidStateExtraction_ && runtime.deferredOutputs_ == nullptr) {
     return createStringError(
         std::make_error_code(std::errc::invalid_argument),
@@ -961,6 +968,7 @@ Error JitSession::initialize(llvm::orc::ThreadSafeModule loadedModule,
                              llvm::StringRef expectedProfile) {
 
   std::string entryPointName;
+  bool returnsVoid = false;
   std::vector<std::pair<std::string, void*>> runtimeSymbols;
   bool hasAggregateLoads = false;
   bool allowTerminalSampling = false;
@@ -1035,6 +1043,7 @@ Error JitSession::initialize(llvm::orc::ThreadSafeModule loadedModule,
       }
     }
     entryPointName = entryPoint.getName().str();
+    returnsVoid = entryPoint.getReturnType()->isVoidTy();
     runtime_->setOutputSchema(readOutputSchema(entryPoint));
     std::vector<std::pair<std::string, std::string>> metadata;
     for (const auto attribute : entryPoint.getAttributes().getFnAttrs()) {
@@ -1251,7 +1260,11 @@ Error JitSession::initialize(llvm::orc::ThreadSafeModule loadedModule,
   if (!entryPointAddress) {
     return entryPointAddress.takeError();
   }
-  entryPointFn_ = entryPointAddress->toPtr<EntryPointFn*>();
+  if (returnsVoid) {
+    voidEntryPointFn_ = entryPointAddress->toPtr<void (*)()>();
+  } else {
+    entryPointFn_ = entryPointAddress->toPtr<EntryPointFn*>();
+  }
   return Error::success();
 }
 
