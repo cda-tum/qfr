@@ -445,6 +445,7 @@ exclude = [
 blanket-ignore-comment = "error"
 disjoint-cast = "error"
 division-by-zero = "error"
+dynamic-function-decorator-return = "error"
 missing-direct-dependency = "error"
 missing-type-argument = "error"
 possibly-unresolved-reference = "error"

@@ -22,6 +22,8 @@ import pytest
 from mqt.core import UntestedVersionWarning
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
+
     from pennylane.measurements import CountsMP, ExpectationMP, ProbabilityMP, SampleMP, VarianceMP
     from pennylane.typing import Result
 
@@ -130,15 +132,17 @@ def test_repeated_calls_and_observable_lowering(decomposition_options: dict[str,
         )(circuit)
         circuit = import_module("catalyst").passes.diagonalize_measurements(circuit)
 
-    @qp.qjit(capture=capture, skip_preprocess=capture, **decomposition_options)
     def compiled(angle: float) -> tuple[Result, Result, Result]:
         return circuit(angle), circuit(np.pi), circuit(angle)
 
-    np.testing.assert_allclose(compiled(0.0), [1.5, -0.5, 1.5])
-    np.testing.assert_allclose(compiled(np.pi), [-0.5, -0.5, -0.5])
+    run_compiled: Callable[[float], tuple[Result, Result, Result]] = qp.qjit(
+        compiled, capture=capture, skip_preprocess=capture, **decomposition_options
+    )
+    np.testing.assert_allclose(np.asarray(run_compiled(0.0)), [1.5, -0.5, 1.5])
+    np.testing.assert_allclose(np.asarray(run_compiled(np.pi)), [-0.5, -0.5, -0.5])
     with pytest.raises(RuntimeError, match=r"[Nn]on-finite"):
-        compiled(np.nan)
-    np.testing.assert_allclose(compiled(0.0), [1.5, -0.5, 1.5])
+        run_compiled(np.nan)
+    np.testing.assert_allclose(np.asarray(run_compiled(0.0)), [1.5, -0.5, 1.5])
 
 
 @pytest.mark.parametrize("capture", [False, True])
@@ -156,11 +160,13 @@ def test_compiled_parameter_shift(
         qp.RY(angle, 0)
         return qp.probs(wires=[0]) if probabilities else qp.expval(qp.Z(0))
 
-    @qp.qjit(capture=capture, skip_preprocess=capture, **decomposition_options)
     def derivative(angle: float) -> Result:
         return qp.jacobian(circuit)(angle)
 
-    np.testing.assert_allclose(derivative(np.pi / 2), [-0.5, 0.5] if probabilities else -1, atol=1e-12)
+    run_derivative: Callable[[float], Result] = qp.qjit(
+        derivative, capture=capture, skip_preprocess=capture, **decomposition_options
+    )
+    np.testing.assert_allclose(np.asarray(run_derivative(np.pi / 2)), [-0.5, 0.5] if probabilities else -1, atol=1e-12)
 
 
 @pytest.mark.parametrize("capture", [False, True])

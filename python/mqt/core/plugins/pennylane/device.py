@@ -23,8 +23,8 @@ __lazy_modules__ = {
     "operator",
     "packaging.specifiers",
     "packaging.version",
+    "pennylane",
     "pennylane.transforms",
-    "pennylane.transforms.core",
     "warnings",
 }
 
@@ -40,7 +40,7 @@ from packaging.specifiers import SpecifierSet
 from packaging.version import Version
 from pennylane.devices import Device, ExecutionConfig
 from pennylane.transforms import defer_measurements
-from pennylane.transforms.core import CompilePipeline
+from pennylane.transforms.core import CompilePipeline, Transform
 
 from mqt.core import UntestedVersionWarning, mlir
 from mqt.core.mlir import CompiledProgram, QCProgram, compile_program
@@ -82,7 +82,7 @@ def _validate_parameter_names(parameters: Mapping[str, object], allowed: frozens
         raise ConfigurationError(msg)
 
 
-@qp.transform
+@Transform
 def _validate_finite_shots(tape: QuantumScript) -> tuple[tuple[QuantumScript], Any]:
     """Reject analytic execution before program conversion or submission.
 
@@ -98,7 +98,7 @@ def _validate_finite_shots(tape: QuantumScript) -> tuple[tuple[QuantumScript], A
     return (tape,), operator.itemgetter(0)
 
 
-@qp.transform
+@Transform
 def _defer_on_device_wires(tape: QuantumScript, wires: Wires) -> tuple[tuple[QuantumScript], Any]:
     """Defer measurements using unused device wires, including custom labels.
 
