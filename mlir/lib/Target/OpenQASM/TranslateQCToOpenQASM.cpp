@@ -49,6 +49,7 @@
 #include "mlir/Dialect/Func/IR/FuncOps.h"
 #include "mlir/Dialect/LLVMIR/Transforms/InlinerInterfaceImpl.h"
 #include "mlir/Dialect/MemRef/IR/MemRef.h"
+#include "mlir/Dialect/MemRef/IR/MemRefMemorySlot.h"
 #include "mlir/Dialect/MemRef/Transforms/ComposeSubView.h"
 #include "mlir/Dialect/MemRef/Transforms/Transforms.h"
 #include "mlir/Dialect/SCF/IR/SCF.h"
@@ -119,6 +120,9 @@
 #include <utility>
 
 namespace mlir::qc {
+
+#define GEN_PASS_DEF_PREPAREOPENQASMEXPORT
+#include "mqt/Target/OpenQASM/Passes.h.inc"
 
 namespace {
 
@@ -3807,29 +3811,17 @@ private:
   }
 };
 
-class PrepareOpenQASMExportPass final
-    : public PassWrapper<PrepareOpenQASMExportPass, OperationPass<ModuleOp>> {
-public:
-  MLIR_DEFINE_EXPLICIT_INTERNAL_INLINE_TYPE_ID(PrepareOpenQASMExportPass)
-
-  explicit PrepareOpenQASMExportPass(bool openqasm2) : openqasm2_(openqasm2) {}
-
-  [[nodiscard]] StringRef getArgument() const override {
-    return "mqt-prepare-openqasm-export";
-  }
-  [[nodiscard]] StringRef getDescription() const override {
-    return "Inline helper functions and fold array views for OpenQASM export";
-  }
+struct PrepareOpenQASMExport final
+    : impl::PrepareOpenQASMExportBase<PrepareOpenQASMExport> {
+  using PrepareOpenQASMExportBase::PrepareOpenQASMExportBase;
 
   void getDependentDialects(DialectRegistry& registry) const override {
-    registry.insert<affine::AffineDialect, arith::ArithDialect,
-                    memref::MemRefDialect, scf::SCFDialect>();
+    PrepareOpenQASMExportBase::getDependentDialects(registry);
     arith::registerValueBoundsOpInterfaceExternalModels(registry);
     func::registerInlinerExtension(registry);
     LLVM::registerInlinerInterface(registry);
-    if (!openqasm2_) {
-      mqt::createPromoteClassicalMemory()->getDependentDialects(registry);
-    }
+    // Promotion after inlining splits and promotes memory slots.
+    memref::registerMemorySlotExternalModels(registry);
   }
 
 protected:
@@ -3839,7 +3831,7 @@ protected:
       signalPassFailure();
       return;
     }
-    if (!openqasm2_ && *attemptedInlining) {
+    if (!openqasm2 && *attemptedInlining) {
       // Inlined bodies can expose promotable classical storage.
       OpPassManager pipeline(ModuleOp::getOperationName());
       pipeline.addPass(mqt::createPromoteClassicalMemory());
@@ -3860,7 +3852,7 @@ private:
     }
     auto& callGraph = getAnalysis<CallGraph>();
     auto found =
-        OpenQASMEmitter::findGateFunctions(callGraph, entry, openqasm2_);
+        OpenQASMEmitter::findGateFunctions(callGraph, entry, openqasm2);
     if (failed(found)) {
       return failure();
     }
@@ -3871,8 +3863,8 @@ private:
     Inliner inliner(
         moduleOp, callGraph, *this, getAnalysisManager(),
         [](Pass& pass, OpPassManager& pipeline, Operation* operation) {
-          return cast<PrepareOpenQASMExportPass>(pass).runPipeline(pipeline,
-                                                                   operation);
+          return cast<PrepareOpenQASMExport>(pass).runPipeline(pipeline,
+                                                               operation);
         },
         config,
         [&](const Inliner::ResolvedCall& call) {
@@ -3914,9 +3906,6 @@ private:
                            scf::SCFDialect>();
     return applyPartialConversion(moduleOp, target, std::move(lowering));
   }
-
-  // OpenQASM 2 export inlines every defined function.
-  bool openqasm2_;
 };
 
 } // namespace
@@ -3938,10 +3927,6 @@ FailureOr<std::string> emitOpenQASM(ModuleOp moduleOp, ProgramFormat format) {
     return failure();
   }
   return source;
-}
-
-std::unique_ptr<Pass> createPrepareOpenQASMExportPass(bool openqasm2) {
-  return std::make_unique<PrepareOpenQASMExportPass>(openqasm2);
 }
 
 } // namespace mlir::qc

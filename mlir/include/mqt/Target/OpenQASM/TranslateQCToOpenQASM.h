@@ -12,9 +12,10 @@
 
 #include "mqt/Compiler/ProgramFormat.h"
 
+#include "mlir/Pass/Pass.h"
+#include "mlir/Pass/PassRegistry.h"
 #include "mlir/Support/LLVM.h"
 
-#include <memory>
 #include <string>
 
 namespace llvm {
@@ -23,15 +24,14 @@ class raw_ostream;
 
 namespace mlir {
 class ModuleOp;
-class Pass;
 
 namespace qc {
 
-/// Create the pass that inlines helper functions and folds array views for
-/// OpenQASM export. OpenQASM 3 keeps reusable gate definitions; OpenQASM 2
-/// inlines every defined function.
-[[nodiscard]] std::unique_ptr<Pass>
-createPrepareOpenQASMExportPass(bool openqasm2);
+#define GEN_PASS_DECL
+#include "mqt/Target/OpenQASM/Passes.h.inc" // IWYU pragma: export
+
+#define GEN_PASS_REGISTRATION
+#include "mqt/Target/OpenQASM/Passes.h.inc" // IWYU pragma: export
 
 /// Write OpenQASM 2 or 3 from a prepared QC module.
 ///

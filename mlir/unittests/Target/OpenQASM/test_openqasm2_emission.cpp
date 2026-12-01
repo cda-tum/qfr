@@ -159,8 +159,7 @@ measure r -> c;
                                                  &context);
   ASSERT_TRUE(program);
   mlir::PassManager manager(&context);
-  manager.addPass(
-      mlir::qc::createPrepareOpenQASMExportPass(/*openqasm2=*/true));
+  manager.addPass(mlir::qc::createPrepareOpenQASMExport({.openqasm2 = true}));
   manager.addPass(
       mlir::mqt::createNormalizeGlobalPhases({.dropEntryPhase = true}));
   ASSERT_TRUE(mlir::succeeded(manager.run(*program)));

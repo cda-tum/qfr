@@ -413,12 +413,12 @@ void populateExportPreparationPipeline(OpPassManager& pm, ProgramFormat output,
   switch (output) {
   case ProgramFormat::OpenQASM3:
     pm.addPass(mqt::createPromoteClassicalMemory());
-    pm.addPass(qc::createPrepareOpenQASMExportPass(/*openqasm2=*/false));
+    pm.addPass(qc::createPrepareOpenQASMExport());
     break;
   case ProgramFormat::OpenQASM2: {
     // Constant call arguments can supply loop bounds. OpenQASM 2 has no loops
     // or modifiers.
-    pm.addPass(qc::createPrepareOpenQASMExportPass(/*openqasm2=*/true));
+    pm.addPass(qc::createPrepareOpenQASMExport({.openqasm2 = true}));
     qco::UnrollLoopsForPayloadOptions options;
     llvm::raw_string_ostream(options.payloadSpec)
         << llvm::cantFail(PayloadSpecification::forProgramFormat(output))

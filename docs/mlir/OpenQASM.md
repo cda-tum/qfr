@@ -366,11 +366,12 @@ In C++, `QCProgram::intoOpenQASM3` and `intoOpenQASM2` consume the program. Call
 `qc.copy().intoOpenQASM3()` if you need `qc` again. Export starts from the
 function marked `mqt.entry_point`; functions it does not reach are not exported.
 
-To emit OpenQASM 3 from your own MLIR pipeline, add the preparation pass to your
-pass manager and emit the prepared module. The pass inlines helpers that cannot
-become gate definitions and folds array views. It does not discard global
-phases. The emitter borrows the module, so you can emit it again. It writes to
-the stream only after the complete program has been translated.
+To emit OpenQASM 3 from your own MLIR pipeline, add the preparation pass
+(`mqt-prepare-openqasm-export`) to your pass manager and emit the prepared
+module. The pass inlines helpers that cannot become gate definitions and folds
+array views. It does not discard global phases. The emitter borrows the module,
+so you can emit it again. It writes to the stream only after the complete
+program has been translated.
 
 ```cpp
 #include "mqt/Dialect/MQT/Transforms/Passes.h"
@@ -382,7 +383,7 @@ mlir::LogicalResult writeOpenQASM3(mlir::ModuleOp moduleOp,
                                    llvm::raw_ostream& output) {
   mlir::PassManager pm(moduleOp.getContext());
   pm.addPass(mlir::mqt::createPromoteClassicalMemory());
-  pm.addPass(mlir::qc::createPrepareOpenQASMExportPass(/*openqasm2=*/false));
+  pm.addPass(mlir::qc::createPrepareOpenQASMExport());
   if (mlir::failed(pm.run(moduleOp))) {
     return mlir::failure();
   }
