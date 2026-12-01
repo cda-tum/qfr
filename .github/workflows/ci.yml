@@ -114,6 +114,7 @@ jobs:
     if: fromJSON(needs.change-detection.outputs.run-cpp-linter)
     uses: munich-quantum-toolkit/workflows/.github/workflows/reusable-cpp-linter.yml@ffe0f2765a034310f50e3e17715e744daf9789b1 # v3.0.0
     with:
+      clang-version: 23
       build-project: true
       build-target: mqt-core-lint-headers
       use-sccache-gha: false
