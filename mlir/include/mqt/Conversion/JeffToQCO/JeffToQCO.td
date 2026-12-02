@@ -35,8 +35,12 @@ def JeffToQCO : Pass<"jeff-to-qco", "mlir::ModuleOp"> {
 
     A `jeff.qubit_alloc` with `mqt.static_site` metadata becomes a static qubit
     with the given site ID. Static sites must be distinct and allocated in the
-    entry block.
+    entry block. Module `mqt.layout` metadata restores placement and routing.
   }];
+
+  let options = [Option<
+      "discardLayout", "discard-layout", "bool", "false",
+      "Validate and discard the layout before layout-invalidating transforms">];
 
   let dependentDialects = ["mlir::arith::ArithDialect",
                            "mlir::func::FuncDialect", "mlir::cbit::CBitDialect",
