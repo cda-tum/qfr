@@ -1528,7 +1528,6 @@ public:
     }
     sourceLiterals_.clear();
     foldPending();
-    collectingRetiredConstants_ = true;
   }
 
   bool finish(IRRewriter& rewriter) {
@@ -1536,7 +1535,7 @@ public:
       return false;
     }
     foldPending();
-    for (auto constant : std::exchange(retired_, {})) {
+    for (auto constant : std::exchange(literals_, {})) {
       if (constant->use_empty()) {
         rewriter.eraseOp(constant);
       }
@@ -1576,8 +1575,8 @@ public:
     for (auto constant : pending_) {
       if (constant &&
           folder_.insertKnownConstant(constant, constant.getValue()) &&
-          cleanupBlock_ != nullptr && constant->use_empty()) {
-        retired_.insert(constant);
+          cleanupBlock_ != nullptr) {
+        literals_.insert(constant);
       }
       if (mergedLocation_) {
         // OperationFolder drops the location when replacing a duplicate.
@@ -1602,18 +1601,8 @@ public:
   }
 
   void notifyOperationErased(Operation* operation) override {
-    if (cleanupBlock_ != nullptr && collectingRetiredConstants_) {
-      for (auto operand : operation->getOperands()) {
-        if (auto constant = operand.getDefiningOp<arith::ConstantOp>();
-            constant && llvm::all_of(operand.getUsers(), [&](Operation* user) {
-              return user == operation;
-            })) {
-          retired_.insert(constant);
-        }
-      }
-    }
     if (auto constant = dyn_cast<arith::ConstantOp>(operation)) {
-      retired_.erase(constant);
+      literals_.erase(constant);
       folder_.notifyRemoval(constant);
       if (auto found = pendingPositions_.find(constant);
           found != pendingPositions_.end()) {
@@ -1634,10 +1623,9 @@ private:
   OperationFolder folder_;
   SiteMap& sites_;
   Block* cleanupBlock_;
-  bool collectingRetiredConstants_ = false;
   bool foldingConstants_ = false;
   std::optional<std::pair<arith::ConstantOp, Location>> mergedLocation_;
-  DenseSet<arith::ConstantOp> retired_;
+  DenseSet<arith::ConstantOp> literals_;
   SmallVector<arith::ConstantOp> sourceLiterals_;
   SmallVector<arith::ConstantOp> pending_;
   DenseMap<arith::ConstantOp, size_t> pendingPositions_;
