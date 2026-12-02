@@ -127,9 +127,9 @@ struct SynthesizedUnitary1Q {
 
 /// Synthesizes a composed single-qubit unitary as gates in @p basis.
 ///
-/// Returns `std::nullopt` when @p hasNonBasisGate is false and resynthesis
-/// would not shorten a run of @p runSize gates; otherwise emits gates and
-/// returns their global-phase correction separately.
+/// Native runs must shrink. When supplied, @p maxNonZSteps also limits the
+/// number of emitted gates other than RZ. The global phase is returned
+/// separately.
 ///
 /// @param builder Builder for the emitted operations.
 /// @param loc Location for the emitted operations.
@@ -138,13 +138,14 @@ struct SynthesizedUnitary1Q {
 /// @param runSize Number of gates in the run.
 /// @param hasNonBasisGate Whether the run contains a gate outside @p basis.
 /// @param basis The single-qubit synthesis basis.
+/// @param maxNonZSteps Optional bound on native steps other than Z rotations.
 /// @return The synthesized qubit and correction, or `std::nullopt` if synthesis
 /// is skipped.
-[[nodiscard]] std::optional<SynthesizedUnitary1Q>
-synthesizeUnitary1QEuler(OpBuilder& builder, Location loc, Value qubit,
-                         const Matrix2x2& composed, std::size_t runSize,
-                         bool hasNonBasisGate,
-                         const CompilerTarget::SynthesisBasis& basis);
+[[nodiscard]] std::optional<SynthesizedUnitary1Q> synthesizeUnitary1QEuler(
+    OpBuilder& builder, Location loc, Value qubit, const Matrix2x2& composed,
+    std::size_t runSize, bool hasNonBasisGate,
+    const CompilerTarget::SynthesisBasis& basis,
+    std::optional<std::size_t> maxNonZSteps = std::nullopt);
 
 /// Emit basis Euler angles `(theta, phi, lambda, phase)`.
 ///

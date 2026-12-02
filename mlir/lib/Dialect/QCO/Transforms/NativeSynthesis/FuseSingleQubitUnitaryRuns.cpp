@@ -35,6 +35,7 @@
 #include "llvm/ADT/STLExtras.h"
 #include "llvm/ADT/SmallVector.h"
 
+#include <complex>
 #include <cstddef>
 #include <memory>
 #include <optional>
@@ -51,6 +52,7 @@ namespace {
 struct FusableRunScan {
   Matrix2x2 composed = Matrix2x2::identity();
   size_t gateCount = 0;
+  size_t nonDiagonalGates = 0;
   bool hasNonBasisGate = false;
   UnitaryOpInterface tail;
 };
@@ -99,6 +101,9 @@ scanFusableRun(UnitaryOpInterface head, const Matrix2x2& headMatrix,
                            : !decomposition::isSingleQubitBasisGate(op, basis));
     scan.tail = member;
     ++scan.gateCount;
+    if (std::norm((*matrix)(1, 0)) > MATRIX_TOLERANCE * MATRIX_TOLERANCE) {
+      ++scan.nonDiagonalGates;
+    }
   }
   return scan;
 }
@@ -120,13 +125,14 @@ static void eraseFusableRun(RewriterBase& rewriter, UnitaryOpInterface head,
   rewriter.eraseOp(head);
 }
 
-static LogicalResult fuseRun(RewriterBase& rewriter, UnitaryOpInterface head,
-                             FusableRunScan& run,
-                             const CompilerTarget::SynthesisBasis& basis) {
+static LogicalResult
+fuseRun(RewriterBase& rewriter, UnitaryOpInterface head, FusableRunScan& run,
+        const CompilerTarget::SynthesisBasis& basis,
+        std::optional<size_t> maxNonZSteps = std::nullopt) {
   rewriter.setInsertionPoint(head);
   const auto synthesized = decomposition::synthesizeUnitary1QEuler(
       rewriter, head.getLoc(), head.getInputQubit(0), run.composed,
-      run.gateCount, run.hasNonBasisGate, basis);
+      run.gateCount, run.hasNonBasisGate, basis, maxNonZSteps);
   if (!synthesized) {
     return failure();
   }
@@ -187,7 +193,28 @@ struct FuseSingleQubitUnitaryRunsPattern final
     if (target != nullptr && run.gateCount == 1) {
       return failure();
     }
-    return fuseRun(rewriter, op, run, basis);
+    if (succeeded(fuseRun(rewriter, op, run, basis))) {
+      return success();
+    }
+    // Try the incoming frame against the complete run after local fusion.
+    if (!predecessor || !decomposition::commutesWithZFrames(predecessor)) {
+      return failure();
+    }
+    auto frame = predecessor.getInputForOutput(op.getInputQubit(0))
+                     .getDefiningOp<RZOp>();
+    if (!frame || frame->getBlock() != op->getBlock()) {
+      return failure();
+    }
+    const auto angle = mqt::valueToConstantDouble(frame.getTheta());
+    if (!angle) {
+      return failure();
+    }
+    run.composed = run.composed * RZOp::unitaryMatrix(*angle);
+    if (failed(fuseRun(rewriter, op, run, basis, run.nonDiagonalGates))) {
+      return failure();
+    }
+    rewriter.replaceOp(frame, frame.getQubitIn());
+    return success();
   }
 };
 

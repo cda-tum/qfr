@@ -770,14 +770,13 @@ TEST_F(TargetSynthesisTest,
   expectEquivalent(expected, optimized);
 }
 
-TEST_F(TargetSynthesisTest, CxDecompositionSharesPulsesWithPrecedingSx) {
+TEST_F(TargetSynthesisTest, NativeFusionPreservesPulsesAcrossCz) {
   auto expected = build([](QCOProgramBuilder& builder) {
     auto control = builder.staticQubit(0);
     auto target = builder.sx(builder.staticQubit(1));
     static_cast<void>(builder.cx(control, target));
     return llvm::SmallVector<Value>{};
   });
-  OwningOpRef<ModuleOp> actual = expected->clone();
   const auto target = valid(
       Target::create(2, Connectivity::allToAll(),
                      NativeOperations::fromOperations({
@@ -787,10 +786,26 @@ TEST_F(TargetSynthesisTest, CxDecompositionSharesPulsesWithPrecedingSx) {
                          valid(OperationCapability::create("cz", 2, 0)),
                          valid(OperationCapability::create("gphase", 0, 1)),
                      })));
-  ASSERT_TRUE(mlir::succeeded(runTargetPass(
-      *actual, target, mlir::qco::createTargetNativeSynthesis())));
-  expectEquivalent(expected, actual);
-  EXPECT_LE(countOps<mlir::qco::SXOp>(*actual), 2U);
+  const auto check = [&](const OwningOpRef<ModuleOp>& input,
+                         size_t maxRotations) {
+    OwningOpRef<ModuleOp> compiled = (*input).clone();
+    ASSERT_TRUE(mlir::succeeded(runTargetPass(
+        *compiled, target, mlir::qco::createTargetNativeSynthesis())));
+    expectEquivalent(input, compiled);
+    EXPECT_LE(countOps<mlir::qco::SXOp>(*compiled) + countOps<XOp>(*compiled),
+              2U);
+    EXPECT_LE(countOps<RZOp>(*compiled), maxRotations);
+  };
+  check(expected, 3);
+  auto acrossCz = build([](QCOProgramBuilder& builder) {
+    auto input = builder.rz(std::numbers::pi, builder.staticQubit(0));
+    auto [qubit, other] = builder.cz(input, builder.staticQubit(1));
+    qubit = builder.sx(builder.rz(0.61, builder.sx(qubit)));
+    builder.sink(builder.rz(std::numbers::pi, qubit));
+    builder.sink(other);
+    return llvm::SmallVector<Value>{};
+  });
+  check(acrossCz, 1);
 }
 
 TEST_F(TargetSynthesisTest, NativeSynthesisFusesSwapWithCx) {

@@ -17,8 +17,6 @@
 #include "mqt/Dialect/QCO/Utils/Matrix.h"
 #include "mqt/Support/RandomSeed.h"
 
-#include "EulerPlan.h"
-
 #include "mlir/IR/Builders.h"
 #include "mlir/IR/Location.h"
 #include "mlir/IR/Operation.h"
@@ -1044,19 +1042,12 @@ emitUnitary2QWeyl(OpBuilder& builder, Location loc, Value qubit0, Value qubit1,
         "numBasisUses = {1}, got {2}",
         requiredFactors, numBasisUses, factors.size()));
   }
-  const bool mergeZ = basis.entangler->gate == CompilerTarget::GateKind::CZ ||
-                      basis.entangler->gate == CompilerTarget::GateKind::RZZ;
-  const auto planLayer = [&](size_t layer) {
-    return std::array{
-        planNumericEulerAngles(builder, loc, factors[2 * layer], basis),
-        planNumericEulerAngles(builder, loc, factors[2 * layer + 1], basis),
-    };
-  };
-  const auto emitFactor = [&](Value& wire, const Unitary1QEulerPlan& plan) {
-    const auto synthesized =
-        emitNumericEulerPlan(builder, loc, wire, plan, basis);
-    wire = synthesized.qubit;
-    globalPhase += synthesized.globalPhase;
+  const auto emitFactor = [&](Value& wire, std::size_t index) {
+    const auto synthesized = synthesizeUnitary1QEuler(
+        builder, loc, wire, factors[index], /*runSize=*/0,
+        /*hasNonBasisGate=*/true, basis);
+    wire = synthesized->qubit;
+    globalPhase += synthesized->globalPhase;
   };
   const auto emitEntangler = [&](uint8_t layer) -> Operation* {
     const double angle = decomposition.entanglerParameters.empty()
@@ -1088,22 +1079,9 @@ emitUnitary2QWeyl(OpBuilder& builder, Location loc, Value qubit0, Value qubit1,
     }
   };
 
-  std::array layers{planLayer(0), std::array<Unitary1QEulerPlan, 2>{}};
   for (std::uint8_t layer = 0; layer <= numBasisUses; ++layer) {
-    auto& current = layers[layer % 2];
-    auto& next = layers[1 - layer % 2];
-    if (layer < numBasisUses) {
-      next = planLayer(static_cast<size_t>(layer) + 1);
-      // Preserve the outer factors for composition with neighboring operations.
-      // Moving their Z rotations too early can require additional physical
-      // pulses.
-      if (mergeZ && layer > 0 && layer + 1 < numBasisUses) {
-        mergeEulerZFrame(current[0], next[0]);
-        mergeEulerZFrame(current[1], next[1]);
-      }
-    }
-    emitFactor(wire1, current[0]);
-    emitFactor(wire0, current[1]);
+    emitFactor(wire1, static_cast<std::size_t>(2 * layer));
+    emitFactor(wire0, static_cast<std::size_t>((2 * layer) + 1));
     if (layer < numBasisUses) {
       auto* entangler = emitEntangler(layer);
       wire0 = entangler->getResult(0);
