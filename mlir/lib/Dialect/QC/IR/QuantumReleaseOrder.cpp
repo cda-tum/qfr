@@ -19,6 +19,7 @@
 #include "mlir/IR/BuiltinTypes.h"
 #include "mlir/IR/Operation.h"
 #include "mlir/IR/Region.h"
+#include "mlir/IR/RegionGraphTraits.h"
 #include "mlir/IR/TypeUtilities.h"
 #include "mlir/IR/Value.h"
 #include "mlir/IR/ValueRange.h"
@@ -31,6 +32,7 @@
 #include "llvm/ADT/DenseMap.h"
 #include "llvm/ADT/DenseSet.h"
 #include "llvm/ADT/MapVector.h"
+#include "llvm/ADT/SCCIterator.h"
 #include "llvm/ADT/STLExtras.h"
 #include "llvm/ADT/SmallVector.h"
 
@@ -188,10 +190,44 @@ static DenseSet<Block*> reachableAfterRelease(Block* release,
 
 namespace {
 
-struct ReleaseReachability {
-  Block* release = nullptr;
-  Block* allocation = nullptr;
-  DenseSet<Block*> blocks;
+class ReleaseReachability {
+public:
+  explicit ReleaseReachability(Region* region) {
+    // Successor components come first. Unreachable blocks have no rank.
+    unsigned rank = 0;
+    for (auto scc = llvm::scc_begin(region); !scc.isAtEnd(); ++scc) {
+      Component component{++rank, scc.hasCycle()};
+      for (auto* block : *scc) {
+        components_.try_emplace(block, component);
+      }
+    }
+  }
+
+  [[nodiscard]] bool reaches(Block* release, Block* allocation, Block* target) {
+    auto from = components_.lookup(release);
+    auto to = components_.lookup(target);
+    if ((from.rank != 0 && (to.rank == 0 || from.rank < to.rank)) ||
+        (release == target && from.rank != 0 && !from.cyclic)) {
+      return false;
+    }
+    // Keep only the most recent search per region to bound retained space.
+    if (release_ != release || allocation_ != allocation) {
+      release_ = release;
+      allocation_ = allocation;
+      reached_ = reachableAfterRelease(release, allocation);
+    }
+    return reached_.contains(target);
+  }
+
+private:
+  struct Component {
+    unsigned rank = 0;
+    bool cyclic = false;
+  };
+  DenseMap<Block*, Component> components_;
+  Block* release_ = nullptr;
+  Block* allocation_ = nullptr;
+  DenseSet<Block*> reached_;
 };
 
 } // namespace
@@ -232,6 +268,10 @@ verifyQuantumRelease(Operation* operation, Value reference,
         "cannot deallocate a captured quantum reference in a repeated region");
   }
 
+  auto* alloc = owner.getDefiningOp();
+  auto* reset = isa_and_nonnull<qc::AllocOp, memref::AllocOp>(alloc)
+                    ? alloc->getBlock()
+                    : nullptr;
   const auto checkUse = [&](Operation* user) -> LogicalResult {
     if (user != operation && insideMutuallyExclusiveRegions(user, operation)) {
       return success();
@@ -247,19 +287,10 @@ verifyQuantumRelease(Operation* operation, Value reference,
       auto* target = ancestor->getBlock();
       bool follows = block == target && release != ancestor &&
                      release->isBeforeInBlock(ancestor);
-      if (!follows && block->mightHaveTerminator() &&
-          block->getNumSuccessors() != 0) {
-        auto* alloc = owner.getDefiningOp();
-        auto* reset = isa_and_nonnull<qc::AllocOp, memref::AllocOp>(alloc)
-                          ? alloc->getBlock()
-                          : nullptr;
-        // A batch of releases often shares one CFG path. Keep one search
-        // per region so cached results occupy at most one entry per block.
-        auto& search = reachable[region];
-        if (search.release != block || search.allocation != reset) {
-          search = {block, reset, reachableAfterRelease(block, reset)};
-        }
-        follows = search.blocks.contains(target);
+      if (!follows && target != reset && !target->hasNoPredecessors() &&
+          block->mightHaveTerminator() && block->getNumSuccessors() != 0) {
+        auto& search = reachable.try_emplace(region, region).first->second;
+        follows = search.reaches(block, reset, target);
       }
       if (follows) {
         return user->emitOpError("quantum reference used after deallocation");

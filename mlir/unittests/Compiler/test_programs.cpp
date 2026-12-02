@@ -670,6 +670,18 @@ TEST_F(CompilerPipelineTest, ChecksQuantumReleaseAcrossControlFlowAndCalls) {
   for (StringRef source : {
            R"mlir(module {
              func.func @main() attributes {mqt.entry_point} {
+               %q = qc.alloc : !qc.qubit
+               cf.br ^use
+             ^use:
+               qc.h %q : !qc.qubit
+               cf.br ^release
+             ^release:
+               qc.dealloc %q : !qc.qubit
+               cf.br ^use
+             }
+           })mlir",
+           R"mlir(module {
+             func.func @main() attributes {mqt.entry_point} {
                %persistent = qc.alloc : !qc.qubit
                cf.br ^loop
              ^loop:
