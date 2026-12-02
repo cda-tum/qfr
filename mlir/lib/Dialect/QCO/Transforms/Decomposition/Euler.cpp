@@ -18,6 +18,8 @@
 #include "mqt/Dialect/QCO/Transforms/Decomposition/Pauli.h"
 #include "mqt/Dialect/QCO/Utils/Matrix.h"
 
+#include "EulerPlan.h"
+
 #include "mlir/Dialect/Arith/IR/Arith.h"
 #include "mlir/IR/Builders.h"
 #include "mlir/IR/Location.h"
@@ -211,23 +213,6 @@ EulerAngles anglesFromUnitary(const Matrix2x2& matrix,
 //===----------------------------------------------------------------------===//
 // Euler synthesis (plan + emit)
 //===----------------------------------------------------------------------===//
-
-namespace {
-
-struct SynthesisStep {
-  enum class Kind : uint8_t { RZ, RY, RX, SX, SXdg, X, U, R };
-  Kind kind;
-  RotationParameter theta = 0.;
-  RotationParameter phi = 0.;
-  RotationParameter lambda = 0.;
-};
-
-struct Unitary1QEulerPlan {
-  SmallVector<SynthesisStep, 5> steps;
-  RotationParameter phase = 0.;
-};
-
-} // namespace
 
 static double normalizeConstantRotationAngle(double angle) {
   return mqt::reduceAngle(angle, 4. * std::numbers::pi);
@@ -647,11 +632,10 @@ std::optional<SingleQubitBasis> parseSingleQubitBasis(StringRef basis) {
       .Default(std::nullopt);
 }
 
-std::optional<SynthesizedUnitary1Q>
-synthesizeUnitary1QEuler(OpBuilder& builder, Location loc, Value qubit,
-                         const Matrix2x2& composed, size_t runSize,
-                         bool hasNonBasisGate,
-                         const CompilerTarget::SynthesisBasis& basis) {
+Unitary1QEulerPlan
+planNumericEulerAngles(OpBuilder& builder, Location loc,
+                       const Matrix2x2& composed,
+                       const CompilerTarget::SynthesisBasis& basis) {
   Unitary1QEulerPlan plan;
   if (!composed.isApprox(Matrix2x2::identity())) {
     const auto angles = anglesFromUnitary(composed, basis.singleQubit);
@@ -678,14 +662,51 @@ synthesizeUnitary1QEuler(OpBuilder& builder, Location loc, Value qubit,
       }
     }
   }
-  if (!hasNonBasisGate && runSize <= plan.steps.size()) {
-    return std::nullopt;
+  return plan;
+}
+
+void mergeEulerZFrame(Unitary1QEulerPlan& earlier, Unitary1QEulerPlan& later) {
+  if (earlier.steps.empty() || later.steps.empty() ||
+      earlier.steps.back().kind != SynthesisStep::Kind::RZ ||
+      later.steps.front().kind != SynthesisStep::Kind::RZ) {
+    return;
   }
+  auto& next = later.steps.front().theta;
+  double angle =
+      std::get<double>(earlier.steps.back().theta) + std::get<double>(next);
+  // A 2*pi turn is -I. Reduce modulo 4*pi to preserve its sign.
+  if (std::abs(angle) > 2. * std::numbers::pi) {
+    angle = normalizeConstantRotationAngle(angle);
+  }
+  earlier.steps.pop_back();
+  if (isNearZeroRotationAngle(angle)) {
+    later.steps.erase(later.steps.begin());
+    return;
+  }
+  next = angle;
+}
+
+SynthesizedUnitary1Q
+emitNumericEulerPlan(OpBuilder& builder, Location loc, Value qubit,
+                     const Unitary1QEulerPlan& plan,
+                     const CompilerTarget::SynthesisBasis& basis) {
   auto [output, phase] = emitEulerPlan(builder, loc, qubit, plan, basis);
   return SynthesizedUnitary1Q{
       .qubit = output,
       .globalPhase = std::get<double>(phase),
   };
+}
+
+std::optional<SynthesizedUnitary1Q>
+synthesizeUnitary1QEuler(OpBuilder& builder, Location loc, Value qubit,
+                         const Matrix2x2& composed, size_t runSize,
+                         bool hasNonBasisGate,
+                         const CompilerTarget::SynthesisBasis& basis) {
+  const auto plan = planNumericEulerAngles(builder, loc, composed, basis);
+  if (!hasNonBasisGate && runSize <= plan.steps.size()) {
+    return std::nullopt;
+  }
+  return emitNumericEulerPlan(builder, loc, qubit, plan, basis);
 }
 
 Value emitParameterizedEulerAngles(
