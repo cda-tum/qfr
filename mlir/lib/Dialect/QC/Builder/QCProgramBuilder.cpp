@@ -723,6 +723,30 @@ QCProgramBuilder& QCProgramBuilder::unitary(ValueRange qubits,
 // Modifiers
 //===----------------------------------------------------------------------===//
 
+void QCProgramBuilder::withGateModifiers(ValueRange controls,
+                                         ValueRange targets,
+                                         ValueRange openControls, bool adjoint,
+                                         function_ref<void(ValueRange)> body) {
+  const auto emit = [&](ValueRange qubits) {
+    if (adjoint) {
+      inv(qubits, body);
+    } else {
+      body(qubits);
+    }
+  };
+  for (auto qubit : openControls) {
+    x(qubit);
+  }
+  if (controls.empty()) {
+    emit(targets);
+  } else {
+    ctrl(controls, targets, emit);
+  }
+  for (auto qubit : openControls) {
+    x(qubit);
+  }
+}
+
 QCProgramBuilder&
 QCProgramBuilder::ctrl(ValueRange controls, ValueRange targets,
                        const function_ref<void(ValueRange)>& body) {

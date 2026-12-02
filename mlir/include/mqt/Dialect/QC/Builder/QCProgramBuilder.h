@@ -999,6 +999,13 @@ public:
   // Modifiers
   //===--------------------------------------------------------------------===//
 
+  /// Emit a gate with its control and adjoint modifiers.
+  /// The open controls are a distinct subset of the controls and activate on
+  /// zero. The body receives the targets from the innermost modifier region.
+  void withGateModifiers(ValueRange controls, ValueRange targets,
+                         ValueRange openControls, bool adjoint,
+                         function_ref<void(ValueRange)> body);
+
   /// Apply a control modifier to a collection of gates
   ///
   /// @param controls Control qubits
