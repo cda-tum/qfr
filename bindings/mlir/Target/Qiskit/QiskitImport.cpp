@@ -472,15 +472,12 @@ emitModifiedOperation(mlir::qc::QCProgramBuilder& builder,
     throw std::runtime_error("unknown normalized Qiskit gate modifier");
   };
 
-  if (arity.controls == 0U) {
-    emitModifiers(emitModifiers, instruction.modifiers.size(), targets);
-    return;
-  }
-  builder.ctrl(qubits.take_front(arity.controls), targets,
-               [&](mlir::ValueRange targetArguments) {
-                 emitModifiers(emitModifiers, instruction.modifiers.size(),
-                               targetArguments);
-               });
+  builder.withGateModifiers(
+      qubits.take_front(arity.controls), targets, /*openControls=*/{},
+      /*adjoint=*/false, [&](mlir::ValueRange targetArguments) {
+        emitModifiers(emitModifiers, instruction.modifiers.size(),
+                      targetArguments);
+      });
 }
 
 static void emitModifiedGate(mlir::qc::QCProgramBuilder& builder,
