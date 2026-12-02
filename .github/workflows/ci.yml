@@ -57,28 +57,6 @@ jobs:
     permissions:
       contents: read
 
-  cpp-tests-macos:
-    name: 🇨 Test 🍎
-    needs: change-detection
-    if: fromJSON(needs.change-detection.outputs.run-cpp-tests)
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - runs-on: macos-26
-            preset: debug
-            run-on-draft: true
-          - runs-on: macos-26
-            preset: release
-            run-on-draft: false
-    uses: munich-quantum-toolkit/workflows/.github/workflows/reusable-cpp-tests-macos.yml@ffe0f2765a034310f50e3e17715e744daf9789b1 # v3.0.0
-    with:
-      runs-on: ${{ matrix.runs-on }}
-      preset-name: ${{ matrix.preset }}
-      run-on-draft: ${{ matrix.run-on-draft }}
-    permissions:
-      contents: read
-
   cpp-tests-windows:
     name: 🇨 Test 🏁
     needs: change-detection
@@ -136,7 +114,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        runs-on: [ubuntu-26.04, ubuntu-26.04-arm, macos-26, windows-2025]
+        runs-on: [ubuntu-26.04, ubuntu-26.04-arm, windows-2025]
     uses: munich-quantum-toolkit/workflows/.github/workflows/reusable-python-tests.yml@ffe0f2765a034310f50e3e17715e744daf9789b1 # v3.0.0
     with:
       runs-on: ${{ matrix.runs-on }}
@@ -174,11 +152,12 @@ jobs:
     if: fromJSON(needs.change-detection.outputs.run-cd)
     uses: munich-quantum-toolkit/workflows/.github/workflows/reusable-python-packaging-cibuildwheel.yml@ffe0f2765a034310f50e3e17715e744daf9789b1 # v3.0.0
     with:
+      runners: '["ubuntu-26.04", "ubuntu-26.04-arm", "windows-2025", "windows-11-arm"]'
       use-sccache-gha: true
     permissions:
       contents: read
 
-  # this job does nothing and is only used for branch protection
+  # Restore required macOS checks once hosted runners are reliable: https://github.com/munich-quantum-toolkit/core/issues/3239
   required-checks-pass:
     name: 🚦 Check
     if: always()
@@ -186,7 +165,6 @@ jobs:
       - change-detection
       - docs
       - cpp-tests-ubuntu
-      - cpp-tests-macos
       - cpp-tests-windows
       - cpp-coverage
       - cpp-linter
@@ -206,7 +184,7 @@ jobs:
             }}
             ${{
               !fromJSON(needs.change-detection.outputs.run-cpp-tests)
-              && 'cpp-tests-ubuntu, cpp-tests-macos, cpp-tests-windows, cpp-coverage,'
+              && 'cpp-tests-ubuntu, cpp-tests-windows, cpp-coverage,'
               || (github.event.pull_request.draft && 'cpp-tests-ubuntu,')
               || ''
             }}
