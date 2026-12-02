@@ -337,6 +337,81 @@ TEST_F(CompilerPipelineTest, TerminalSwapElisionLeavesStructuredPackingIntact) {
   }
 }
 
+TEST_F(CompilerPipelineTest, TerminalSwapElisionAcrossRegisters) {
+  constexpr llvm::StringLiteral source = R"mlir(
+    module attributes {mqt.source_qubit_count = 2 : i64} {
+      func.func @main() -> !cbit.reg<1> attributes {mqt.entry_point} {
+        %c0 = arith.constant 0 : index
+        %c1 = arith.constant 1 : index
+        %bits = cbit.alloc(#cbit.init<zero>) : !cbit.reg<1>
+        %a = qtensor.alloc(%c1) {mqt.source_qubit_indices = array<i64: 0>}
+            : tensor<1x!qco.qubit>
+        %b = qtensor.alloc(%c1) {mqt.source_qubit_indices = array<i64: 1>}
+            : tensor<1x!qco.qubit>
+        %ar, %x = qtensor.extract %a[%c0] : tensor<1x!qco.qubit>
+        %br, %y = qtensor.extract %b[%c0] : tensor<1x!qco.qubit>
+        %xp = qco.x %x : !qco.qubit
+        %s0, %s1 = qco.swap %xp, %y : !qco.qubit, !qco.qubit
+        %ap = qtensor.insert %s0 into %ar[%c0] : tensor<1x!qco.qubit>
+        %bp = qtensor.insert %s1 into %br[%c0] : tensor<1x!qco.qubit>
+        qtensor.dealloc %ap : tensor<1x!qco.qubit>
+        %bt, %q = qtensor.extract %bp[%c0] : tensor<1x!qco.qubit>
+        %qm, %m = qco.measure %q : !qco.qubit
+        cbit.store %m, %bits[%c0] : !cbit.reg<1>
+        %bf = qtensor.insert %qm into %bt[%c0] : tensor<1x!qco.qubit>
+        qtensor.dealloc %bf : tensor<1x!qco.qubit>
+        return %bits : !cbit.reg<1>
+      }
+    })mlir";
+  const auto target = llvm::cantFail(
+      CompilerTarget::create(2, CompilerTarget::Connectivity::allToAll(),
+                             CompilerTarget::NativeOperations::unrestricted()));
+  const TargetEnvironment environment(target, makePayloadSpecification());
+  for (const bool terminalOnly : {false, true}) {
+    SCOPED_TRACE(terminalOnly);
+    auto program = QCOProgram::fromMLIRString(source);
+    MQT_ASSERT_SUCCESS(program);
+    PassManager pm(program->module().getContext());
+    pm.addPass(qco::createElidePermutations({.terminalOnly = terminalOnly}));
+    ASSERT_TRUE(succeeded(pm.run(program->module())));
+    ASSERT_TRUE(succeeded(qco::verifyLinearity(program->module())));
+    for (const llvm::StringRef boundary :
+         {"qtensor.dealloc %ap", "%bt, %q", "return %bits"}) {
+      SCOPED_TRACE(boundary.str());
+      auto withCall = source.str();
+      withCall.insert(withCall.find(boundary.str()),
+                      "func.call @opaque() : () -> ()\n        ");
+      withCall.insert(withCall.find("func.func @main"),
+                      "func.func private @opaque()\n      ");
+      auto fenced = QCOProgram::fromMLIRString(withCall);
+      MQT_ASSERT_SUCCESS(fenced);
+      ASSERT_TRUE(succeeded(pm.run(fenced->module())));
+      ASSERT_TRUE(succeeded(qco::verifyLinearity(fenced->module())));
+      EXPECT_EQ(fenced->module()
+                    .walk([](qco::SWAPOp) { return WalkResult::interrupt(); })
+                    .wasInterrupted(),
+                boundary == "%bt, %q");
+    }
+    ASSERT_TRUE(succeeded(program->runPassPipeline("canonicalize,place-qubits",
+                                                   {}, &environment, true)));
+    EXPECT_TRUE(succeeded(qco::verifyLinearity(program->module())));
+    EXPECT_FALSE(program->module()
+                     .walk([](qco::SWAPOp) { return WalkResult::interrupt(); })
+                     .wasInterrupted());
+    auto layout = mlir::mqt::QubitLayout::fromAttr(
+        program->module()->getAttr("mqt.layout"),
+        [&] { return program->module()->emitError(); });
+    ASSERT_TRUE(succeeded(layout));
+    ASSERT_TRUE(layout->routing);
+    EXPECT_EQ(*layout->routing, (std::vector<int64_t>{1, 0}));
+    auto outcomes =
+        qco::sample(mlir::mqt::getEntryPoint(program->module()), 1, 42);
+    ASSERT_TRUE(succeeded(outcomes));
+    ASSERT_EQ(outcomes->size(), 1);
+    EXPECT_EQ(outcomes->begin()->first, "1");
+  }
+}
+
 TEST_F(CompilerPipelineTest, TargetLayoutRecoversRoutedUnitary) {
   for (const llvm::StringRef mode :
        {"routed", "placed", "indexed", "synthesis"}) {
