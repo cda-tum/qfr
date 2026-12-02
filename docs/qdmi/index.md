@@ -74,6 +74,12 @@ same helper selects it. That distribution also supports
 `cudaq.set_target("qdmi", device=...)` from Python and
 `nvq++ --target qdmi --qdmi-device ...` from C++.
 
+On Linux, use a Braket QDMI device built with OpenSSL 3 when running the stock
+CUDA-Q 0.17 wheel. The Braket 1.4.3 Linux wheel uses OpenSSL 1.1 and can abort
+when it loads CUDA-Q's OpenSSL symbols. The
+[Braket device build fix](https://github.com/munich-quantum-software/amazon-braket-qdmi-device/pull/344)
+selects OpenSSL 3.
+
 ## Choose a guide
 
 - **Run a program:** start with {doc}`../getting_started` and the
