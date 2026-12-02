@@ -10,12 +10,15 @@
 
 #pragma once
 
+#include "mqt/Dialect/QCO/IR/QCOOps.h"
+
 #include "mlir/Dialect/Func/IR/FuncOps.h"
 #include "mlir/IR/BuiltinAttributes.h"
 #include "mlir/IR/BuiltinOps.h"
 #include "mlir/IR/Operation.h"
 #include "mlir/IR/SymbolTable.h"
 #include "mlir/IR/Visitors.h"
+#include "mlir/Interfaces/CallInterfaces.h"
 #include "mlir/Support/LLVM.h"
 
 #include "llvm/ADT/DenseMap.h"
@@ -26,10 +29,12 @@ namespace mlir::qco {
 
 /// Check whether the referenced signature is used only as the call target.
 /// Symbol-use walks can report repeated references on one operation only once.
-[[nodiscard]] inline bool canRewriteDirectCall(func::CallOp call,
+template <typename Call>
+[[nodiscard]] inline bool canRewriteDirectCall(Call call,
                                                SymbolRefAttr callee) {
-  if (!call || call.getCalleeAttr() != callee || call.getArgAttrsAttr() ||
-      call.getResAttrsAttr()) {
+  if (!call || !isa<func::CallOp, qco::CallOp>(call.getOperation()) ||
+      dyn_cast<SymbolRefAttr>(call.getCallableForCallee()) != callee ||
+      call.getArgAttrsAttr() || call.getResAttrsAttr()) {
     return false;
   }
   auto alias =
@@ -42,7 +47,7 @@ namespace mlir::qco {
 }
 
 /// Index uses of top-level symbols once before rewriting direct calls.
-class DirectCallInventory {
+template <typename Call = func::CallOp> class DirectCallInventory {
 public:
   explicit DirectCallInventory(ModuleOp moduleOp) {
     auto uses = SymbolTable::getSymbolUses(&moduleOp->getRegion(0));
@@ -53,7 +58,7 @@ public:
     for (auto use : *uses) {
       auto symbol = use.getSymbolRef();
       auto name = symbol.getRootReference();
-      auto call = dyn_cast<func::CallOp>(use.getUser());
+      auto call = dyn_cast<Call>(use.getUser());
       if (!canRewriteDirectCall(call, symbol)) {
         unsupported_.insert(name);
       } else if (directCalls.insert(call).second) {
@@ -63,7 +68,7 @@ public:
   }
 
   /// The view lasts until the callee's calls are replaced.
-  [[nodiscard]] ArrayRef<func::CallOp> getCalls(func::FuncOp callee) const {
+  [[nodiscard]] ArrayRef<Call> getCalls(func::FuncOp callee) const {
     auto name = callee.getSymNameAttr();
     auto calls = calls_.find(name);
     if (calls == calls_.end() || unsupported_.contains(name)) {
@@ -73,7 +78,7 @@ public:
   }
 
 private:
-  DenseMap<StringAttr, SmallVector<func::CallOp>> calls_;
+  DenseMap<StringAttr, SmallVector<Call>> calls_;
   DenseSet<StringAttr> unsupported_;
 };
 

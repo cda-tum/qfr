@@ -162,7 +162,7 @@ protected:
       return;
     }
     const CallGraph graph(moduleOp);
-    DirectCallInventory callSites(moduleOp);
+    DirectCallInventory<> callSites(moduleOp);
     // Charge for every scratch operand introduced at a call site, even when
     // its allocation is later hoisted again. This bounds fanout in the call
     // DAG.
