@@ -44,6 +44,7 @@
 #include "mlir/IR/Value.h"
 #include "mlir/IR/Visitors.h"
 #include "mlir/Interfaces/FunctionInterfaces.h"
+#include "mlir/Interfaces/SideEffectInterfaces.h"
 #include "mlir/Pass/Pass.h"
 #include "mlir/Pass/PassManager.h"
 #include "mlir/Support/LLVM.h"
@@ -1349,6 +1350,31 @@ static bool fuseTwoQubitGateRun(IRRewriter& rewriter, UnitaryOpInterface head,
   return true;
 }
 
+/// Compose native runs from their candidate operations.
+static LogicalResult
+composeNativeSingleQubitRuns(ModuleOp moduleOp,
+                             const FrozenRewritePatternSet& patterns,
+                             GreedyRewriteConfig config) {
+  SmallVector<Operation*> worklist;
+  const auto collect = [&](Operation* op) {
+    auto gate = dyn_cast<UnitaryOpInterface>(op);
+    if (gate && gate.isSingleQubit()) {
+      auto next =
+          dyn_cast<UnitaryOpInterface>(*gate.getOutputQubit(0).user_begin());
+      if (next && next.isSingleQubit()) {
+        worklist.push_back(op);
+      }
+    } else if (isOpTriviallyDead(op)) {
+      // Seed dead operations with no gate rewrite to put them on the worklist.
+      worklist.push_back(op);
+    }
+  };
+  auto& region = moduleOp.getBodyRegion();
+  // Visit each block in reverse so the LIFO worklist starts at run heads.
+  region.walk<WalkOrder::PostOrder, ReverseIterator>(collect);
+  return applyOpPatternsGreedily(worklist, patterns, config.setScope(&region));
+}
+
 /// Returns whether two-qubit fusion changed the IR.
 static FailureOr<bool>
 fuseGateRuns(IRRewriter& rewriter, ModuleOp moduleOp,
@@ -1678,8 +1704,8 @@ protected:
       decomposition::populateFuseSingleQubitUnitaryRunsPatterns(
           patterns, *targetBasis, &target);
       auto config = compositionConfig;
-      if (failed(applyPatternsGreedily(moduleOp, std::move(patterns),
-                                       config.setListener(&listener)))) {
+      if (failed(composeNativeSingleQubitRuns(moduleOp, std::move(patterns),
+                                              config.setListener(&listener)))) {
         signalPassFailure();
         return;
       }
