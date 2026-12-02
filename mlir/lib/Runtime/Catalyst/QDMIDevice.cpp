@@ -328,7 +328,7 @@ void QDMIDevice::PartialSample(DataView<double, 2>& samples,
   auto output = samples.begin();
   const auto append = [&](const std::string& bits) {
     for (const auto wire : indices) {
-      *output++ = static_cast<double>(bits[bits.size() - wire - 1] - '0');
+      *output++ = static_cast<double>(bits[wire] - '0');
     }
   };
   if (!result.order.empty()) {
@@ -395,7 +395,7 @@ double QDMIDevice::Expval(ObsIdType observable) {
   for (const auto& [bits, count] : result.outcomes) {
     bool odd = false;
     for (const auto wire : parity) {
-      odd = odd != (bits[bits.size() - wire - 1] == '1');
+      odd = odd != (bits[wire] == '1');
     }
     if (odd) {
       negative += count;

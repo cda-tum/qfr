@@ -12,6 +12,7 @@ from __future__ import annotations
 
 __lazy_modules__ = {
     "mqt.core.mlir._pennylane",
+    "mqt.core.mlir._qdmi",
     "mqt.core.plugins.pennylane.exceptions",
     "mqt.core.plugins.qdmi_batch",
     "mqt.core.qdmi",
@@ -28,7 +29,8 @@ import numpy as np
 from pennylane import math
 from pennylane.measurements import CountsMP, ExpectationMP, ProbabilityMP, VarianceMP
 
-from mqt.core.mlir._pennylane import aggregate, samples
+from mqt.core.mlir._pennylane import samples
+from mqt.core.mlir._qdmi import Readout
 from mqt.core.plugins.pennylane.exceptions import PennyLaneExecutionError
 from mqt.core.plugins.qdmi_batch import Batch, BatchEntry, JobAttempt
 from mqt.core.qdmi import Job
@@ -148,6 +150,8 @@ class PennyLaneJob:
 
     @staticmethod
     def _counts(measurement: CountsMP, wires: Wires, counts: dict[str, int]) -> object:
+        if not measurement.all_outcomes and measurement.obs is None and measurement.eigvals() is None:
+            return counts
         # PennyLane needs explicit wires to include unobserved outcomes.
         processor = measurement if measurement.wires else CountsMP(wires=wires, all_outcomes=measurement.all_outcomes)
         return processor.process_counts(counts, wires)
@@ -162,31 +166,23 @@ class PennyLaneJob:
     def _readout(self, index: int, job: Job, program_index: int) -> object:
         _, shots, width, tape_index = self._prepared[index]
         tape = self._tapes[tape_index]
+        wires = self._wires[tape_index]
+        layout = self._program(index).result_layout
         if not all(
             type(m) in {CountsMP, ProbabilityMP} or (type(m) in {ExpectationMP, VarianceMP} and bool(m.wires))
             for m in tape.measurements
         ):
-            return self._process_samples(
-                tape_index, samples(job, width, shots, program_index, self._program(index).result_layout)
-            )
-        wires = self._wires[tape_index]
-        selected = [measurement.wires or wires for measurement in tape.measurements]
-        marginals = aggregate(
-            job,
-            width,
-            shots,
-            [
-                ([wires.index(wire) for wire in selection], type(measurement) is CountsMP)
-                for measurement, selection in zip(tape.measurements, selected, strict=True)
-            ],
-            program_index,
-            self._program(index).result_layout,
-        )
+            return self._process_samples(tape_index, samples(job, width, shots, program_index, layout))
+        readout = Readout(job, width, shots, program_index, layout)
         measured = []
-        for measurement, selection, value in zip(tape.measurements, selected, marginals, strict=True):
+        for measurement in tape.measurements:
+            selection = measurement.wires or wires
             if type(measurement) is CountsMP:
-                measured.append(self._counts(measurement, selection, cast("dict[str, int]", value)))
-            elif type(measurement) is ProbabilityMP:
+                counts = readout.counts() if selection == wires else readout.counts(wires.indices(selection))
+                measured.append(self._counts(measurement, selection, counts))
+                continue
+            value = readout.probabilities(wires.indices(selection))
+            if type(measurement) is ProbabilityMP:
                 measured.append(value)
             else:
                 eigvals = measurement.eigvals()

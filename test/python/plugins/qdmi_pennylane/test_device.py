@@ -373,6 +373,7 @@ def test_aggregate_readout_preserves_wires_and_shot_partitions(ddsim_device: par
         [
             qp.probs(),
             qp.counts(),
+            qp.measurements.CountsMP(wires=qp.wires.Wires(["right"]), eigvals=np.array([3, 5])),
             qp.counts(wires=["right", "left"], all_outcomes=True),
             qp.expval(2 * qp.Z("right")),
             qp.var(2 * qp.Z("left")),
@@ -388,6 +389,11 @@ def test_aggregate_readout_preserves_wires_and_shot_partitions(ddsim_device: par
     retained = batch.entries[0].result
     np.testing.assert_equal(batch.result(), actual)
     assert batch.collect()[0].result is retained
+
+    counts_tape = tape.copy(measurements=[qp.counts(all_outcomes=True)])
+    (counts,) = device.execute((counts_tape,))
+    (expected_counts,) = qp.execute((counts_tape,), qp.device("default.qubit", wires=wires), diff_method=None)
+    assert counts == expected_counts
 
 
 def test_custom_measurement_keeps_sample_processing(ddsim_device: partial[QDMIDevice]) -> None:

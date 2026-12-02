@@ -2211,6 +2211,8 @@ TEST(CompilerQDMIAdapterTest, ValidatesResultLayoutSamples) {
   const mlir::ResultLayout identity{2, {size_t{0}, size_t{1}}};
   EXPECT_TRUE(identity.isIdentity());
   EXPECT_EQ(llvm::cantFail(identity.decodeBits("10")), "10");
+  EXPECT_EQ(llvm::cantFail(identity.decodeBits("10", mlir::Endianness::LSB)),
+            "01");
   const mlir::ResultLayout layout{2, {size_t{1}, std::nullopt, size_t{1}}};
   EXPECT_FALSE(layout.isIdentity());
   EXPECT_EQ(llvm::cantFail(layout.decodeBits("10")), "101");

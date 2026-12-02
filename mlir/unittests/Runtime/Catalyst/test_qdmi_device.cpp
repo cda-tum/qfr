@@ -174,14 +174,16 @@ TEST(CatalystQDMI, ValidatesProviderResultsAndRetainsBinaryParameters) {
     return query.second == QDMI_JOB_RESULT_SHOTS;
   }));
   returnedShots.reset();
-  returnedKeys = "10 0,001";
-  returnedCounts = {2, 3};
+  returnedKeys = "10 0,001,100";
+  returnedCounts = {1, 3, 1};
   queries.clear();
+  EXPECT_EQ(
+      marginalCounts(readout(job, 3, 5, 0, std::nullopt, false), {0, 1, 2}),
+      (std::map<std::string, size_t>{{"001", 2}, {"100", 3}}));
   EXPECT_EQ(marginalCounts(readout(job, 4, 5, 0, layout, false), {3, 2, 1, 0}),
             (std::map<std::string, size_t>{{"0100", 3}, {"1001", 2}}));
-  EXPECT_EQ(
-      marginalProbabilities(readout(job, 4, 5, 0, layout, false), {0, 2}, 5),
-      (std::vector<double>{0.0, 0.6, 0.4, 0.0}));
+  EXPECT_EQ(marginalProbabilities(readout(job, 4, 5, 0, layout, false), {0, 2}),
+            (std::vector<double>{0.0, 0.6, 0.4, 0.0}));
   EXPECT_TRUE(std::ranges::none_of(queries, [](const auto& query) {
     return query.second == QDMI_JOB_RESULT_SHOTS;
   }));
