@@ -37,6 +37,14 @@ class ValueRange;
 
 namespace qc {
 
+/// Emit a QC gate body with optional controls and adjoint at `loc`.
+/// Open controls are a distinct subset of controls and activate on zero.
+/// The body receives the targets from the innermost modifier region.
+void emitGateWithModifiers(OpBuilder& builder, Location loc,
+                           ValueRange controls, ValueRange targets,
+                           ValueRange openControls, bool adjoint,
+                           function_ref<void(ValueRange)> body);
+
 /// Builder API for constructing quantum programs in the QC dialect
 ///
 /// The QCProgramBuilder provides a type-safe interface for constructing
@@ -998,6 +1006,13 @@ public:
   //===--------------------------------------------------------------------===//
   // Modifiers
   //===--------------------------------------------------------------------===//
+
+  /// Emit a gate with its control and adjoint modifiers.
+  /// The open controls are a distinct subset of the controls and activate on
+  /// zero. The body receives the targets from the innermost modifier region.
+  void withGateModifiers(ValueRange controls, ValueRange targets,
+                         ValueRange openControls, bool adjoint,
+                         function_ref<void(ValueRange)> body);
 
   /// Apply a control modifier to a collection of gates
   ///

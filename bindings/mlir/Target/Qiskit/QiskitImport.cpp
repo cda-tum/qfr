@@ -428,16 +428,6 @@ static void emitBaseGate(mlir::qc::QCProgramBuilder& builder,
   }
 }
 
-static void
-emitControlledGate(mlir::qc::QCProgramBuilder& builder,
-                   const mlir::qc::StandardGate gate, mlir::ValueRange controls,
-                   mlir::ValueRange targets,
-                   const llvm::ArrayRef<ParameterValue> parameters) {
-  builder.ctrl(controls, targets, [&](mlir::ValueRange targetArguments) {
-    emitBaseGate(builder, gate, targetArguments, parameters);
-  });
-}
-
 static void emitStandardGate(mlir::qc::QCProgramBuilder& builder,
                              const Instruction& instruction,
                              mlir::ValueRange qubits,
@@ -482,15 +472,12 @@ emitModifiedOperation(mlir::qc::QCProgramBuilder& builder,
     throw std::runtime_error("unknown normalized Qiskit gate modifier");
   };
 
-  if (arity.controls == 0U) {
-    emitModifiers(emitModifiers, instruction.modifiers.size(), targets);
-    return;
-  }
-  builder.ctrl(qubits.take_front(arity.controls), targets,
-               [&](mlir::ValueRange targetArguments) {
-                 emitModifiers(emitModifiers, instruction.modifiers.size(),
-                               targetArguments);
-               });
+  builder.withGateModifiers(
+      qubits.take_front(arity.controls), targets, /*openControls=*/{},
+      /*adjoint=*/false, [&](mlir::ValueRange targetArguments) {
+        emitModifiers(emitModifiers, instruction.modifiers.size(),
+                      targetArguments);
+      });
 }
 
 static void emitModifiedGate(mlir::qc::QCProgramBuilder& builder,
@@ -529,13 +516,11 @@ void emitStandardGate(mlir::qc::QCProgramBuilder& builder,
                              "' has an unsupported operand arity");
   }
   const auto mapping = *instruction.standardGate;
-  if (mapping.controls != 0U) {
-    emitControlledGate(builder, mapping.gate,
-                       qubits.take_front(mapping.controls),
-                       qubits.drop_front(mapping.controls), parameters);
-  } else {
-    emitBaseGate(builder, mapping.gate, qubits, parameters);
-  }
+  builder.withGateModifiers(
+      qubits.take_front(mapping.controls), qubits.drop_front(mapping.controls),
+      /*openControls=*/{}, /*adjoint=*/false, [&](mlir::ValueRange targets) {
+        emitBaseGate(builder, mapping.gate, targets, parameters);
+      });
 }
 
 /// Return a root qubit; native imports create static qubits on first use.
