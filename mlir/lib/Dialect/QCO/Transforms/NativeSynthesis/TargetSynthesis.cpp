@@ -1546,10 +1546,12 @@ public:
   void notifyOperationInserted(Operation* operation,
                                OpBuilder::InsertPoint previous) override {
     if (!previous.isSet()) {
-      if (isa<UnitaryOpInterface>(operation)) {
+      if (auto gate = dyn_cast<UnitaryOpInterface>(operation)) {
+        if (sites_.empty()) {
+          return;
+        }
         for (auto [input, output] :
-             llvm::zip_equal(getQubitValues(operation->getOperands()),
-                             getQubitValues(operation->getResults()))) {
+             llvm::zip_equal(gate.getInputQubits(), gate.getOutputQubits())) {
           // Modifier builders also insert detached bodies with unplaced args.
           if (auto found = sites_.find(input); found != sites_.end()) {
             const auto site = found->second;
@@ -1820,6 +1822,8 @@ protected:
         return;
       }
     }
+    // Local composition and frame propagation use the selected basis directly.
+    SiteMap{}.swap(*sites);
     if (targetBasis && !equatorial) {
       RewritePatternSet patterns(&getContext());
       decomposition::populateRotationCompositionPatterns(patterns, &target);
