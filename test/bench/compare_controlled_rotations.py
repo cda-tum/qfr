@@ -17,6 +17,10 @@ Timing excludes input preparation, import/export, basis conversion, and routing.
 Both outputs receive the same basis conversion and level-3 optimization, with
 no assumption that input qubits start in zero. Small cases also check the
 phase-sensitive operator, including symbolic binding at 2*pi.
+
+The ARM64 comparison with Qiskit 2.5.2 from MQT Core PR #2467 is in
+``data/controlled-rotations-qiskit-2.5.2.csv`` beside this script. Each timing
+is the median of nine samples after one warmup.
 """
 
 # Standalone benchmark executable; this directory is not a Python package.

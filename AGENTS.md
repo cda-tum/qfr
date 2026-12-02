@@ -189,15 +189,6 @@ edits, and distinguish final-code passes from skipped, blocked, pending, or
 older-revision results. Stop repeating validation once required gates pass
 unless a concrete risk remains; this does not replace the design review.
 
-## Plans and audits
-
-Keep an [ExecPlan](.agent/PLANS.md) in `.agent/plans/` when design or
-coordination needs a durable record, or on request. Small tasks need no plan
-file.
-
-Use [audit guidance](.agent/AUDITS.md) for contract reviews. Save findings in
-`.agent/audits/` only when a durable record is useful or requested.
-
 ## Performance evidence
 
 Measure when requested or needed for a concrete performance question. Trace
