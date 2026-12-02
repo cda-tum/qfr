@@ -47,6 +47,8 @@
 #include "mlir/Support/LogicalResult.h"
 #include "mlir/Transforms/DialectConversion.h"
 
+#include "llvm/ADT/DenseMap.h"
+#include "llvm/ADT/DenseSet.h"
 #include "llvm/ADT/STLExtras.h"
 #include "llvm/ADT/SmallVector.h"
 #include "llvm/ADT/StringSwitch.h"
@@ -84,6 +86,46 @@ static LogicalResult deserializeInputNames(func::FuncOp function) {
         return failure();
       }
       function.setArgAttr(argument.getArgNumber(), key, *name);
+    }
+  }
+  return success();
+}
+
+/// Record the site claimed by a tagged allocation before converting any uses.
+static LogicalResult
+readStaticSite(jeff::QubitAllocOp op, Block& entryBlock,
+               DenseSet<int64_t>& claimedSites,
+               DenseMap<Operation*, int64_t>& staticSites) {
+  auto metadata = jeff::getMetadata(op.getOperation());
+  if (failed(metadata)) {
+    return failure();
+  }
+  if (!*metadata) {
+    return success();
+  }
+  for (auto entry : *metadata) {
+    auto fields = cast<DictionaryAttr>(entry);
+    if (fields.getAs<StringAttr>("name").getValue() != "mqt.static_site") {
+      continue;
+    }
+    if (op->getBlock() != &entryBlock) {
+      return op.emitError(
+          "static sites require an allocation in the program entry block");
+    }
+    auto text = jeff::deserializeTextMetadata(
+        op.getLoc(), fields.getAs<DenseI8ArrayAttr>("value"));
+    if (failed(text)) {
+      return failure();
+    }
+    int64_t id = 0;
+    if (text->getValue().getAsInteger(10, id) || id < 0) {
+      return op.emitError("mqt.static_site requires a nonnegative decimal i64");
+    }
+    if (!staticSites.try_emplace(op, id).second) {
+      return op.emitError("multiple mqt.static_site entries on one allocation");
+    }
+    if (!claimedSites.insert(id).second) {
+      return op.emitError() << "duplicate static site " << id;
     }
   }
   return success();
@@ -731,14 +773,21 @@ struct ConvertJeffQuregFreeZeroOpToQCO final
   }
 };
 
-/// Converts jeff.qubit_alloc to qco.alloc
+/// Restore tagged physical sites and lower ordinary qubit allocations.
 struct ConvertJeffQubitAllocOpToQCO final
     : OpConversionPattern<jeff::QubitAllocOp> {
-  using OpConversionPattern::OpConversionPattern;
+  ConvertJeffQubitAllocOpToQCO(TypeConverter& converter, MLIRContext* ctx,
+                               const DenseMap<Operation*, int64_t>& sites)
+      : OpConversionPattern(converter, ctx), sites_(sites) {}
+  const DenseMap<Operation*, int64_t>& sites_;
 
   LogicalResult
   matchAndRewrite(jeff::QubitAllocOp op, OpAdaptor /*adaptor*/,
                   ConversionPatternRewriter& rewriter) const override {
+    if (auto site = sites_.find(op); site != sites_.end()) {
+      rewriter.replaceOpWithNewOp<StaticOp>(op, site->second);
+      return success();
+    }
     rewriter.replaceOpWithNewOp<AllocOp>(op);
     return success();
   }
@@ -1358,7 +1407,19 @@ protected:
         });
     JeffToQCOTypeConverter typeConverter(context, preserveArrayValues);
     DenseSet<Operation*> sharedArrayUpdates;
+    DenseSet<int64_t> claimedSites;
+    DenseMap<Operation*, int64_t> staticSites;
+    size_t quantumAllocations = 0;
     const auto unsupportedInputs = moduleOp.walk([&](Operation* operation) {
+      if (auto alloc = dyn_cast<jeff::QubitAllocOp>(operation)) {
+        if (failed(readStaticSite(alloc, entryPoint->getBody().front(),
+                                  claimedSites, staticSites))) {
+          return WalkResult::interrupt();
+        }
+        ++quantumAllocations;
+      } else if (isa<jeff::QuregAllocOp>(operation)) {
+        ++quantumAllocations;
+      }
       if (auto constant = dyn_cast<jeff::IntArrayConst1Op>(operation);
           constant && getCBitType(constant.getType()) &&
           std::cmp_not_equal(constant.getInArray().size(),
@@ -1439,6 +1500,11 @@ protected:
       signalPassFailure();
       return;
     }
+    if (!staticSites.empty() && staticSites.size() != quantumAllocations) {
+      moduleOp.emitError("cannot mix static and dynamic qubit allocations");
+      signalPassFailure();
+      return;
+    }
     ConversionTarget target(*context);
     RewritePatternSet patterns(context);
 
@@ -1508,13 +1574,14 @@ protected:
                  ConvertJeffArrayLength<jeff::IntArrayLengthOp>,
                  ConvertJeffArrayLength<jeff::FloatArrayLengthOp>>(
         typeConverter, context, PatternBenefit(2));
+    patterns.add<ConvertJeffQubitAllocOpToQCO>(typeConverter, context,
+                                               staticSites);
     patterns.add<
         ConvertJeffQuregAllocOpToQCO, ConvertJeffQuregExtractIndexOpToQCO,
         ConvertJeffQuregInsertIndexOpToQCO, ConvertJeffQuregFreeZeroOpToQCO,
-        ConvertJeffQubitAllocOpToQCO, ConvertJeffQubitFreeOpToQCO,
-        ConvertJeffQubitFreeZeroOpToQCO, ConvertJeffQubitMeasureOpToQCO,
-        ConvertJeffQubitMeasureNDOpToQCO, ConvertJeffQubitResetOpToQCO,
-        ConvertJeffGPhaseOpToQCO,
+        ConvertJeffQubitFreeOpToQCO, ConvertJeffQubitFreeZeroOpToQCO,
+        ConvertJeffQubitMeasureOpToQCO, ConvertJeffQubitMeasureNDOpToQCO,
+        ConvertJeffQubitResetOpToQCO, ConvertJeffGPhaseOpToQCO,
         ConvertJeffOneTargetZeroParameterToQCO<jeff::IOp, IdOp>,
         ConvertJeffOneTargetZeroParameterToQCO<jeff::XOp, XOp>,
         ConvertJeffOneTargetZeroParameterToQCO<jeff::YOp, YOp>,

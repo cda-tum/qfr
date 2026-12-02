@@ -32,6 +32,7 @@
 #include "jeff/IR/JeffDialect.h"
 #include "jeff/IR/JeffOps.h"
 #include "jeff/Translation/Deserialize.hpp"
+#include "jeff/Translation/Metadata.hpp"
 #include "jeff/Translation/Serialize.hpp"
 
 #include "mlir/Dialect/Arith/IR/Arith.h"
@@ -63,6 +64,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <iterator>
 #include <string>
 #include <utility>
 
@@ -354,6 +356,57 @@ static LogicalResult convertJeffToQCO(ModuleOp moduleOp) {
   PassManager pm(moduleOp.getContext());
   pm.addPass(createJeffToQCO());
   return pm.run(moduleOp);
+}
+
+TEST_F(JeffRoundTripTest, PreservesPhysicalGateSites) {
+  auto program = parseSourceString<ModuleOp>(R"mlir(
+    module {
+      func.func @main() attributes {mqt.entry_point} {
+        %a = qco.static 4294967297 : !qco.qubit
+        %b = qco.static 5 : !qco.qubit
+        %x = qco.x %a : !qco.qubit
+        %h = qco.h %b : !qco.qubit
+        %u = qco.reset %x : !qco.qubit
+        %v = qco.reset %h : !qco.qubit
+        qco.sink %u : !qco.qubit
+        qco.sink %v : !qco.qubit
+        return
+      }
+    })mlir",
+                                             context.get());
+  ASSERT_TRUE(program);
+  ASSERT_TRUE(succeeded(convertQCOToJeff(*program)));
+  ASSERT_TRUE(succeeded(runJeffCleanupPipeline(*program)));
+  program = deserialize(context.get(), serialize(*program));
+  ASSERT_TRUE(program);
+
+  auto invalid = OwningOpRef<ModuleOp>(program->clone());
+  auto allocs = invalid->lookupSymbol<func::FuncOp>("main")
+                    .getOps<mlir::jeff::QubitAllocOp>();
+  ASSERT_EQ(llvm::range_size(allocs), 2);
+  auto metadata = mlir::jeff::getMetadata((*allocs.begin()).getOperation());
+  ASSERT_TRUE(succeeded(metadata));
+  ASSERT_TRUE(*metadata);
+  ASSERT_EQ((*metadata).size(), 1U);
+  EXPECT_EQ(
+      cast<DictionaryAttr>((*metadata)[0]).getAs<StringAttr>("name").getValue(),
+      "mqt.static_site");
+  ASSERT_TRUE(succeeded(mlir::jeff::setMetadata(
+      (*std::next(allocs.begin())).getOperation(), *metadata)));
+  EXPECT_TRUE(failed(convertJeffToQCO(*invalid)));
+
+  ASSERT_TRUE(succeeded(convertJeffToQCO(*program)));
+  ASSERT_TRUE(succeeded(qco::verifyLinearity(*program)));
+  auto main = program->lookupSymbol<func::FuncOp>("main");
+  auto xs = main.getOps<qco::XOp>();
+  auto hs = main.getOps<qco::HOp>();
+  ASSERT_TRUE(llvm::hasSingleElement(xs));
+  ASSERT_TRUE(llvm::hasSingleElement(hs));
+  auto xSite = (*xs.begin()).getQubitIn().getDefiningOp<qco::StaticOp>();
+  auto hSite = (*hs.begin()).getQubitIn().getDefiningOp<qco::StaticOp>();
+  ASSERT_TRUE(xSite && hSite);
+  EXPECT_EQ(xSite.getIndex(), 4294967297ULL);
+  EXPECT_EQ(hSite.getIndex(), 5U);
 }
 
 TEST(JeffRoundTripRegressionTest, PreservesOpenQASMArrayStorage) {
