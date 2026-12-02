@@ -28,7 +28,7 @@
 namespace mqt::runtime {
 
 /// Load logical results with bit zero on the left. Fall back only on
-/// unavailable or empty retrieval.
+/// unavailable or empty retrieval. Aggregate readout omits per-shot indices.
 [[nodiscard]] Readout readout(const qdmi::Job& job, size_t width, size_t shots,
                               size_t programIndex,
                               const std::optional<mlir::ResultLayout>& layout,
