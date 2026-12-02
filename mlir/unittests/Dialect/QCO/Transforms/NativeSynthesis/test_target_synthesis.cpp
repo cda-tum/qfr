@@ -770,6 +770,29 @@ TEST_F(TargetSynthesisTest,
   expectEquivalent(expected, optimized);
 }
 
+TEST_F(TargetSynthesisTest, CxDecompositionSharesPulsesWithPrecedingSx) {
+  auto expected = build([](QCOProgramBuilder& builder) {
+    auto control = builder.staticQubit(0);
+    auto target = builder.sx(builder.staticQubit(1));
+    static_cast<void>(builder.cx(control, target));
+    return llvm::SmallVector<Value>{};
+  });
+  OwningOpRef<ModuleOp> actual = expected->clone();
+  const auto target = valid(
+      Target::create(2, Connectivity::allToAll(),
+                     NativeOperations::fromOperations({
+                         valid(OperationCapability::create("rz", 1, 1)),
+                         valid(OperationCapability::create("sx", 1, 0)),
+                         valid(OperationCapability::create("x", 1, 0)),
+                         valid(OperationCapability::create("cz", 2, 0)),
+                         valid(OperationCapability::create("gphase", 0, 1)),
+                     })));
+  ASSERT_TRUE(mlir::succeeded(runTargetPass(
+      *actual, target, mlir::qco::createTargetNativeSynthesis())));
+  expectEquivalent(expected, actual);
+  EXPECT_LE(countOps<mlir::qco::SXOp>(*actual), 2U);
+}
+
 TEST_F(TargetSynthesisTest, NativeSynthesisFusesSwapWithCx) {
   for (const bool reverse : {false, true}) {
     const auto target = reverse ? makeOneWayUCxTarget() : makeUCxTarget();

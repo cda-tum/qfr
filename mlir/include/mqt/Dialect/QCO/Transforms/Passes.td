@@ -481,7 +481,9 @@ def TargetNativeSynthesis : Pass<"target-native-synthesis", "mlir::ModuleOp"> {
     lowering the others individually. Native support includes ordered site
     placements. Equal-cost runs and runs whose numerical decomposition fails
     are left for individual lowering. Barriers, non-unitary operations, and
-    unavailable matrices stop a run.
+    unavailable matrices stop a run. Within a two-qubit decomposition, adjacent
+    Z rotations can combine across an interior CZ or RZZ gate. The outer
+    rotations remain available for fusion with neighboring single-qubit gates.
 
     For non-U bases, constant single-qubit runs are fused when they contain an
     unsupported gate or resynthesis reduces their gate count. Native gates

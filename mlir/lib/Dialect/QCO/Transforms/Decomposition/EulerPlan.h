@@ -20,7 +20,7 @@ namespace mlir::qco::decomposition {
 
 /// One native operation selected by an Euler recipe.
 struct SynthesisStep {
-  enum class Kind : std::uint8_t { RZ, RY, RX, SX, SXdg, X, U, R };
+  enum class Kind : uint8_t { RZ, RY, RX, SX, SXdg, X, U, R };
   Kind kind;
   RotationParameter theta = 0.;
   RotationParameter phi = 0.;
