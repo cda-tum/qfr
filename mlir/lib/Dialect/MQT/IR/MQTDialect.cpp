@@ -49,6 +49,7 @@
 #include "llvm/ADT/DenseMap.h"
 #include "llvm/ADT/DenseSet.h"
 #include "llvm/ADT/STLExtras.h"
+#include "llvm/ADT/SetVector.h"
 #include "llvm/ADT/SmallVector.h"
 #include "llvm/ADT/StringRef.h"
 #include "llvm/ADT/TypeSwitch.h" // IWYU pragma: keep
@@ -73,11 +74,19 @@ void MQTDialect::initialize() {
 #define GET_ATTRDEF_CLASSES
 #include "mqt/Dialect/MQT/IR/MQTAttributes.cpp.inc"
 
-LogicalResult mlir::mqt::verifyQuantumAllocations(ModuleOp moduleOp) {
+/// Check dynamic quantum allocation placement and allocation modes.
+///
+/// An allocation in the entry block of the entry point may live until the
+/// program ends. With @p requireEntryBlock, no other allocation is accepted;
+/// otherwise, any other allocation must be released in its own block.
+/// A module needs an entry point to contain dynamic allocations.
+[[nodiscard]] static LogicalResult
+verifyAllocationPlacement(ModuleOp moduleOp, bool requireEntryBlock) {
   auto entryPoint = getEntryPoint(moduleOp);
   Block* entryBlock = entryPoint && !entryPoint.isExternal()
                           ? &entryPoint.getBody().front()
                           : nullptr;
+  llvm::SmallSetVector<func::FuncOp, 4> scopedQCOFunctions;
   bool hasStatic = false;
   bool hasDynamic = false;
   const auto result =
@@ -99,16 +108,50 @@ LogicalResult mlir::mqt::verifyQuantumAllocations(ModuleOp moduleOp) {
               "cannot mix static and dynamic qubit allocation modes");
           return WalkResult::interrupt();
         }
-        if (allocatesQubits &&
-            (!entryBlock || operation->getBlock() != entryBlock)) {
+        if (!allocatesQubits ||
+            (entryBlock != nullptr && operation->getBlock() == entryBlock)) {
+          return WalkResult::advance();
+        }
+        if (requireEntryBlock || entryBlock == nullptr) {
           operation->emitOpError(
               "dynamic quantum allocations must be in the entry "
               "block of the 'mqt.entry_point' function");
           return WalkResult::interrupt();
         }
+        auto function = operation->getParentOfType<func::FuncOp>();
+        if (!function) {
+          operation->emitOpError(
+              "dynamic quantum allocations must be inside a function");
+          return WalkResult::interrupt();
+        }
+        if (isa<qco::AllocOp, qtensor::AllocOp>(operation)) {
+          scopedQCOFunctions.insert(function);
+        } else if (!qc::hasLocalRelease(operation)) {
+          operation->emitOpError(
+              "dynamic quantum allocations outside the entry block of the "
+              "'mqt.entry_point' function must be released in the block that "
+              "allocates them");
+          return WalkResult::interrupt();
+        }
         return WalkResult::advance();
       });
-  return success(!result.wasInterrupted());
+  if (result.wasInterrupted()) {
+    return failure();
+  }
+  for (auto function : scopedQCOFunctions) {
+    if (failed(qco::verifyScopedAllocations(function, entryBlock))) {
+      return failure();
+    }
+  }
+  return success();
+}
+
+LogicalResult mlir::mqt::verifyQuantumAllocations(ModuleOp moduleOp) {
+  return verifyAllocationPlacement(moduleOp, /*requireEntryBlock=*/false);
+}
+
+LogicalResult mlir::mqt::verifyEntryBlockQuantumAllocations(ModuleOp moduleOp) {
+  return verifyAllocationPlacement(moduleOp, /*requireEntryBlock=*/true);
 }
 
 LogicalResult mlir::mqt::verifyEntryPointResults(func::FuncOp function) {

@@ -1,0 +1,336 @@
+/*
+ * Copyright (c) 2023 - 2026 Chair for Design Automation, TUM
+ * Copyright (c) 2025 - 2026 Munich Quantum Software Company GmbH
+ * All rights reserved.
+ *
+ * SPDX-License-Identifier: MIT
+ *
+ * Licensed under the MIT License
+ */
+
+#include "mqt/Dialect/QC/IR/QCDialect.h"
+#include "mqt/Dialect/QC/IR/QCOps.h"
+
+#include "mlir/Dialect/Func/IR/FuncOps.h"
+#include "mlir/Dialect/MemRef/IR/MemRef.h"
+#include "mlir/Dialect/Utils/StaticValueUtils.h"
+#include "mlir/IR/Block.h"
+#include "mlir/IR/BuiltinTypeInterfaces.h"
+#include "mlir/IR/BuiltinTypes.h"
+#include "mlir/IR/Operation.h"
+#include "mlir/IR/Region.h"
+#include "mlir/IR/TypeUtilities.h"
+#include "mlir/IR/Value.h"
+#include "mlir/IR/ValueRange.h"
+#include "mlir/IR/Visitors.h"
+#include "mlir/Interfaces/ControlFlowInterfaces.h"
+#include "mlir/Interfaces/ViewLikeInterface.h"
+#include "mlir/Support/LLVM.h"
+
+#include "llvm/ADT/ArrayRef.h"
+#include "llvm/ADT/DenseMap.h"
+#include "llvm/ADT/DenseSet.h"
+#include "llvm/ADT/STLExtras.h"
+#include "llvm/ADT/SmallVector.h"
+
+#include <cstdint>
+
+using namespace mlir;
+
+namespace {
+
+struct ReferenceSlot {
+  memref::StoreOp initializer;
+  bool replaced = false;
+  SmallVector<Value> loads;
+};
+
+struct ReferenceBuffer {
+  DenseMap<int64_t, ReferenceSlot> slots;
+  SmallVector<Operation*> calls;
+
+  [[nodiscard]] const ReferenceSlot* getSlot(ValueRange indices) const {
+    auto index = getConstantIntValue(indices.front());
+    if (!index) {
+      return nullptr;
+    }
+    auto slot = slots.find(*index);
+    if (slot == slots.end() || slot->second.replaced ||
+        slot->second.initializer == nullptr) {
+      return nullptr;
+    }
+    return &slot->second;
+  }
+};
+
+class ReferenceAliases {
+public:
+  explicit ReferenceAliases(Operation* root) : root_(root) {}
+
+  const ReferenceBuffer* getBuffer(Value storage);
+  ArrayRef<Value> getStaticReferences(qc::StaticOp reference);
+
+private:
+  Operation* root_;
+  DenseMap<Value, ReferenceBuffer> buffers_;
+  DenseMap<Operation*, DenseMap<uint64_t, SmallVector<Value>>> staticSites_;
+};
+
+} // namespace
+
+const ReferenceBuffer* ReferenceAliases::getBuffer(Value storage) {
+  auto allocation = storage.getDefiningOp<memref::AllocaOp>();
+  if (!allocation || allocation.getType().getRank() != 1 ||
+      !isa<qc::QubitType>(allocation.getType().getElementType())) {
+    return nullptr;
+  }
+
+  auto [entry, inserted] = buffers_.try_emplace(storage);
+  auto& buffer = entry->second;
+  if (!inserted) {
+    return &buffer;
+  }
+
+  for (auto* user : storage.getUsers()) {
+    if (auto store = dyn_cast<memref::StoreOp>(user)) {
+      // A load written back to its own slot preserves identity.
+      if (auto load = store.getValue().getDefiningOp<memref::LoadOp>();
+          load && load.getMemref() == storage &&
+          isEqualConstantIntOrValue(load.getIndices().front(),
+                                    store.getIndices().front())) {
+        continue;
+      }
+      auto index = getConstantIntValue(store.getIndices().front());
+      if (!index) {
+        buffer.slots.clear();
+        break;
+      }
+      auto& slot = buffer.slots[*index];
+      if (!slot.initializer) {
+        slot.initializer = store;
+      } else {
+        slot.replaced |= slot.initializer.getValue() != store.getValue();
+      }
+    } else if (auto load = dyn_cast<memref::LoadOp>(user)) {
+      if (auto index = getConstantIntValue(load.getIndices().front())) {
+        buffer.slots[*index].loads.push_back(load.getResult());
+      }
+    } else if (isa<func::CallOp>(user)) {
+      buffer.calls.push_back(user);
+    }
+  }
+  return &buffer;
+}
+
+ArrayRef<Value> ReferenceAliases::getStaticReferences(qc::StaticOp reference) {
+  auto function = reference->getParentOfType<func::FuncOp>();
+  auto* scope = function ? function.getOperation() : root_;
+  auto [entry, inserted] = staticSites_.try_emplace(scope);
+  auto& sites = entry->second;
+  if (inserted) {
+    scope->walk([&](qc::StaticOp candidate) {
+      if (candidate->getParentOfType<func::FuncOp>() == function) {
+        sites[candidate.getIndex()].push_back(candidate.getQubit());
+      }
+    });
+  }
+  return sites[reference.getIndex()];
+}
+
+static Value getReleasedQuantumReference(Operation* operation) {
+  if (operation->getNumOperands() != 1) {
+    return {};
+  }
+  auto reference = operation->getOperand(0);
+  if (isa<qc::DeallocOp>(operation) &&
+      isa<qc::QubitType>(reference.getType())) {
+    return reference;
+  }
+  if (isa<memref::DeallocOp>(operation)) {
+    if (auto type = dyn_cast<MemRefType>(reference.getType());
+        type && isa<qc::QubitType>(type.getElementType())) {
+      return reference;
+    }
+  }
+  return {};
+}
+
+static Value getQuantumViewSource(Operation* operation) {
+  if (auto cast = dyn_cast_or_null<memref::CastOp>(operation)) {
+    return cast.getSource();
+  }
+  if (auto view = dyn_cast_or_null<ViewLikeOpInterface>(operation)) {
+    return view.getViewSource();
+  }
+  return {};
+}
+
+// A backedge through the allocation starts a fresh lifetime.
+static DenseSet<Block*> reachableAfterRelease(Block* release,
+                                              Block* allocation) {
+  DenseSet<Block*> reached;
+  SmallVector<Block*> pending(release->getSuccessors());
+  while (!pending.empty()) {
+    auto* block = pending.pop_back_val();
+    if (block != allocation && reached.insert(block).second) {
+      llvm::append_range(pending, block->getSuccessors());
+    }
+  }
+  return reached;
+}
+
+static LogicalResult verifyQuantumRelease(Operation* operation, Value reference,
+                                          ReferenceAliases& aliases) {
+  auto owner = reference;
+  DenseSet<Value> ownerPath;
+  while (auto* definition = owner.getDefiningOp()) {
+    if (!ownerPath.insert(owner).second) {
+      return operation->emitOpError("cannot trace cyclic quantum references");
+    }
+    if (auto load = dyn_cast<memref::LoadOp>(definition)) {
+      owner = load.getMemref();
+      if (const auto* buffer = aliases.getBuffer(owner)) {
+        if (const auto* slot = buffer->getSlot(load.getIndices())) {
+          auto initializer = slot->initializer;
+          owner = initializer.getValue();
+        }
+      }
+    } else if (auto source = getQuantumViewSource(definition)) {
+      owner = source;
+    } else {
+      break;
+    }
+  }
+  if (auto argument = dyn_cast<BlockArgument>(owner);
+      argument && isa<func::FuncOp>(argument.getOwner()->getParentOp()) &&
+      argument.getOwner() == &argument.getOwner()->getParent()->front()) {
+    return operation->emitOpError(
+        "cannot deallocate a borrowed quantum argument");
+  }
+  if (auto* repeated = getEnclosingRepetitiveRegion(operation);
+      repeated != nullptr && repeated != getEnclosingRepetitiveRegion(owner)) {
+    return operation->emitOpError(
+        "cannot deallocate a captured quantum reference in a repeated region");
+  }
+
+  DenseMap<Block*, DenseSet<Block*>> reachable;
+  const auto checkUse = [&](Operation* user) -> LogicalResult {
+    if (user != operation && insideMutuallyExclusiveRegions(user, operation)) {
+      return success();
+    }
+    for (auto* release = operation; release->getParentRegion() != nullptr;
+         release = release->getParentOp()) {
+      auto* region = release->getParentRegion();
+      auto* ancestor = region->findAncestorOpInRegion(*user);
+      if (ancestor == nullptr) {
+        continue;
+      }
+      auto* block = release->getBlock();
+      auto* target = ancestor->getBlock();
+      bool follows = block == target && release != ancestor &&
+                     release->isBeforeInBlock(ancestor);
+      if (!follows && block->mightHaveTerminator() &&
+          block->getNumSuccessors() != 0) {
+        auto [it, inserted] = reachable.try_emplace(block);
+        if (inserted) {
+          auto* alloc = owner.getDefiningOp();
+          auto* reset = isa_and_nonnull<qc::AllocOp, memref::AllocOp>(alloc)
+                            ? alloc->getBlock()
+                            : nullptr;
+          it->second = reachableAfterRelease(block, reset);
+        }
+        follows = it->second.contains(target);
+      }
+      if (follows) {
+        return user->emitOpError("quantum reference used after deallocation");
+      }
+      break;
+    }
+    return success();
+  };
+  DenseSet<Value> checkedBuffers;
+  DenseSet<Value> checkedStaticSites;
+  SmallVector<Value> references{reference};
+  DenseSet<Value> visited;
+  while (!references.empty()) {
+    auto current = references.pop_back_val();
+    if (!visited.insert(current).second) {
+      continue;
+    }
+    if (auto source = getQuantumViewSource(current.getDefiningOp())) {
+      references.push_back(source);
+    }
+    if (auto load = current.getDefiningOp<memref::LoadOp>()) {
+      if (failed(checkUse(load))) {
+        return failure();
+      }
+      auto storage = load.getMemref();
+      if (const auto* buffer = aliases.getBuffer(storage)) {
+        if (const auto* slot = buffer->getSlot(load.getIndices())) {
+          auto initializer = slot->initializer;
+          references.push_back(initializer.getValue());
+        }
+      }
+    }
+    if (auto ref = current.getDefiningOp<qc::StaticOp>()) {
+      auto sites = aliases.getStaticReferences(ref);
+      if (checkedStaticSites.insert(sites.front()).second) {
+        llvm::append_range(references, sites);
+      }
+    }
+    for (auto* user : current.getUsers()) {
+      if (failed(checkUse(user))) {
+        return failure();
+      }
+      if (auto store = dyn_cast<memref::StoreOp>(user);
+          store && store.getValue() == current) {
+        auto storage = store.getMemref();
+        if (const auto* buffer = aliases.getBuffer(storage)) {
+          if (const auto* slot = buffer->getSlot(store.getIndices());
+              slot != nullptr && slot->initializer == store) {
+            llvm::append_range(references, slot->loads);
+            if (checkedBuffers.insert(storage).second &&
+                llvm::any_of(buffer->calls, [&](Operation* call) {
+                  return failed(checkUse(call));
+                })) {
+              return failure();
+            }
+          }
+        }
+      }
+      // A register release affects its elements. An element release does not
+      // affect other slots, so the slot traversal never enqueues its buffer.
+      if (isa<memref::LoadOp>(user) || getQuantumViewSource(user)) {
+        for (auto result : user->getResults()) {
+          if (isa<qc::QubitType>(getElementTypeOrSelf(result.getType()))) {
+            references.push_back(result);
+          }
+        }
+      }
+    }
+  }
+  return success();
+}
+
+bool mlir::qc::hasLocalRelease(Operation* allocation) {
+  if (allocation->getNumResults() != 1) {
+    return false;
+  }
+  auto reference = allocation->getResult(0);
+  return llvm::any_of(reference.getUsers(), [&](Operation* user) {
+    return user->getBlock() == allocation->getBlock() &&
+           getReleasedQuantumReference(user) == reference;
+  });
+}
+
+LogicalResult mlir::qc::verifyQuantumReleaseOrder(Operation* root) {
+  ReferenceAliases aliases(root);
+  auto result = root->walk([&](Operation* operation) {
+    auto reference = getReleasedQuantumReference(operation);
+    return reference &&
+                   failed(verifyQuantumRelease(operation, reference, aliases))
+               ? WalkResult::interrupt()
+               : WalkResult::advance();
+  });
+  return success(!result.wasInterrupted());
+}

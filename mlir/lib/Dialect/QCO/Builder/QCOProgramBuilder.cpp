@@ -95,6 +95,13 @@ static bool isQubitTensor(Type type) {
 func::FuncOp QCOProgramBuilder::createFunction(
     const StringRef name, const TypeRange argumentTypes,
     const function_ref<SmallVector<Value>(ValueRange)> body) {
+  return buildFunction(name, argumentTypes, body, /*unitary=*/false);
+}
+
+func::FuncOp QCOProgramBuilder::buildFunction(
+    const StringRef name, const TypeRange argumentTypes,
+    const function_ref<SmallVector<Value>(ValueRange)> body,
+    const bool unitary) {
   checkFinalized();
   auto moduleOp = *moduleOp_;
   auto mainFunc = mqt::getEntryPoint(moduleOp);
@@ -122,6 +129,11 @@ func::FuncOp QCOProgramBuilder::createFunction(
   auto function = func::FuncOp::create(
       *this, name, getFunctionType(argumentTypes, TypeRange{}));
   function.setPrivate();
+  // Mark the function first so that the body is built under the unitary
+  // restrictions.
+  if (unitary) {
+    mqt::setUnitaryFunction(function);
+  }
   auto* block = function.addEntryBlock();
   setInsertionPointToStart(block);
   for (auto argument : block->getArguments()) {
@@ -165,6 +177,13 @@ func::FuncOp QCOProgramBuilder::createFunction(
   }
   disposeLinearValues();
   func::ReturnOp::create(*this, results);
+  auto ordinaryResults =
+      function.getResultTypes().take_front(firstQuantumResult);
+  if (llvm::any_of(ordinaryResults, isLinearQubitType) &&
+      failed(verifyScopedAllocations(function))) {
+    llvm::reportFatalUsageError(
+        "Function must release local quantum allocations");
+  }
   TensorLifetimeAnalysis lifetimes;
   for (auto argument : quantumArguments) {
     auto value = block->getArgument(argument);
@@ -179,9 +198,7 @@ func::FuncOp QCOProgramBuilder::createFunction(
 func::FuncOp QCOProgramBuilder::createUnitaryFunction(
     const StringRef name, const TypeRange argumentTypes,
     const function_ref<SmallVector<Value>(ValueRange)> body) {
-  auto function = createFunction(name, argumentTypes, body);
-  mqt::setUnitaryFunction(function);
-  return function;
+  return buildFunction(name, argumentTypes, body, /*unitary=*/true);
 }
 
 SmallVector<Value> QCOProgramBuilder::call(func::FuncOp callee,
@@ -1597,12 +1614,14 @@ void QCOProgramBuilder::checkFinalized() const {
 void QCOProgramBuilder::ensureAllocationMode(
     const AllocationMode requestedMode) {
   if (requestedMode == AllocationMode::Dynamic) {
-    auto entryPoint = mqt::getEntryPoint(*moduleOp_);
-    if (!entryPoint || entryPoint.getBody().empty() ||
-        getInsertionBlock() != &entryPoint.getBody().front()) {
+    auto* block = getInsertionBlock();
+    auto function = dyn_cast_or_null<func::FuncOp>(
+        block != nullptr ? block->getParentOp() : nullptr);
+    if (!function || block != &function.getBody().front() ||
+        mqt::isUnitaryFunction(function)) {
       llvm::reportFatalUsageError(
-          "Dynamic qubit allocation requires the entry block of the "
-          "mqt.entry_point function");
+          "Dynamic qubit allocation requires the entry block of a non-unitary "
+          "function");
     }
   }
   if (allocationMode == AllocationMode::Unset) {

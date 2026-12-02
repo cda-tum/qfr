@@ -12,6 +12,7 @@
 
 #include "mlir/IR/OpDefinition.h"
 #include "mlir/Interfaces/SideEffectInterfaces.h"
+#include "mlir/Support/LogicalResult.h"
 
 #include "llvm/ADT/StringRef.h"
 
@@ -35,6 +36,15 @@
 //===----------------------------------------------------------------------===//
 
 namespace mlir::qc {
+
+/// Return whether a QC allocation has a direct release in its defining block.
+[[nodiscard]] bool hasLocalRelease(Operation* allocation);
+
+/// Verify uses of explicitly released qubits and qubit registers.
+/// Requires verified MLIR. Checks direct uses, views, static sites, and known
+/// slots of immutable reference buffers. Dynamic index aliasing is a caller
+/// precondition.
+[[nodiscard]] LogicalResult verifyQuantumReleaseOrder(Operation* root);
 
 /// Quantum state accessed by QC reference operations.
 ///

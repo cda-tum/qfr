@@ -619,8 +619,8 @@ TEST_F(CompilerPipelineTest, ProgramImportsLoadEntryPointVerifier) {
               nullptr);
     const auto source =
         std::string("module { func.func private @helper() {\n") +
-        (isQC ? "%q = qc.alloc : !qc.qubit\nqc.dealloc %q : !qc.qubit\n"
-              : "%q = qco.alloc : !qco.qubit\nqco.sink %q : !qco.qubit\n") +
+        (isQC ? "%q = qc.alloc : !qc.qubit\n"
+              : "%q = qco.alloc : !qco.qubit\n") +
         "return } func.func @main() attributes {mqt.entry_point} { return } }";
     auto moduleOp = parseSourceString<ModuleOp>(source, compilerContext.get());
     ASSERT_TRUE(moduleOp);
@@ -631,8 +631,9 @@ TEST_F(CompilerPipelineTest, ProgramImportsLoadEntryPointVerifier) {
     bool diagnosed = false;
     ScopedDiagnosticHandler handler(
         compilerContext.get(), [&](Diagnostic& diag) {
-          diagnosed |= diag.str().find("dynamic quantum allocations must be") !=
-                       std::string::npos;
+          diagnosed |=
+              diag.str().find("must be released in the block that allocates") !=
+              std::string::npos;
           return success();
         });
     if (isQC) {
@@ -644,6 +645,87 @@ TEST_F(CompilerPipelineTest, ProgramImportsLoadEntryPointVerifier) {
     }
     EXPECT_TRUE(diagnosed);
   }
+}
+
+TEST_F(CompilerPipelineTest, RejectsUseAfterQuantumReleaseAtImport) {
+  for (StringRef declaration : {
+           "func.func @main() attributes {mqt.entry_point}",
+           "func.func @main() attributes {mqt.entry_point} { return }\n"
+           "func.func private @helper()",
+       }) {
+    auto program = QCProgram::fromMLIRString((declaration + R"mlir({
+      %q = qc.alloc : !qc.qubit
+      qc.dealloc %q : !qc.qubit
+      qc.h %q : !qc.qubit
+      return
+    })mlir")
+                                                 .str());
+    ASSERT_FALSE(program);
+    EXPECT_TRUE(StringRef(llvm::toString(program.takeError()))
+                    .contains("quantum reference used after deallocation"));
+  }
+}
+
+TEST_F(CompilerPipelineTest, ChecksQuantumReleaseAcrossControlFlowAndCalls) {
+  for (StringRef source : {
+           R"mlir(module {
+             func.func @main() attributes {mqt.entry_point} {
+               %q = qc.alloc : !qc.qubit
+               cf.br ^release
+             ^release:
+               qc.dealloc %q : !qc.qubit
+               cf.br ^use
+             ^use:
+               qc.h %q : !qc.qubit
+               return
+             }
+           })mlir",
+           R"mlir(module {
+             func.func private @borrow(%r: memref<1x!qc.qubit>) { return }
+             func.func @main() attributes {mqt.entry_point} {
+               %c0 = arith.constant 0 : index
+               %q = qc.alloc : !qc.qubit
+               %r = memref.alloca() : memref<1x!qc.qubit>
+               memref.store %q, %r[%c0] : memref<1x!qc.qubit>
+               qc.dealloc %q : !qc.qubit
+               func.call @borrow(%r) : (memref<1x!qc.qubit>) -> ()
+               return
+             }
+           })mlir",
+           R"mlir(module {
+             func.func @main() attributes {mqt.entry_point} {
+               %c0 = arith.constant 0 : index
+               %r = memref.alloc() : memref<1x!qc.qubit>
+               %q = memref.load %r[%c0] : memref<1x!qc.qubit>
+               %buffer = memref.alloca() : memref<1x!qc.qubit>
+               memref.store %q, %buffer[%c0] : memref<1x!qc.qubit>
+               memref.dealloc %r : memref<1x!qc.qubit>
+               %copy = memref.load %buffer[%c0] : memref<1x!qc.qubit>
+               qc.h %copy : !qc.qubit
+               return
+             }
+           })mlir",
+       }) {
+    SCOPED_TRACE(source.str());
+    auto program = QCProgram::fromMLIRString(source.str());
+    ASSERT_FALSE(program);
+    EXPECT_TRUE(StringRef(llvm::toString(program.takeError()))
+                    .contains("quantum reference used after deallocation"));
+  }
+  auto exclusive = QCProgram::fromMLIRString(R"mlir(module {
+    func.func @main(%condition: i1) attributes {mqt.entry_point} {
+      %q = qc.alloc : !qc.qubit
+      cf.cond_br %condition, ^left, ^right
+    ^left:
+      qc.dealloc %q : !qc.qubit
+      return
+    ^right:
+      qc.h %q : !qc.qubit
+      qc.dealloc %q : !qc.qubit
+      return
+    }
+  })mlir");
+  MQT_ASSERT_SUCCESS(exclusive);
 }
 
 // Test: QCO imports require each linear value to have one use.

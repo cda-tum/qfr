@@ -34,6 +34,7 @@
 #include "mlir/IR/PatternMatch.h"
 #include "mlir/IR/Region.h"
 #include "mlir/IR/SymbolTable.h"
+#include "mlir/IR/TypeUtilities.h"
 #include "mlir/IR/Value.h"
 #include "mlir/IR/ValueRange.h"
 #include "mlir/Support/LLVM.h"
@@ -179,6 +180,13 @@ void QCProgramBuilder::initialize() {
 func::FuncOp QCProgramBuilder::createFunction(
     const StringRef name, const TypeRange argumentTypes,
     const function_ref<SmallVector<Value>(ValueRange)> body) {
+  return buildFunction(name, argumentTypes, body, /*unitary=*/false);
+}
+
+func::FuncOp QCProgramBuilder::buildFunction(
+    const StringRef name, const TypeRange argumentTypes,
+    const function_ref<SmallVector<Value>(ValueRange)> body,
+    const bool unitary) {
   checkFinalized();
   auto moduleOp = *moduleOp_;
   auto mainFunc = mqt::getEntryPoint(moduleOp);
@@ -207,6 +215,11 @@ func::FuncOp QCProgramBuilder::createFunction(
   auto function = func::FuncOp::create(
       *this, name, getFunctionType(argumentTypes, TypeRange{}));
   function.setPrivate();
+  // Mark the function first so that the body is built under the unitary
+  // restrictions.
+  if (unitary) {
+    mqt::setUnitaryFunction(function);
+  }
   auto* block = function.addEntryBlock();
   setInsertionPointToStart(block);
 
@@ -216,9 +229,13 @@ func::FuncOp QCProgramBuilder::createFunction(
         "Function callback must not create a terminator");
   }
 
-  for (Value result : results) {
-    allocatedQubits.remove(result);
-    allocatedQregs.remove(result);
+  const auto isQuantum = [](Value result) {
+    return isa<QubitType>(getElementTypeOrSelf(result.getType()));
+  };
+  if (llvm::any_of(results, [&](Value result) {
+        return isa<BlockArgument>(result) && isQuantum(result);
+      })) {
+    llvm::reportFatalUsageError("QC functions must not return borrowed qubits");
   }
   for (Value qubit : allocatedQubits) {
     DeallocOp::create(*this, qubit);
@@ -230,19 +247,23 @@ func::FuncOp QCProgramBuilder::createFunction(
   function.setType(
       getFunctionType(argumentTypes, ValueRange(results).getTypes()));
   func::ReturnOp::create(*this, results);
+  if (llvm::any_of(results, isQuantum) &&
+      failed(verifyQuantumReleaseOrder(function))) {
+    llvm::reportFatalUsageError("QC functions must not return released qubits");
+  }
   return function;
 }
 
 func::FuncOp QCProgramBuilder::createUnitaryFunction(
     const StringRef name, const TypeRange argumentTypes,
     const function_ref<void(ValueRange)> body) {
-  auto function =
-      createFunction(name, argumentTypes, [&](ValueRange arguments) {
+  return buildFunction(
+      name, argumentTypes,
+      [&](ValueRange arguments) {
         body(arguments);
         return SmallVector<Value>{};
-      });
-  mqt::setUnitaryFunction(function);
-  return function;
+      },
+      /*unitary=*/true);
 }
 
 SmallVector<Value> QCProgramBuilder::call(func::FuncOp callee,
@@ -976,12 +997,14 @@ void QCProgramBuilder::checkFinalized() const {
 void QCProgramBuilder::ensureAllocationMode(
     const AllocationMode requestedMode) {
   if (requestedMode == AllocationMode::Dynamic) {
-    auto entryPoint = mqt::getEntryPoint(*moduleOp_);
-    if (!entryPoint || entryPoint.getBody().empty() ||
-        getInsertionBlock() != &entryPoint.getBody().front()) {
+    auto* block = getInsertionBlock();
+    auto function = dyn_cast_or_null<func::FuncOp>(
+        block != nullptr ? block->getParentOp() : nullptr);
+    if (!function || block != &function.getBody().front() ||
+        mqt::isUnitaryFunction(function)) {
       llvm::reportFatalUsageError(
-          "Dynamic qubit allocation requires the entry block of the "
-          "mqt.entry_point function");
+          "Dynamic qubit allocation requires the entry block of a non-unitary "
+          "function");
     }
   }
   if (allocationMode == AllocationMode::Unset) {
