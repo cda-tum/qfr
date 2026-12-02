@@ -16,6 +16,7 @@
 #include "mqt/Dialect/QC/IR/QCDialect.h"
 #include "mqt/Dialect/QC/IR/QCOps.h"
 
+#include "ResonatorScheduler.h"
 #include "TerminalReadout.h"
 
 #include "mlir/Dialect/Func/IR/FuncOps.h"
@@ -36,9 +37,11 @@
 #include "llvm/ADT/StringRef.h"
 
 #include <array>
+#include <cstdint>
 #include <memory>
 #include <optional>
 #include <utility>
+#include <vector>
 
 namespace mlir {
 
@@ -85,6 +88,128 @@ void forEachVirtualCZ(
   }
 }
 
+namespace {
+
+using SiteId = CompilerTarget::SiteId;
+
+struct Route {
+  SiteId bus;
+  bool busFirst;
+};
+
+using Routes = DenseMap<std::pair<SiteId, SiteId>, Route>;
+
+} // namespace
+
+static std::optional<std::array<qc::StaticOp, 2>> staticCZ(qc::CtrlOp ctrl) {
+  if (ctrl.getNumControls() == 1 && ctrl.getNumTargets() == 1 &&
+      ctrl.getNumBodyUnitaries() == 1 &&
+      isa<qc::ZOp>(ctrl.getBodyUnitary(0).getOperation())) {
+    auto a = ctrl.getControl(0).getDefiningOp<qc::StaticOp>();
+    auto b = ctrl.getTarget(0).getDefiningOp<qc::StaticOp>();
+    if (a && b) {
+      return std::array{a, b};
+    }
+  }
+  return std::nullopt;
+}
+
+static std::optional<resonator::Gate> starGate(Operation& op,
+                                               const CompilerTarget& target,
+                                               const Routes& routes,
+                                               SiteId bus) {
+  if (auto rotation = dyn_cast<qc::ROp>(op)) {
+    auto q = rotation.getQubitIn().getDefiningOp<qc::StaticOp>();
+    if (q && std::cmp_not_equal(q.getIndex(), bus)) {
+      return resonator::Gate{q.getIndex(), std::nullopt};
+    }
+  }
+  auto ctrl = dyn_cast<qc::CtrlOp>(op);
+  // Keep eager classical computations inside modifiers in program order.
+  if (!ctrl || !llvm::hasSingleElement(ctrl.getBody()->without_terminator())) {
+    return std::nullopt;
+  }
+  auto sites = staticCZ(ctrl);
+  if (!sites) {
+    return std::nullopt;
+  }
+  const auto a = static_cast<SiteId>((*sites)[0].getIndex());
+  const auto b = static_cast<SiteId>((*sites)[1].getIndex());
+  if (!routes.contains({a, b}) || !routes.contains({b, a}) ||
+      reverseNativeCZ(target, a, b)) {
+    return std::nullopt;
+  }
+  return resonator::Gate{static_cast<uint64_t>(a), static_cast<uint64_t>(b)};
+}
+
+static void
+emitStarSchedule(const std::vector<resonator::Gate>& gates,
+                 ArrayRef<Operation*> ops, Operation& boundary,
+                 const Routes& routes, SiteId bus, OpBuilder& builder,
+                 function_ref<void(Location, Value, Value)> emitMove) {
+  // All input SSA definitions dominate this boundary. Only result-free
+  // gates move here. Constants and static site handles stay in place.
+  builder.setInsertionPoint(&boundary);
+  Value r = qc::StaticOp::create(builder, ops.front()->getLoc(),
+                                 static_cast<uint64_t>(bus));
+  std::optional<uint64_t> resident;
+  Value residentQubit;
+  for (const auto& step : resonator::schedule(gates)) {
+    auto* gate = ops[step.index];
+    const auto& [a, b] = gates[step.index];
+    auto loc = gate->getLoc();
+    if (resident != step.resident) {
+      if (resident) {
+        emitMove(loc, residentQubit, r);
+      }
+      resident = step.resident;
+      if (resident) {
+        // The scheduler loads a new resident at its first CZ.
+        residentQubit = gate->getOperand(*resident == a ? 0 : 1);
+        emitMove(loc, residentQubit, r);
+      }
+    }
+    if (b) {
+      const bool movesFirst = *resident == a;
+      Value stationary = gate->getOperand(movesFirst ? 1 : 0);
+      const auto route =
+          routes.find({static_cast<SiteId>(*resident),
+                       static_cast<SiteId>(movesFirst ? *b : a)});
+      const bool busFirst = route->second.busFirst;
+      gate->setOperands({busFirst ? r : stationary, busFirst ? stationary : r});
+    }
+    gate->moveBefore(&boundary);
+  }
+  if (resident) {
+    emitMove(ops.back()->getLoc(), residentQubit, r);
+  }
+}
+
+static void
+scheduleStarBlock(Block& block, const CompilerTarget& target,
+                  const Routes& routes, SiteId bus, OpBuilder& builder,
+                  function_ref<void(Location, Value, Value)> emitMove) {
+  std::vector<resonator::Gate> gates;
+  SmallVector<Operation*> ops;
+  for (auto& op : block) {
+    if (isa<qc::StaticOp>(op) || op.hasTrait<OpTrait::ConstantLike>()) {
+      continue;
+    }
+    if (auto gate = starGate(op, target, routes, bus)) {
+      gates.push_back(*gate);
+      ops.push_back(&op);
+      continue;
+    }
+    // A single CZ already has a closed, two-MOVE lowering.
+    if (llvm::count_if(gates, [](const auto& g) { return g.b.has_value(); }) >
+        1) {
+      emitStarSchedule(gates, ops, op, routes, bus, builder, emitMove);
+    }
+    gates.clear();
+    ops.clear();
+  }
+}
+
 static void insertResonatorMoves(ModuleOp moduleOp,
                                  const CompilerTarget& target) {
   if (llvm::none_of(target.operations(), [](const auto& operation) {
@@ -92,27 +217,43 @@ static void insertResonatorMoves(ModuleOp moduleOp,
       })) {
     return;
   }
-  using SiteId = CompilerTarget::SiteId;
   auto subset = target.placeableSiteSubset();
   const ArrayRef<SiteId> placeable =
       subset ? ArrayRef<SiteId>(*subset) : target.siteIds();
-  DenseMap<std::pair<SiteId, SiteId>, std::pair<SiteId, bool>> routes;
+  Routes routes;
+  DenseSet<SiteId> buses;
   forEachVirtualCZ(target, placeable, [&](auto a, auto b, auto r, bool first) {
-    routes.try_emplace({a, b}, r, first);
+    routes.try_emplace({a, b}, Route{r, first});
+    buses.insert(r);
   });
   func::FuncOp move;
   OpBuilder builder(moduleOp.getContext());
+  const auto emitMove = [&](Location loc, Value qubit, Value bus) {
+    if (!move) {
+      SmallVector<Type, 2> types(2, qc::QubitType::get(moduleOp.getContext()));
+      move = func::FuncOp::create(moduleOp.getLoc(), "move",
+                                  builder.getFunctionType(types, {}));
+      move.setPrivate();
+      move->setAttr(mqt::MQTDialect::SourceNameAttrHelper::getNameStr(),
+                    builder.getStringAttr("move"));
+      SymbolTable(moduleOp).insert(move);
+    }
+    func::CallOp::create(builder, loc, move, ValueRange{qubit, bus});
+  };
+  if (buses.size() == 1) {
+    moduleOp.walk([&](func::FuncOp function) {
+      for (auto& block : function.getBody()) {
+        scheduleStarBlock(block, target, routes, *buses.begin(), builder,
+                          emitMove);
+      }
+    });
+  }
   moduleOp.walk([&](qc::CtrlOp ctrl) {
-    if (ctrl.getNumControls() != 1 || ctrl.getNumTargets() != 1 ||
-        ctrl.getNumBodyUnitaries() != 1 ||
-        !isa<qc::ZOp>(ctrl.getBodyUnitary(0).getOperation())) {
+    auto sites = staticCZ(ctrl);
+    if (!sites) {
       return;
     }
-    auto a = ctrl.getControl(0).getDefiningOp<qc::StaticOp>();
-    auto b = ctrl.getTarget(0).getDefiningOp<qc::StaticOp>();
-    if (!a || !b) {
-      return;
-    }
+    auto [a, b] = *sites;
     if (auto reverse =
             reverseNativeCZ(target, static_cast<SiteId>(a.getIndex()),
                             static_cast<SiteId>(b.getIndex()))) {
@@ -130,29 +271,16 @@ static void insertResonatorMoves(ModuleOp moduleOp,
     }
     const auto [moving, stationary] = route->first;
     const auto [resonator, first] = route->second;
-    if (!move) {
-      SmallVector<Type, 2> types(2, qc::QubitType::get(moduleOp.getContext()));
-      move = func::FuncOp::create(moduleOp.getLoc(), "move",
-                                  builder.getFunctionType(types, {}));
-      move.setPrivate();
-      move->setAttr(mqt::MQTDialect::SourceNameAttrHelper::getNameStr(),
-                    builder.getStringAttr("move"));
-      SymbolTable(moduleOp).insert(move);
-    }
     builder.setInsertionPoint(ctrl);
     Value r = qc::StaticOp::create(builder, ctrl.getLoc(),
                                    qc::QubitType::get(moduleOp.getContext()),
                                    resonator);
     Value m = a.getIndex() == moving ? a.getResult() : b.getResult();
     Value s = a.getIndex() == stationary ? a.getResult() : b.getResult();
-    func::CallOp::create(builder, ctrl.getLoc(), move, ValueRange{m, r});
-    qc::CtrlOp::create(builder, ctrl.getLoc(), ValueRange{first ? r : s},
-                       ValueRange{first ? s : r}, [&](ValueRange values) {
-                         qc::ZOp::create(builder, ctrl.getLoc(),
-                                         values.front());
-                       });
-    func::CallOp::create(builder, ctrl.getLoc(), move, ValueRange{m, r});
-    ctrl.erase();
+    emitMove(ctrl.getLoc(), m, r);
+    ctrl->setOperands({first ? r : s, first ? s : r});
+    builder.setInsertionPointAfter(ctrl);
+    emitMove(ctrl.getLoc(), m, r);
   });
   if (!routes.empty()) {
     scheduleTerminalReadout(moduleOp);
@@ -171,7 +299,7 @@ public:
   }
 
   [[nodiscard]] StringRef getDescription() const override {
-    return "Expand virtual QC CZ gates into native MOVE/CZ/MOVE sequences";
+    return "Schedule native MOVEs and CZs for virtual QC CZ gates";
   }
 
   void getDependentDialects(DialectRegistry& registry) const override {
