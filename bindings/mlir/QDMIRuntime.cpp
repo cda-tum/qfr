@@ -12,11 +12,15 @@
 
 #include "qdmi/Parameters.hpp"
 
+#include "Array.hpp"
 #include "QDMIContext.h"
+#include "QDMIReadout.h"
 #include "Result.hpp"
 
+#include "nanobind/stl/map.h"
 #include "nanobind/stl/optional.h"
 #include "nanobind/stl/shared_ptr.h"
+#include "nanobind/stl/string.h"
 #include "nanobind/stl/variant.h"
 #include "nanobind/stl/vector.h"
 
@@ -34,6 +38,44 @@ void registerQDMIRuntime(nb::module_& module) {
   using namespace nb::literals;
   auto runtimeModule =
       module.def_submodule("_qdmi", "Shared native QDMI execution support.");
+  nb::class_<runtime::Readout>(
+      runtimeModule, "Readout",
+      "Logical outcomes of a completed QDMI job, with bit zero on the left.")
+      .def(nb::new_([](const qdmi::Job& job, size_t width, size_t shots,
+                       size_t programIndex,
+                       const std::optional<mlir::ResultLayout>& layout) {
+             const nb::gil_scoped_release release;
+             return runtime::readout(job, width, shots, programIndex, layout,
+                                     false);
+           }),
+           "job"_a, "result_width"_a, "shots"_a, "program_index"_a = 0,
+           "result_layout"_a = nb::none())
+      .def(
+          "counts",
+          [](const runtime::Readout& result) {
+            nb::typed<nb::dict, nb::str, size_t> counts;
+            for (const auto& [bits, count] : result.outcomes) {
+              counts[nb::str(bits.data(), bits.size())] = nb::int_(count);
+            }
+            return counts;
+          },
+          "Return counts for all output bits.")
+      .def(
+          "counts",
+          [](const runtime::Readout& result, const std::vector<size_t>& bits) {
+            const nb::gil_scoped_release release;
+            return runtime::marginalCounts(result, bits);
+          },
+          "bits"_a, "Return counts in the requested bit order.")
+      .def(
+          "probabilities",
+          [](const runtime::Readout& result, const std::vector<size_t>& bits) {
+            return ownedArray([&] {
+              const nb::gil_scoped_release release;
+              return runtime::marginalProbabilities(result, bits);
+            }());
+          },
+          "bits"_a, "Return probabilities in the requested bit order.");
   nb::class_<runtime::Context>(runtimeModule, "Context",
                                "Retain a QDMI device and target snapshot.")
       .def(nb::new_([](qdmi::Device device) {

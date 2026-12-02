@@ -8,7 +8,6 @@
 
 """Runtime support for the PennyLane QDMI device."""
 
-from collections.abc import Sequence
 from typing import Annotated
 
 import numpy as np
@@ -51,32 +50,6 @@ class Context(_ExecutionContext):
     @property
     def id(self) -> int:
         """Identifier used by Catalyst to retrieve this retained context."""
-
-def aggregate(
-    job: mqt.core.qdmi.Job,
-    num_wires: int,
-    shots: int,
-    measurements: Sequence[tuple[Sequence[int], bool]],
-    program_index: int = 0,
-    result_layout: mqt.core.mlir.ResultLayout | None = None,
-) -> list[object]:
-    """Compute measurement marginals from validated provider readout.
-
-    Args:
-        job: Completed provider job whose results are read.
-        num_wires: Logical output width after layout projection.
-        shots: Positive expected shot count.
-        measurements: Pairs of program wire indices and a counts flag. True
-            selects a binary-key count dictionary; false selects a one-dimensional
-            NumPy probability array. The first selected wire is most significant.
-        program_index: Program within a multi-program job.
-        result_layout: Projection from provider output to program wires.
-
-    Returns:
-        One marginal per measurement, in the requested order. Counts are preferred;
-        unavailable or empty histograms fall back to shots. Malformed results fail
-        validation without fallback. Observable eigenvalues are applied by Python.
-    """
 
 def samples(
     job: mqt.core.qdmi.Job,

@@ -39,7 +39,7 @@ bool ResultLayout::isIdentity() const noexcept {
 }
 
 llvm::Expected<std::string>
-ResultLayout::decodeBits(llvm::StringRef raw) const {
+ResultLayout::decodeBits(llvm::StringRef raw, Endianness endianness) const {
   if (raw.size() != rawWidth ||
       raw.find_first_not_of("01") != llvm::StringRef::npos) {
     return llvm::createStringError(std::errc::invalid_argument,
@@ -53,7 +53,9 @@ ResultLayout::decodeBits(llvm::StringRef raw) const {
             std::errc::invalid_argument,
             "result layout selects an invalid raw bit");
       }
-      result[bits.size() - index - 1] = raw[rawWidth - *slot - 1];
+      const auto position =
+          endianness == Endianness::LSB ? index : bits.size() - index - 1;
+      result[position] = raw[rawWidth - *slot - 1];
     }
   }
   return result;
@@ -61,21 +63,23 @@ ResultLayout::decodeBits(llvm::StringRef raw) const {
 
 static llvm::Expected<std::string>
 decodeSample(std::string raw, std::optional<size_t>& width,
-             const std::optional<ResultLayout>& layout) {
+             const std::optional<ResultLayout>& layout, Endianness endianness) {
   std::erase(raw, ' ');
-  if (layout) {
-    auto decoded = layout->decodeBits(raw);
-    if (!decoded) {
-      return decoded.takeError();
-    }
-    raw = std::move(*decoded);
-  }
+  const auto resultWidth = layout ? layout->bits.size() : raw.size();
   if (!width) {
-    width = raw.size();
+    width = resultWidth;
   }
-  if (raw.size() != *width ||
-      raw.find_first_not_of("01") != std::string::npos) {
+  if (resultWidth != *width) {
     return llvm::createStringError("Invalid QDMI sample width or binary digit");
+  }
+  if (layout) {
+    return layout->decodeBits(raw, endianness);
+  }
+  if (raw.find_first_not_of("01") != std::string::npos) {
+    return llvm::createStringError("Invalid QDMI sample width or binary digit");
+  }
+  if (endianness == Endianness::LSB) {
+    std::ranges::reverse(raw);
   }
   return raw;
 }
@@ -87,7 +91,8 @@ decodeCounts(std::map<std::string, size_t> counts, std::optional<size_t> width,
   size_t total = 0;
   while (!counts.empty()) {
     auto entry = counts.extract(counts.begin());
-    auto decoded = decodeSample(std::move(entry.key()), width, layout);
+    auto decoded =
+        decodeSample(std::move(entry.key()), width, layout, Endianness::MSB);
     if (!decoded) {
       return decoded.takeError();
     }
@@ -123,7 +128,7 @@ decodeShots(std::vector<std::string> samples, std::optional<size_t> width,
   for (auto& bits : samples) {
     auto found = cache.find(bits);
     if (found == cache.end()) {
-      auto decoded = decodeSample(bits, width, layout);
+      auto decoded = decodeSample(bits, width, layout, Endianness::MSB);
       if (!decoded) {
         return decoded.takeError();
       }
@@ -141,7 +146,8 @@ namespace mqt::runtime {
 llvm::Expected<Readout>
 decodeOrderedShots(const llvm::iterator_range<llvm::SplittingIterator>& rows,
                    size_t rowCount, std::optional<size_t> width, size_t shots,
-                   const std::optional<mlir::ResultLayout>& layout) {
+                   const std::optional<mlir::ResultLayout>& layout,
+                   mlir::Endianness endianness) {
   if (rowCount != shots) {
     return llvm::createStringError(
         "Invalid QDMI SHOTS result: incorrect shot total");
@@ -153,7 +159,7 @@ decodeOrderedShots(const llvm::iterator_range<llvm::SplittingIterator>& rows,
   for (const auto bits : rows) {
     auto [raw, inserted] = rawIndices.try_emplace(bits, 0);
     if (inserted) {
-      auto decoded = mlir::decodeSample(bits.str(), width, layout);
+      auto decoded = mlir::decodeSample(bits.str(), width, layout, endianness);
       if (!decoded) {
         return decoded.takeError();
       }

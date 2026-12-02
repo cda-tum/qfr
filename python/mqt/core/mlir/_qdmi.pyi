@@ -9,9 +9,37 @@
 """Shared native QDMI execution support."""
 
 from collections.abc import Sequence
+from typing import Annotated, overload
+
+import numpy as np
+from numpy.typing import NDArray
 
 import mqt.core.mlir
 import mqt.core.qdmi
+
+class Readout:
+    """Logical outcomes of a completed QDMI job, with bit zero on the left."""
+
+    def __init__(
+        self,
+        job: mqt.core.qdmi.Job,
+        result_width: int,
+        shots: int,
+        program_index: int = 0,
+        result_layout: mqt.core.mlir.ResultLayout | None = None,
+    ) -> None: ...
+    @overload
+    def counts(self) -> dict[str, int]:
+        """Return counts for all output bits."""
+
+    @overload
+    def counts(self, bits: Sequence[int]) -> dict[str, int]:
+        """Return counts in the requested bit order."""
+
+    def probabilities(
+        self, bits: Sequence[int]
+    ) -> Annotated[NDArray[np.float64], {"shape": (None,), "order": "C", "device": "cpu"}]:
+        """Return probabilities in the requested bit order."""
 
 class Context:
     """Retain a QDMI device and target snapshot."""
