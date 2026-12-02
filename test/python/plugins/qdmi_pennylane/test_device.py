@@ -373,6 +373,7 @@ def test_aggregate_readout_preserves_wires_and_shot_partitions(ddsim_device: par
         [
             qp.probs(),
             qp.counts(),
+            qp.measurements.CountsMP(wires=qp.wires.Wires(["right"]), eigvals=np.array([3, 5])),
             qp.counts(wires=["right", "left"], all_outcomes=True),
             qp.expval(2 * qp.Z("right")),
             qp.var(2 * qp.Z("left")),

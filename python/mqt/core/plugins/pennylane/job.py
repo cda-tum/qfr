@@ -150,6 +150,8 @@ class PennyLaneJob:
 
     @staticmethod
     def _counts(measurement: CountsMP, wires: Wires, counts: dict[str, int]) -> object:
+        if not measurement.all_outcomes and measurement.obs is None and measurement.eigvals() is None:
+            return counts
         # PennyLane needs explicit wires to include unobserved outcomes.
         processor = measurement if measurement.wires else CountsMP(wires=wires, all_outcomes=measurement.all_outcomes)
         return processor.process_counts(counts, wires)

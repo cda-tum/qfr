@@ -21,13 +21,16 @@
 #include "nanobind/stl/optional.h"
 #include "nanobind/stl/shared_ptr.h"
 #include "nanobind/stl/string.h"
+#include "nanobind/stl/string_view.h"
 #include "nanobind/stl/variant.h"
 #include "nanobind/stl/vector.h"
 
 #include "llvm/ADT/MapVector.h"
 #include "llvm/ADT/SmallVector.h"
 
+#include <map>
 #include <memory>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -53,12 +56,10 @@ void registerQDMIRuntime(nb::module_& module) {
       .def(
           "counts",
           [](const runtime::Readout& result) {
-            nb::typed<nb::dict, nb::str, size_t> counts;
-            for (const auto& [bits, count] : result.outcomes) {
-              counts[nb::str(bits.data(), bits.size())] = nb::int_(count);
-            }
-            return counts;
+            return std::map<std::string_view, size_t>(result.outcomes.begin(),
+                                                      result.outcomes.end());
           },
+          nb::call_guard<nb::gil_scoped_release>(),
           "Return counts for all output bits.")
       .def(
           "counts",
