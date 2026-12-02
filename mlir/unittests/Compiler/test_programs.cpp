@@ -670,6 +670,19 @@ TEST_F(CompilerPipelineTest, ChecksQuantumReleaseAcrossControlFlowAndCalls) {
   for (StringRef source : {
            R"mlir(module {
              func.func @main() attributes {mqt.entry_point} {
+               %persistent = qc.alloc : !qc.qubit
+               cf.br ^loop
+             ^loop:
+               %local = qc.alloc : !qc.qubit
+               qc.h %local : !qc.qubit
+               qc.h %persistent : !qc.qubit
+               qc.dealloc %local : !qc.qubit
+               qc.dealloc %persistent : !qc.qubit
+               cf.br ^loop
+             }
+           })mlir",
+           R"mlir(module {
+             func.func @main() attributes {mqt.entry_point} {
                %q = qc.alloc : !qc.qubit
                cf.br ^release
              ^release:
@@ -687,6 +700,7 @@ TEST_F(CompilerPipelineTest, ChecksQuantumReleaseAcrossControlFlowAndCalls) {
                %q = qc.alloc : !qc.qubit
                %r = memref.alloca() : memref<1x!qc.qubit>
                memref.store %q, %r[%c0] : memref<1x!qc.qubit>
+               func.call @borrow(%r) : (memref<1x!qc.qubit>) -> ()
                qc.dealloc %q : !qc.qubit
                func.call @borrow(%r) : (memref<1x!qc.qubit>) -> ()
                return

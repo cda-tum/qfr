@@ -30,6 +30,7 @@
 #include "llvm/ADT/ArrayRef.h"
 #include "llvm/ADT/DenseMap.h"
 #include "llvm/ADT/DenseSet.h"
+#include "llvm/ADT/MapVector.h"
 #include "llvm/ADT/STLExtras.h"
 #include "llvm/ADT/SmallVector.h"
 
@@ -47,7 +48,7 @@ struct ReferenceSlot {
 
 struct ReferenceBuffer {
   DenseMap<int64_t, ReferenceSlot> slots;
-  SmallVector<Operation*> calls;
+  llvm::SmallMapVector<Block*, Operation*, 2> lastCalls;
 
   [[nodiscard]] const ReferenceSlot* getSlot(ValueRange indices) const {
     auto index = getConstantIntValue(indices.front());
@@ -116,7 +117,13 @@ const ReferenceBuffer* ReferenceAliases::getBuffer(Value storage) {
         buffer.slots[*index].loads.push_back(load.getResult());
       }
     } else if (isa<func::CallOp>(user)) {
-      buffer.calls.push_back(user);
+      // Calls in one block have the same CFG and region relationship to a
+      // release. Only the last call can extend that block's use of the buffer.
+      auto [last, added] = buffer.lastCalls.try_emplace(user->getBlock(), user);
+      if (!added && last->second != user &&
+          last->second->isBeforeInBlock(user)) {
+        last->second = user;
+      }
     }
   }
   return &buffer;
@@ -179,8 +186,20 @@ static DenseSet<Block*> reachableAfterRelease(Block* release,
   return reached;
 }
 
-static LogicalResult verifyQuantumRelease(Operation* operation, Value reference,
-                                          ReferenceAliases& aliases) {
+namespace {
+
+struct ReleaseReachability {
+  Block* release = nullptr;
+  Block* allocation = nullptr;
+  DenseSet<Block*> blocks;
+};
+
+} // namespace
+
+static LogicalResult
+verifyQuantumRelease(Operation* operation, Value reference,
+                     ReferenceAliases& aliases,
+                     DenseMap<Region*, ReleaseReachability>& reachable) {
   auto owner = reference;
   DenseSet<Value> ownerPath;
   while (auto* definition = owner.getDefiningOp()) {
@@ -213,7 +232,6 @@ static LogicalResult verifyQuantumRelease(Operation* operation, Value reference,
         "cannot deallocate a captured quantum reference in a repeated region");
   }
 
-  DenseMap<Block*, DenseSet<Block*>> reachable;
   const auto checkUse = [&](Operation* user) -> LogicalResult {
     if (user != operation && insideMutuallyExclusiveRegions(user, operation)) {
       return success();
@@ -231,15 +249,17 @@ static LogicalResult verifyQuantumRelease(Operation* operation, Value reference,
                      release->isBeforeInBlock(ancestor);
       if (!follows && block->mightHaveTerminator() &&
           block->getNumSuccessors() != 0) {
-        auto [it, inserted] = reachable.try_emplace(block);
-        if (inserted) {
-          auto* alloc = owner.getDefiningOp();
-          auto* reset = isa_and_nonnull<qc::AllocOp, memref::AllocOp>(alloc)
-                            ? alloc->getBlock()
-                            : nullptr;
-          it->second = reachableAfterRelease(block, reset);
+        auto* alloc = owner.getDefiningOp();
+        auto* reset = isa_and_nonnull<qc::AllocOp, memref::AllocOp>(alloc)
+                          ? alloc->getBlock()
+                          : nullptr;
+        // A batch of releases often shares one CFG path. Keep one search
+        // per region so cached results occupy at most one entry per block.
+        auto& search = reachable[region];
+        if (search.release != block || search.allocation != reset) {
+          search = {block, reset, reachableAfterRelease(block, reset)};
         }
-        follows = it->second.contains(target);
+        follows = search.blocks.contains(target);
       }
       if (follows) {
         return user->emitOpError("quantum reference used after deallocation");
@@ -290,8 +310,8 @@ static LogicalResult verifyQuantumRelease(Operation* operation, Value reference,
               slot != nullptr && slot->initializer == store) {
             llvm::append_range(references, slot->loads);
             if (checkedBuffers.insert(storage).second &&
-                llvm::any_of(buffer->calls, [&](Operation* call) {
-                  return failed(checkUse(call));
+                llvm::any_of(buffer->lastCalls, [&](const auto& entry) {
+                  return failed(checkUse(entry.second));
                 })) {
               return failure();
             }
@@ -325,10 +345,11 @@ bool mlir::qc::hasLocalRelease(Operation* allocation) {
 
 LogicalResult mlir::qc::verifyQuantumReleaseOrder(Operation* root) {
   ReferenceAliases aliases(root);
+  DenseMap<Region*, ReleaseReachability> reachable;
   auto result = root->walk([&](Operation* operation) {
     auto reference = getReleasedQuantumReference(operation);
-    return reference &&
-                   failed(verifyQuantumRelease(operation, reference, aliases))
+    return reference && failed(verifyQuantumRelease(operation, reference,
+                                                    aliases, reachable))
                ? WalkResult::interrupt()
                : WalkResult::advance();
   });
