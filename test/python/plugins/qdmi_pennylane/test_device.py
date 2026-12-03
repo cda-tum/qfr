@@ -32,7 +32,7 @@ if TYPE_CHECKING:
 
     from mqt.core.mlir import CompiledProgram
     from mqt.core.plugins.pennylane import QDMIDevice
-    from mqt.core.typing import QDMISessionParameters
+    from mqt.core.typing import QDMIJobParameters, QDMISessionParameters
 
 
 @pytest.fixture(scope="module")
@@ -75,6 +75,8 @@ def test_validates_configuration_and_width() -> None:
         QDMIDevice("mqt.ddsim.default", device=provider)
     with pytest.raises(PennyLaneConfigurationError, match="session_parameters"):
         QDMIDevice(device=provider, session_parameters={"token": "unused"})
+    with pytest.raises(PennyLaneConfigurationError, match=r"Unknown QDMI job parameter.*seed"):
+        QDMIDevice(device=provider, job_parameters=cast("QDMIJobParameters", {"seed": 42}))
 
 
 @pytest.mark.parametrize("value", [-1, True])
@@ -102,13 +104,15 @@ def test_compiles_only_requested_wires(ddsim_device: partial[QDMIDevice], *, all
     assert entry.result.shape == (2, 8 if all_wires else 1)
 
 
-def test_forwards_job_parameters(ddsim_device: partial[QDMIDevice]) -> None:
-    """The DDSIM seed reaches the provider through native submission."""
+def test_forwards_device_seed(ddsim_device: partial[QDMIDevice]) -> None:
+    """The device seed reaches the provider through native submission."""
     import pennylane as qp
 
     tape = qp.tape.QuantumScript([qp.Hadamard(0)], [qp.sample(wires=[0, 1])], shots=64)
-    results = [ddsim_device(wires=2, job_parameters={"custom1": 42}).execute(tape) for _ in range(2)]
-    np.testing.assert_array_equal(results[0], results[1])
+    job = ddsim_device(wires=2, seed=42).submit(tape)
+    handle = job.entries[0].attempts[0].handle
+    assert handle is not None
+    assert handle.seed == 42
 
 
 def test_native_groups_preserve_heterogeneous_shot_partitions() -> None:

@@ -37,6 +37,7 @@
 #include <algorithm>
 #include <array>
 #include <cstddef>
+#include <cstdint>
 #include <map>
 #include <memory>
 #include <numeric>
@@ -75,7 +76,7 @@ protected:
 
   static Histogram
   runProgram(const QDMI_Program_Format format, const std::string_view program,
-             const std::optional<int> seed = std::nullopt,
+             const std::optional<uint32_t> seed = std::nullopt,
              std::vector<std::string>* samples = nullptr,
              const std::optional<size_t> workers = std::nullopt) {
     const qdmi_test::SessionGuard s{};
@@ -307,7 +308,7 @@ TEST_F(HistogramTest, SeedReproducesQASMSampling) {
 }
 
 TEST_F(HistogramTest, BatchProgramSeedsAreDistinctAndRepeatable) {
-  constexpr int seed = 17;
+  constexpr uint32_t seed = UINT32_MAX;
   constexpr size_t parallelWorkers = 4;
   constexpr size_t count = parallelWorkers + 1;
   constexpr auto format = QDMI_PROGRAM_FORMAT_QASM3;
@@ -328,9 +329,9 @@ TEST_F(HistogramTest, BatchProgramSeedsAreDistinctAndRepeatable) {
               QDMI_SUCCESS);
     EXPECT_EQ(qdmi_test::submitAndWait(job.job, 0), QDMI_SUCCESS);
     std::vector<std::vector<std::string>> samples;
+    samples.reserve(count);
     for (size_t i = 0; i < count; ++i) {
       samples.push_back(getShots(job.job, i));
-      std::ranges::sort(samples.back());
     }
     return samples;
   };
@@ -341,8 +342,7 @@ TEST_F(HistogramTest, BatchProgramSeedsAreDistinctAndRepeatable) {
       first, [&](const auto& samples) { return samples != first.front(); }));
   for (size_t i = 0; i < count; ++i) {
     std::vector<std::string> separate;
-    runProgram(format, program, seed + static_cast<int>(i), &separate, 1);
-    std::ranges::sort(separate);
+    runProgram(format, program, seed + static_cast<uint32_t>(i), &separate, 1);
     EXPECT_EQ(first[i], separate);
   }
 }
@@ -352,9 +352,11 @@ TEST_F(QIRHistogramTestString, SeedReproducesQIRSampling) {
   const auto program = qdmi_test::getQIRProgram("BellPairStatic.ll");
   std::vector<std::string> first;
   std::vector<std::string> second;
-  EXPECT_EQ(runProgram(format, program, 7, &first),
-            runProgram(format, program, 7, &second));
+  EXPECT_EQ(runProgram(format, program, uint32_t{1} << 31U, &first),
+            runProgram(format, program, uint32_t{1} << 31U, &second));
   EXPECT_EQ(first, second);
+  runProgram(format, program, 0, &second);
+  EXPECT_NE(first, second);
 }
 
 TEST_F(HistogramTest, QASM3DynamicShotsPreserveClassicalMapping) {

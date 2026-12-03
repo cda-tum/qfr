@@ -65,6 +65,7 @@ class QDMIJob(JobV1):
         max_retries: Lifetime replacement limit per confirmed failed entry;
             disabled by default. Cancelled or uncertain jobs are never retried.
         job_parameters: Custom submission parameters retained for replacements.
+        seed: Base seed for the ordered programs in this job.
     """
 
     def __init__(
@@ -76,6 +77,7 @@ class QDMIJob(JobV1):
         memory: bool,
         max_retries: int = 0,
         job_parameters: QDMIJobParameters | None = None,
+        seed: int | None = None,
     ) -> None:
         """Prepare compiled programs without submitting or querying remote jobs.
 
@@ -112,8 +114,7 @@ class QDMIJob(JobV1):
         ]
         self._shots = shots
         self._memory = memory
-        self._job_parameters = job_parameters.copy() if job_parameters is not None else {}
-        self._submit_group = backend._batch_submitter(self._job_parameters, len(self._programs))  # ruff:ignore[private-member-access] Backend-specific submission policy.
+        self._job_parameters: QDMIJobParameters = job_parameters.copy() if job_parameters is not None else {}
         self._result: Result | None = None
         self._result_layouts = tuple(program.result_layout for program in self._programs)
         for header, layout in zip(self._headers, self._result_layouts, strict=True):
@@ -127,6 +128,7 @@ class QDMIJob(JobV1):
             submit=QDMIJob._submit_programs,
             decode=QDMIJob._collect_result,
             supports_programs=QDMIJob._supports_programs,
+            seed=seed,
             group_by=[program.program_format for program in self._programs],
             submission_error=lambda job, msg: JobSubmissionError(msg, job=job),
             execution_error=lambda job, msg: JobExecutionError(msg, job=job),
@@ -140,11 +142,19 @@ class QDMIJob(JobV1):
 
     def _submit_programs(self, indices: Sequence[int]) -> QDMIJobHandle | None:
         programs = [self._programs[index] for index in indices]
-        return self._submit_group(indices, programs, self._shots, self._destinations[programs[0].program_format])
+        return self._context.try_submit(
+            programs,
+            self._shots,
+            destination=self._destinations[programs[0].program_format],
+            seed=self._batch.seed_for(indices[0]),
+            **self._job_parameters,
+        )
 
     def _supports_programs(self, indices: Sequence[int]) -> bool:
         program_format = self._programs[indices[0]].program_format
-        return self._context.supports(program_format, len(indices), self._shots, **self._job_parameters)
+        return self._context.supports(
+            program_format, len(indices), self._shots, seed=self._batch.seed_for(indices[0]), **self._job_parameters
+        )
 
     def collect(self) -> tuple[BatchEntry[ExperimentResult], ...]:
         """Read existing jobs without replacement executions or aggregate errors.

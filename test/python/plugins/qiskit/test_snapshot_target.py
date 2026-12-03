@@ -35,18 +35,20 @@ from mqt.core.qdmi import ProgramFormat, open_ddsim_device
 from mqt.core.qdmi.builtin_driver import open_device
 
 
-def backend_for_snapshot(monkeypatch: pytest.MonkeyPatch, target: CompilerTarget) -> QDMIBackend:
+def backend_for_snapshot(
+    monkeypatch: pytest.MonkeyPatch, target: CompilerTarget, payload: PayloadSpecification | None = None
+) -> QDMIBackend:
     """Construct a backend from a prepared snapshot without another device query.
 
     Returns:
-        A backend using the supplied target and OpenQASM payload contract.
+        A backend using the supplied target and payload contract.
     """
-    environment = TargetEnvironment(target, PayloadSpecification.from_program_format(ProgramFormat.QASM3))
+    environment = TargetEnvironment(target, payload or PayloadSpecification.from_program_format(ProgramFormat.QASM3))
     monkeypatch.setattr(
         "mqt.core.plugins.qiskit.backend.Context", lambda _device: SimpleNamespace(environment=environment)
     )
-    device = SimpleNamespace(name=lambda: "snapshot", version=lambda: "1.0", operations=list)
-    return QDMIBackend(device)  # ty: ignore[invalid-argument-type] Only identity and snapshot lookup are used.
+    device = SimpleNamespace(name=lambda: "snapshot", version=lambda: "1.0", supports_seed=lambda: False)
+    return QDMIBackend(device)  # ty: ignore[invalid-argument-type] Prepared snapshot fixture.
 
 
 def serialize_native(target: CompilerTarget, circuit: QuantumCircuit) -> None:
@@ -169,19 +171,12 @@ def test_snapshot_control_flow_uses_payload_capabilities(monkeypatch: pytest.Mon
             CompilerTarget.OperationCapability("measure", 1, 0),
         ]),
     )
-    environment = TargetEnvironment(
-        target,
-        PayloadSpecification(
-            PayloadFormat("openqasm", version="3.0"),
-            [ProgramCapability(ProgramCapability.FORWARD_BRANCHING)] if declared else [],
-            optional_capabilities_known=True,
-        ),
+    payload = PayloadSpecification(
+        PayloadFormat("openqasm", version="3.0"),
+        [ProgramCapability(ProgramCapability.FORWARD_BRANCHING)] if declared else [],
+        optional_capabilities_known=True,
     )
-    monkeypatch.setattr(
-        "mqt.core.plugins.qiskit.backend.Context", lambda _device: SimpleNamespace(environment=environment)
-    )
-    device = SimpleNamespace(name=lambda: "snapshot", version=lambda: "1.0")
-    backend = QDMIBackend(device)  # ty: ignore[invalid-argument-type] Prepared snapshot fixture.
+    backend = backend_for_snapshot(monkeypatch, target, payload)
     assert ("if_else" in backend.target.operation_names) is declared
     assert "store" not in backend.target.operation_names
     assert not {"while_loop", "for_loop", "switch_case"} & backend.target.operation_names

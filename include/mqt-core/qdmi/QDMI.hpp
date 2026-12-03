@@ -822,6 +822,14 @@ public:
   supportsJob(QDMI_Program_Format format, size_t count,
               const JobParameters& parameters = {}) const;
 
+  /// Checks whether jobs in this session accept a simulator seed.
+  ///
+  /// Creates a temporary job to probe the parameter without submitting it.
+  /// @return false if seeding is unsupported or jobs cannot be configured in
+  /// this session.
+  /// @see QDMI_job_set_parameter
+  [[nodiscard]] llvm::Expected<bool> supportsSeed() const;
+
   /// Retrieves an existing job by its device-provided ID.
   ///
   /// Opening a job does not submit, clone, or modify the remote job.
@@ -945,6 +953,9 @@ public:
 
   /// Get the number of shots
   [[nodiscard]] llvm::Expected<size_t> getNumShots() const;
+
+  /// Returns the explicit base seed of the job.
+  [[nodiscard]] llvm::Expected<uint32_t> getSeed() const;
 
   /// Returns the number of programs in input order.
   [[nodiscard]] llvm::Expected<size_t> getNumPrograms() const;

@@ -1344,7 +1344,7 @@ class QCOProgram(Program):
         """
 
     def simulate(
-        self, initial_state: mqt.core.dd.VectorDD, dd_package: mqt.core.dd.DDPackage, seed: int = 0
+        self, initial_state: mqt.core.dd.VectorDD, dd_package: mqt.core.dd.DDPackage, seed: int | None = None
     ) -> mqt.core.dd.VectorDD:
         """Simulate a QCO program on a DD state.
 
@@ -1353,8 +1353,7 @@ class QCOProgram(Program):
                 has a live reference in ``dd_package``. Higher wires are preserved. A
                 valid input reference is consumed.
             dd_package: DD package with enough qubits for the program.
-            seed: RNG seed. ``0`` (default) selects nondeterministic seeding. Any other
-                value produces reproducible measurement and reset results.
+            seed: Optional unsigned 32-bit seed. An explicit value produces reproducible results.
 
         Returns:
             Output state DD.
@@ -1388,13 +1387,12 @@ class QCOProgram(Program):
                 uncollapsed state, or an expectation is not finite.
         """
 
-    def sample(self, shots: int = 1024, seed: int = 0) -> dict[str, int]:
+    def sample(self, shots: int = 1024, seed: int | None = None) -> dict[str, int]:
         """Sample the declared outputs of a QCO program.
 
         Args:
             shots: Number of shots (default 1024).
-            seed: RNG seed. ``0`` (default) selects nondeterministic seeding. Any other
-                value produces reproducible results.
+            seed: Optional unsigned 32-bit seed. An explicit value produces reproducible results.
 
         Returns:
             Histogram keys use conventional count-string order. The last returned
@@ -1488,8 +1486,16 @@ class QIRProgram(Program):
     def simulate(self) -> Annotated[NDArray[np.complex128], {"shape": (None,), "order": "C", "device": "cpu"}]:
         """Return the uncollapsed statevector in QIR runtime qubit order; reset and measurement-dependent feedback are unsupported."""
 
-    def sample(self, shots: int = 1024, seed: int = 0) -> dict[str, int]:
-        """Sample recorded outputs. Zero selects random seeding; fixed seeds must fit a positive signed 32-bit integer."""
+    def sample(self, shots: int = 1024, seed: int | None = None) -> dict[str, int]:
+        """Sample the recorded outputs of a QIR program.
+
+        Args:
+            shots: Number of shots. Zero returns an empty histogram.
+            seed: Optional unsigned 32-bit seed. An explicit value produces reproducible results.
+
+        Returns:
+            Counts keyed by the recorded output bitstrings.
+        """
 
     def copy(self) -> QIRProgram:
         """Return an independent copy of this program."""
@@ -1598,15 +1604,14 @@ def sample(
     | QIRProgram
     | bytes,
     shots: int = 1024,
-    seed: int = 0,
+    seed: int | None = None,
 ) -> dict[str, int]:
     """Sample a supported compiler input or QIR program.
 
     An existing QCO program is used without copying. See :meth:`QCOProgram.sample`
     for shot counts, seeds, result ordering, and errors. QIR text and bitcode run in
     the bundled DDSIM worker, which reads the profile and version from the module
-    metadata. For QIR, use seed 0 for randomness or a positive signed 32-bit integer
-    for reproducible sampling. Execute only trusted QIR: its profile declaration
+    metadata. Execute only trusted QIR: its profile declaration
     does not validate arbitrary LLVM code.
     """
 
@@ -2073,6 +2078,7 @@ def submit_program(
     target: str | mqt.core.qdmi.Device,
     num_shots: int = 1024,
     program_format: mqt.core.qdmi.ProgramFormat | None = None,
+    seed: int | None = None,
     custom1: str | bool | float | bytes | None = None,
     custom2: str | bool | float | bytes | None = None,
     custom3: str | bool | float | bytes | None = None,

@@ -514,14 +514,14 @@ auto MQT_DDSIM_QDMI_Device_Job_impl_d::setParameter(
       numShots_ = *static_cast<const size_t*>(value);
     }
     return QDMI_SUCCESS;
-  case QDMI_DEVICE_JOB_PARAMETER_CUSTOM1:
+  case QDMI_DEVICE_JOB_PARAMETER_SEED:
     if (value == nullptr) {
       return QDMI_SUCCESS;
     }
-    if (size != sizeof(int) || *static_cast<const int*>(value) <= 0) {
+    if (size != sizeof(uint32_t)) {
       return QDMI_ERROR_INVALIDARGUMENT;
     }
-    seed_ = *static_cast<const int*>(value);
+    seed_ = *static_cast<const uint32_t*>(value);
     return QDMI_SUCCESS;
   case QDMI_DEVICE_JOB_PARAMETER_CUSTOM2:
     if (value == nullptr) {
@@ -660,6 +660,9 @@ auto MQT_DDSIM_QDMI_Device_Job_impl_d::queryProperty(
     return qdmi::writeString(std::to_string(id_), size, value, sizeRet);
   case QDMI_DEVICE_JOB_PROPERTY_PROGRAMFORMAT:
     return qdmi::writeValue(format_, size, value, sizeRet);
+  case QDMI_DEVICE_JOB_PROPERTY_SEED:
+    return seed_ ? qdmi::writeValue(*seed_, size, value, sizeRet)
+                 : QDMI_ERROR_BADSTATE;
   case QDMI_DEVICE_JOB_PROPERTY_SHOTSNUM:
     return qdmi::writeValue(numShots_, size, value, sizeRet);
   case QDMI_DEVICE_JOB_PROPERTY_PROGRAMSNUM:
@@ -712,10 +715,8 @@ auto MQT_DDSIM_QDMI_Device_Job_impl_d::submit() -> QDMI_STATUS {
       qdmi::dd::WorkerRequest request{
           .format = static_cast<int32_t>(format_),
           .shots = numShots_,
-          .seed = seed_
-                      ? std::optional<uint64_t>{static_cast<uint64_t>(*seed_) +
-                                                index}
-                      : std::nullopt,
+          .seed = seed_ ? std::optional{*seed_ + static_cast<uint32_t>(index)}
+                        : std::nullopt,
           .captureOutput = captureQIROutput_,
           .maxWorkers =
               seed_ ? requested : std::min(requested, perProgramLimit),

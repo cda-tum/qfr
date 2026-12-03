@@ -148,8 +148,10 @@ def mock_device_snapshot(monkeypatch: pytest.MonkeyPatch) -> None:
             num_shots: int,
             *,
             destination: TargetEnvironment | None = None,
+            seed: int | None = None,
             **parameters: Unpack[QDMIJobParameters],
         ) -> Job | None:
+            assert seed is None
             return submit_programs(self.device, programs, num_shots, destination=destination, **parameters)
 
         @staticmethod

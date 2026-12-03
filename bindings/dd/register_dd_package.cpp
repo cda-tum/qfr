@@ -19,6 +19,7 @@
 #include "nanobind/nanobind.h"
 #include "nanobind/ndarray.h"
 #include "nanobind/stl/complex.h"    // NOLINT(misc-include-cleaner)
+#include "nanobind/stl/optional.h"   // NOLINT(misc-include-cleaner)
 #include "nanobind/stl/set.h"        // NOLINT(misc-include-cleaner)
 #include "nanobind/stl/string.h"     // NOLINT(misc-include-cleaner)
 #include "nanobind/stl/unique_ptr.h" // NOLINT(misc-include-cleaner)
@@ -27,6 +28,8 @@
 #include <array>
 #include <complex>
 #include <cstddef>
+#include <cstdint>
+#include <optional>
 #include <random>
 #include <vector>
 
@@ -39,6 +42,16 @@ using bindings::bindResult;
 using bindings::unwrap;
 
 namespace {
+template <class Measure>
+auto withMeasurementRng(std::optional<uint32_t> seed, Measure measure) {
+  if (seed) {
+    std::mt19937_64 rng(*seed);
+    return measure(rng);
+  }
+  static thread_local std::mt19937_64 rng(std::random_device{}());
+  return measure(rng);
+}
+
 template <class Node>
 void requireRoot(dd::Package& package, const dd::Edge<Node>& edge) {
   if (dd::Edge<Node>::trackingRequired(edge) &&
@@ -241,12 +254,15 @@ Returns:
 
   dd.def(
       "measure_collapsing",
-      [](dd::Package& p, dd::vEdge& v, const dd::Qubit q) {
+      [](dd::Package& p, dd::vEdge& v, const dd::Qubit q,
+         std::optional<uint32_t> seed) {
         requireRoot(p, v);
-        static thread_local std::mt19937_64 rng(std::random_device{}());
-        return unwrap(p.measureOneCollapsing(v, q, rng));
+        return withMeasurementRng(seed, [&](auto& rng) {
+          return unwrap(p.measureOneCollapsing(v, q, rng));
+        });
       },
-      "vec"_a, "qubit"_a, R"pb(Measure a qubit and collapse the DD.
+      "vec"_a, "qubit"_a, nb::kw_only(), "seed"_a = nb::none(),
+      R"pb(Measure a qubit and collapse the DD.
 
 Notes:
     Automatically manages the reference count of the input and output DDs.
@@ -255,20 +271,24 @@ Notes:
 Args:
     vec: The input DD.
     qubit: The qubit to measure.
+    seed: Optional seed for this measurement.
 
 Returns:
     The measurement outcome.)pb");
 
   dd.def(
       "measure_all",
-      [](dd::Package& p, dd::vEdge& v, const bool collapse = false) {
+      [](dd::Package& p, dd::vEdge& v, const bool collapse,
+         std::optional<uint32_t> seed) {
         if (collapse) {
           requireRoot(p, v);
         }
-        static thread_local std::mt19937_64 rng(std::random_device{}());
-        return unwrap(p.measureAll(v, collapse, rng));
+        return withMeasurementRng(seed, [&](auto& rng) {
+          return unwrap(p.measureAll(v, collapse, rng));
+        });
       },
-      "vec"_a, "collapse"_a = false, R"pb(Measure all qubits.
+      "vec"_a, "collapse"_a = false, nb::kw_only(), "seed"_a = nb::none(),
+      R"pb(Measure all qubits.
 
 Notes:
     Automatically manages the reference count of the input and output DDs.
@@ -277,6 +297,7 @@ Notes:
 Args:
     vec: The input DD.
     collapse: Whether to collapse the DD.
+    seed: Optional seed for this measurement.
 
 Returns:
     The measurement outcome.)pb");
