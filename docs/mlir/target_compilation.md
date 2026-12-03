@@ -472,12 +472,15 @@ move(a, r); cz(r, b); move(a, r)
 On a single resonator, MQT Core can keep a state there for several CZs when each
 virtual CZ supports moving either endpoint. For example, `cz(a, b)` and
 `cz(a, c)` then need only two MOVEs, one to load `a` and one to return it. MQT
-Core groups commuting CZs and chooses the resident qubit using the
-[bus-resonator scheduling heuristic](https://doi.org/10.23919/DATE69613.2026.11539523).
-It preserves dependencies with single-qubit R rotations and restores the
-resident before measurements, barriers, direct CZs, or other instructions
-outside the schedule. The default pipeline schedules within function body blocks
-after
+Core uses the two-pass heuristic of Hopf, Burgholzer, and Wille
+{cite:p}`hopfQuantumCircuitCompilation2026`. The first pass groups commuting CZs
+while preserving their order relative to R rotations on either endpoint. Within
+each group, the second pass favors qubits that participate in many CZs. A qubit
+can stay in the resonator across a rotation on another site if the next group
+uses it. MQT Core returns the state before measurements, barriers, direct CZs,
+or other instructions outside the schedule.
+
+The default pipeline schedules within function body blocks after
 [control-flow legalization](#control-flow-supported-by-the-output-format).
 Virtual CZs in retained loops or branches use a closed MOVE/CZ/MOVE sequence.
 The same lowering applies to asymmetric CZ routes and targets with multiple
