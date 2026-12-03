@@ -36,7 +36,7 @@ from mqt.core.plugins.qdmi_batch import Batch, BatchEntry, JobAttempt
 from mqt.core.qdmi import Job
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Generator, Sequence
+    from collections.abc import Generator, Sequence
 
     from pennylane.measurements import SampleMeasurement
     from pennylane.tape import QuantumScript
@@ -67,11 +67,11 @@ class PennyLaneJob:
         *,
         single: bool,
         max_retries: int,
-        submit_programs: Callable[[Sequence[int], Sequence[CompiledProgram], int], Job | None],
     ) -> None:
         """Snapshot prepared programs and shot partitions before the first submission."""
         self._device = device
-        self._submit_group = submit_programs
+        self._context = device._context  # ruff:ignore[private-member-access] Use the device context that prepared the programs.
+        self._job_parameters = device._job_parameters  # ruff:ignore[private-member-access] The device snapshots provider options at construction.
         self._tapes = tuple(tapes)
         self._wires = tuple(device._tape_wires(tape) for tape in tapes)  # ruff:ignore[private-member-access] Match the compiled tape wire order.
         self._single = single
@@ -96,6 +96,7 @@ class PennyLaneJob:
             submit=PennyLaneJob._submit_programs,
             decode=PennyLaneJob._readout,
             supports_programs=PennyLaneJob._supports_programs,
+            seed=self._context.reserve_seeds(len(self._prepared)),
             group_by=[(program.program_format if program else None, shots) for program, shots, _, _ in self._prepared],
             submission_error=lambda job, msg: PennyLaneExecutionError(msg, job=job),
             execution_error=lambda job, msg: PennyLaneExecutionError(msg, job=job),
@@ -115,16 +116,21 @@ class PennyLaneJob:
 
     def _submit_programs(self, indices: Sequence[int]) -> Job | None:
         _, shots, _, _ = self._prepared[indices[0]]
-        return self._submit_group(indices, [self._program(index) for index in indices], shots)
+        return self._context.try_submit(
+            [self._program(index) for index in indices],
+            shots,
+            seed=self._batch.seed_for(indices[0]),
+            **self._job_parameters,
+        )
 
     def _supports_programs(self, indices: Sequence[int]) -> bool:
         _, shots, _, _ = self._prepared[indices[0]]
-        device = self._device
-        return device._context.supports(  # ruff:ignore[private-member-access] Check the device that submits the batch.
+        return self._context.supports(
             self._program(indices[0]).program_format,
             len(indices),
             shots,
-            **device._job_parameters,  # ruff:ignore[private-member-access] Use the device's default job parameters.
+            seed=self._batch.seed_for(indices[0]),
+            **self._job_parameters,
         )
 
     def _local_result(self, tape_index: int, shots: int) -> object:

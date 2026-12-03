@@ -207,6 +207,7 @@ TEST_F(ErrorHandling, CustomEnums) {
   }
 
   for (const auto param : {
+           QDMI_DEVICE_JOB_PARAMETER_SEED,
            QDMI_DEVICE_JOB_PARAMETER_CUSTOM1,
            QDMI_DEVICE_JOB_PARAMETER_CUSTOM2,
            QDMI_DEVICE_JOB_PARAMETER_CUSTOM3,
@@ -214,7 +215,8 @@ TEST_F(ErrorHandling, CustomEnums) {
            QDMI_DEVICE_JOB_PARAMETER_CUSTOM5,
        }) {
     EXPECT_EQ(MQT_DDSIM_QDMI_device_job_set_parameter(j.job, param, 0, nullptr),
-              param == QDMI_DEVICE_JOB_PARAMETER_CUSTOM4 ||
+              param == QDMI_DEVICE_JOB_PARAMETER_CUSTOM1 ||
+                      param == QDMI_DEVICE_JOB_PARAMETER_CUSTOM4 ||
                       param == QDMI_DEVICE_JOB_PARAMETER_CUSTOM5
                   ? QDMI_ERROR_NOTSUPPORTED
                   : QDMI_SUCCESS)

@@ -67,9 +67,8 @@ if(BUILD_MQT_CORE_TESTS)
   list(APPEND FETCH_PACKAGES googletest)
 endif()
 
-set(QDMI_MINIMUM_VERSION 1.4.0 CACHE STRING "Minimum QDMI version")
-# Use QDMI develop for the exported CMake target version.
-set(QDMI_REV "d336c4ca6e972201f49b834da7d57dcb550f59f7"
+set(QDMI_MINIMUM_VERSION 1.4.1)
+set(QDMI_REV "e11b29944ec1d3ba99df3a65e94b547835b087ba"
     CACHE STRING "QDMI identifier (tag, branch or commit hash)")
 set(QDMI_REPO_OWNER "Munich-Quantum-Software-Stack"
     CACHE STRING "QDMI repository owner (change when using a fork)")

@@ -191,6 +191,10 @@ class Job:
         """Returns an indexed result as exact bytes."""
 
     @property
+    def seed(self) -> int:
+        """The explicit base seed of the job."""
+
+    @property
     def num_shots(self) -> int:
         """The number of shots."""
 
@@ -350,6 +354,9 @@ class Device:
     def supported_program_formats(self) -> list[ProgramFormat]:
         """Returns the list of program formats supported by the device."""
 
+    def supports_seed(self) -> bool:
+        """Check whether jobs in this session accept a simulator seed."""
+
     def child_devices(self) -> list[Device]:
         """Returns the direct child devices managed by this device."""
 
@@ -387,6 +394,7 @@ class Device:
         program_format: ProgramFormat,
         num_shots: int | None = None,
         *,
+        seed: int | None = None,
         custom1: str | bool | float | bytes | None = None,
         custom2: str | bool | float | bytes | None = None,
         custom3: str | bool | float | bytes | None = None,
@@ -401,6 +409,7 @@ class Device:
         program_format: ProgramFormat,
         num_shots: int | None = None,
         *,
+        seed: int | None = None,
         custom1: str | bool | float | bytes | None = None,
         custom2: str | bool | float | bytes | None = None,
         custom3: str | bool | float | bytes | None = None,

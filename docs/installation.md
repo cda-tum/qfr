@@ -157,8 +157,9 @@ submits QIR (`.ll`, `.bc`), IQM JSON (`.json`), and QPY (`.qpy`) files as
 serialized device programs. The device must support the submitted format. Both
 commands print counts JSON and require compiled sources to return at least one
 classical output bit. To sample the final qubits of an OpenQASM source without
-classical outputs, use {py:func}`mqt.core.mlir.sample`. `simulate` uses DDSIM
-and accepts `--seed` for reproducible sampling.
+classical outputs, use {py:func}`mqt.core.mlir.sample`. Both commands accept
+`--seed` for reproducible sampling on devices that support the QDMI seed
+parameter.
 
 Source execution reconstructs logical readout using the compiler's result
 layout. Submitting serialized programs returns raw device counts: the program

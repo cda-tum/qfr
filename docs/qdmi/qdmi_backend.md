@@ -38,10 +38,9 @@ print(f"Bell counts: {result.get_counts()}")
 ```
 
 `DDSIMBackend` opens the built-in DD simulator. `seed_simulator` accepts `None`
-for randomness or a positive signed 32-bit integer. `max_workers=0` selects
-automatic concurrency; `1` runs serially. Circuit `i` of a run uses the DDSIM
-seed `seed_simulator + i`, including when it is retried, so the seed of the last
-circuit must not exceed 2,147,483,647. Each run starts again at
+for fresh randomness or an unsigned 32-bit integer. `max_workers=0` selects
+automatic concurrency and `1` runs serially. Circuit `i` uses
+`(seed_simulator + i) % 2**32`, including on retry. Each run starts again at
 `seed_simulator`. Fixed seeds reproduce samples with the same program, build,
 execution path, shot count, and worker configuration. Use `backend.sampler()`
 and `backend.estimator()` for Qiskit V2 primitives.
@@ -106,8 +105,9 @@ devices. See
 All parameters must be bound before submission. `parameter_values` can bind
 already-native parameterized circuits; it cannot make a non-native angle legal.
 `shots` and `max_retries` must be nonnegative integers; `memory` is boolean. The
-generic backend rejects other options, including non-`None` `seed_simulator`,
-because QDMI has no standard seed parameter.
+backend exposes `seed_simulator` in `backend.options` when the device supports
+the QDMI seed parameter. Passing `None` clears a seed configured with
+`set_options` for that run.
 
 Pass a list of circuits to submit a batch. Equal-format, equal-shot circuits use
 a native program list when the device supports it. The backend validates the
@@ -243,8 +243,9 @@ job ID alone cannot recover frontend outputs.
 Backend subclasses declare options in `_default_options` and validate/encode
 them in `_job_parameters(options)` as QDMI `custom1` through `custom5`. The hook
 receives merged defaults and run overrides, excluding the base options `shots`,
-`memory`, and `max_retries`. It runs before submission; unknown option names
-fail. The base backend defines no provider-specific option names.
+`memory`, `seed_simulator`, and `max_retries`. It runs before submission;
+unknown option names fail. The base backend defines no provider-specific option
+names.
 
 `backend.set_options(...)` also sets defaults for primitives. Sampler accepts
 `run_options={...}`; Estimator uses backend defaults.

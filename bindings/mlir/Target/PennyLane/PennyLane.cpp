@@ -174,7 +174,8 @@ void registerBindings(nb::module_& m) {
                        const std::optional<PythonCustomJobParameter>& custom4,
                        const std::optional<PythonCustomJobParameter>& custom5,
                        std::optional<QDMI_Program_Format> programFormat,
-                       const std::optional<mlir::CompilationOptions>& options) {
+                       const std::optional<mlir::CompilationOptions>& options,
+                       std::optional<uint32_t> seed) {
              catalyst::JobParameters parameters{
                  ownJobParameter(custom1), ownJobParameter(custom2),
                  ownJobParameter(custom3), ownJobParameter(custom4),
@@ -183,12 +184,13 @@ void registerBindings(nb::module_& m) {
              const nb::gil_scoped_release release;
              return catalyst::Context::create(
                  device, std::move(parameters), programFormat,
-                 options.value_or(mlir::CompilationOptions{}));
+                 options.value_or(mlir::CompilationOptions{}), seed);
            }),
            "device"_a, nb::kw_only(), "custom1"_a = nb::none(),
            "custom2"_a = nb::none(), "custom3"_a = nb::none(),
            "custom4"_a = nb::none(), "custom5"_a = nb::none(),
            "program_format"_a = nb::none(), "options"_a = nb::none(),
+           "seed"_a = nb::none(),
            R"doc(Create a context for native compilation and submission.
 
 Args:
@@ -200,9 +202,12 @@ Args:
     custom5: Fifth provider-specific job parameter.
     program_format: Preferred program format, or automatic selection.
     options: Compiler controls for each recorded program, or the defaults.
+    seed: Optional base seed for the device stream.
 
 Byte parameters are copied so later submissions do not borrow Python storage.
 )doc")
+      .def("reserve_seeds", &catalyst::Context::reserveSeeds, "count"_a,
+           "Reserve seeds for a batch of prepared programs.")
       .def_prop_ro(
           "id", &catalyst::Context::id,
           "Identifier used by Catalyst to retrieve this retained context.");

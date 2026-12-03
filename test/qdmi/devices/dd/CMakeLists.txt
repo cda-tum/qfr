@@ -19,17 +19,17 @@ package_add_test(
   4
   ${PROJECT_SOURCE_DIR}/src/qdmi/devices/dd/WorkerProtocol.cpp
   ${PROJECT_SOURCE_DIR}/src/qdmi/devices/dd/WorkerTransport.cpp
-  worker_protocol_test.cpp
+  test_worker_protocol.cpp
   helpers/test_utils.cpp
-  device_properties_test.cpp
-  session_lifecycle_test.cpp
-  job_parameters_test.cpp
-  job_lifecycle_test.cpp
-  results_sampling_test.cpp
-  results_statevector_test.cpp
-  error_handling_test.cpp
-  concurrency_test.cpp
-  device_status_test.cpp)
+  test_device_properties.cpp
+  test_session_lifecycle.cpp
+  test_job_parameters.cpp
+  test_job_lifecycle.cpp
+  test_results_sampling.cpp
+  test_results_statevector.cpp
+  test_error_handling.cpp
+  test_concurrency.cpp
+  test_device_status.cpp)
 # Add dependency to enforce implementation of all interface functions
 add_dependencies(${TARGET_NAME} qdmi_test_mqt_ddsim_device_defs)
 # Set the executable path and version information

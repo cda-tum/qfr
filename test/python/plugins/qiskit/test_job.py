@@ -352,7 +352,7 @@ def test_preparation_interruption_clears_last_job(
 
 @pytest.mark.parametrize(
     "options",
-    [{"shots": 1.5}, {"shots": True}, {"memory": 1}, {"max_retries": True}, {"seed_simulator": 1}, {"unknown": None}],
+    [{"shots": 1.5}, {"shots": True}, {"memory": 1}, {"max_retries": True}, {"unknown": None}, {"seed_simulator": 0}],
 )
 def test_invalid_options(recording_backend: RecordingBackend, options: dict[str, object]) -> None:
     """Reject ineffective or lossy options before submission."""
@@ -365,6 +365,9 @@ def test_invalid_options(recording_backend: RecordingBackend, options: dict[str,
 def test_backend_option_defaults_and_cancel(recording_backend: RecordingBackend) -> None:
     """Honor native backend options and attempt every explicit cancellation."""
     backend, jobs, _ = recording_backend
+    assert "seed_simulator" not in backend.options
+    with pytest.raises(AttributeError, match="seed_simulator"):
+        backend.set_options(seed_simulator=0)
     backend.set_options(shots=7, memory=True)
     result = backend.run(QuantumCircuit(1, 1), seed_simulator=None).result()
     assert len(result.get_memory()) == 7
@@ -376,7 +379,7 @@ def test_backend_option_defaults_and_cancel(recording_backend: RecordingBackend)
 
 @pytest.mark.parametrize("primitive", ["sampler", "estimator"])
 def test_primitive_seed_is_not_silently_ignored(recording_backend: RecordingBackend, primitive: str) -> None:
-    """Native seed options reach the generic backend, which has no portable seed mapping."""
+    """Reject an unsupported primitive seed before submission."""
     backend, jobs, _ = recording_backend
     qc = QuantumCircuit(1, 1)
     qc.measure(0, 0)

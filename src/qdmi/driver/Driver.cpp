@@ -512,6 +512,8 @@ namespace {
 [[nodiscard]] QDMI_Device_Job_Parameter
 toDeviceJobParameter(const QDMI_Job_Parameter& param) {
   switch (param) {
+  case QDMI_JOB_PARAMETER_SEED:
+    return QDMI_DEVICE_JOB_PARAMETER_SEED;
   case QDMI_JOB_PARAMETER_SHOTSNUM:
     return QDMI_DEVICE_JOB_PARAMETER_SHOTSNUM;
   case QDMI_JOB_PARAMETER_CUSTOM1:
@@ -584,6 +586,8 @@ toDeviceJobProperty(const QDMI_Job_Property& prop) {
     return QDMI_DEVICE_JOB_PROPERTY_ID;
   case QDMI_JOB_PROPERTY_PROGRAMFORMAT:
     return QDMI_DEVICE_JOB_PROPERTY_PROGRAMFORMAT;
+  case QDMI_JOB_PROPERTY_SEED:
+    return QDMI_DEVICE_JOB_PROPERTY_SEED;
   case QDMI_JOB_PROPERTY_SHOTSNUM:
     return QDMI_DEVICE_JOB_PROPERTY_SHOTSNUM;
   case QDMI_JOB_PROPERTY_QUEUEPOSITION:

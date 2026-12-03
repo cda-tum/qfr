@@ -3072,7 +3072,7 @@ sampleImpl(func::FuncOp func, dd::Package& dd, size_t shots,
 }
 
 static FailureOr<std::map<std::string, size_t>>
-sampleProgram(func::FuncOp func, size_t shots, uint64_t seed,
+sampleProgram(func::FuncOp func, size_t shots, std::optional<uint32_t> seed,
               const DDArgumentBindings& argumentBindings,
               std::vector<std::string>* shotResults,
               DDSamplingState* retainedState, const DDExecutionOptions& options,
@@ -3092,7 +3092,8 @@ sampleProgram(func::FuncOp func, size_t shots, uint64_t seed,
     return func.emitError(llvm::toString(packageResult.takeError()));
   }
   auto dd = std::move(*packageResult);
-  std::mt19937_64 rng(seed == 0 ? std::random_device{}() : seed);
+  const auto baseSeed = seed ? *seed : std::random_device{}();
+  std::mt19937_64 rng(baseSeed);
   auto prepared = prepare(func, *dd, argumentBindings, options.maxQubits);
   if (failed(prepared)) {
     return failure();
@@ -3145,7 +3146,7 @@ sampleProgram(func::FuncOp func, size_t shots, uint64_t seed,
     workerBudget().release(workers - accepted);
     workers = accepted;
   }
-  const size_t streamCount = seed != 0 ? requestedWorkers : workers;
+  const size_t streamCount = seed ? requestedWorkers : workers;
   if (streamCount == 1) {
     return sampleImpl(func, *dd, shots, rng, *prepared, shotResults, nullptr,
                       *plan, options, collectCounts, /*forceDynamic=*/true);
@@ -3175,8 +3176,7 @@ sampleProgram(func::FuncOp func, size_t shots, uint64_t seed,
         .prepared = std::move(*next),
     });
   }
-  const auto streams =
-      dd::makeShotStreams(shots, streamCount, seed != 0 ? seed : rng());
+  const auto streams = dd::makeShotStreams(shots, streamCount, baseSeed);
   SmallVector<std::map<std::string, size_t>, 8> parts(streamCount);
   SmallVector<std::vector<std::string>, 8> samples(
       shotResults != nullptr ? streamCount : 0);
@@ -3225,7 +3225,7 @@ sampleProgram(func::FuncOp func, size_t shots, uint64_t seed,
 }
 
 FailureOr<std::map<std::string, size_t>>
-sample(func::FuncOp func, size_t shots, uint64_t seed,
+sample(func::FuncOp func, size_t shots, std::optional<uint32_t> seed,
        const DDArgumentBindings& argumentBindings,
        std::vector<std::string>* shotResults, DDSamplingState* retainedState,
        const DDExecutionOptions& options, size_t workers) {
@@ -3234,7 +3234,7 @@ sample(func::FuncOp func, size_t shots, uint64_t seed,
 }
 
 FailureOr<std::map<std::string, size_t>>
-sample(func::FuncOp func, size_t shots, uint64_t seed,
+sample(func::FuncOp func, size_t shots, std::optional<uint32_t> seed,
        const DDArgumentBindings& argumentBindings,
        std::vector<std::string>* shotResults, DDSamplingState* retainedState,
        const DDExecutionOptions& options, size_t workers,
@@ -3243,7 +3243,8 @@ sample(func::FuncOp func, size_t shots, uint64_t seed,
                        retainedState, options, workers, true, requestWorkers);
 }
 
-LogicalResult sampleShots(func::FuncOp func, size_t shots, uint64_t seed,
+LogicalResult sampleShots(func::FuncOp func, size_t shots,
+                          std::optional<uint32_t> seed,
                           std::vector<std::string>& shotResults,
                           const DDArgumentBindings& argumentBindings,
                           DDSamplingState* retainedState,

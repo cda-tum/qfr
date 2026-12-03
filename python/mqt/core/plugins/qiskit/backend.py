@@ -48,25 +48,20 @@ from mqt.core.qdmi import open_ddsim_device
 from mqt.core.qdmi.builtin_driver import open_device
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Iterable, Mapping, Sequence
+    from collections.abc import Iterable, Mapping, Sequence
     from typing import Unpack
 
     from qiskit.circuit.parameterexpression import ParameterValueType
     from qiskit.transpiler import CouplingMap, Target
 
-    from mqt.core.mlir import CompilationOptions, TargetEnvironment
+    from mqt.core.mlir import CompilationOptions
     from mqt.core.plugins.qiskit.provider import QDMIProvider
     from mqt.core.qdmi import Device as QDMIDevice
-    from mqt.core.qdmi import Job as QDMIJobHandle
     from mqt.core.typing import QDMIJobParameters, QDMISessionParameters, QiskitEstimatorOptions, QiskitSamplerOptions
 
     ParametersType = Mapping[Parameter, ParameterValueType] | Iterable[ParameterValueType]
-    SubmitPrograms = Callable[[Sequence[int], Sequence[CompiledProgram], int, TargetEnvironment], QDMIJobHandle | None]
 
 __all__ = ["DDSIMBackend", "QDMIBackend"]
-
-# DDSIM reads its job seed as a positive native int.
-_MAX_SEED = 2**31 - 1
 
 
 def __dir__() -> list[str]:
@@ -123,6 +118,8 @@ class QDMIBackend(BackendV2):
             self._environment = self._context.environment
         except ValueError as exc:
             raise UnsupportedDeviceError(str(exc)) from exc
+        if device.supports_seed():
+            self._options.update_options(seed_simulator=None)
         self.last_job: QDMIJob | None = None
         self._target = self._build_target()
 
@@ -217,9 +214,9 @@ class QDMIBackend(BackendV2):
         override this hook to map their values to QDMI custom job parameters.
         An override replaces this implementation and must handle every option
         it declares. The mapping contains resolved backend defaults and per-run
-        overrides, excluding the base options ``shots``, ``memory``, and
-        ``max_retries``. This hook runs once, before any job is submitted, and
-        must not submit jobs or mutate backend options.
+        overrides, excluding ``shots``, ``memory``, ``max_retries``, and ``seed_simulator``.
+        This hook runs once, before any job is submitted, and must not submit
+        jobs or mutate backend options.
 
         Args:
             options: Effective execution options for every circuit in this run.
@@ -234,18 +231,6 @@ class QDMIBackend(BackendV2):
             msg = f"Unsupported execution options: {', '.join(sorted(options))}"
             raise CircuitValidationError(msg)
         return {}
-
-    def _batch_submitter(self, job_parameters: QDMIJobParameters, count: int) -> SubmitPrograms:
-        """Capture submission state for the programs of one run and their later retries.
-
-        Returns:
-            Callable that submits selected programs, returning None if the provider declines the group.
-        """
-        del count
-        context = self._context
-        return lambda _indices, programs, shots, destination: context.try_submit(
-            programs, shots, destination=destination, **job_parameters
-        )
 
     def _build_target(self) -> Target:
         """Project the shared device snapshot into Qiskit's physical positions.
@@ -324,7 +309,8 @@ class QDMIBackend(BackendV2):
                 with one entry per circuit or compiled program. For a circuit, supply a mapping from parameters to
                 values or a sequence of values in circuit parameter order. Use ``None`` for a compiled program.
             **options: Execution options: nonnegative integer ``shots`` and ``max_retries``, and boolean ``memory``.
-                Memory requires genuine QDMI SHOTS results. Simulator seeds are unsupported.
+                Memory requires genuine QDMI SHOTS results. Supporting devices accept
+                ``seed_simulator`` for reproducible sampling.
                 Subclasses may declare additional options and encode them in ``_job_parameters``.
 
         Returns:
@@ -336,6 +322,7 @@ class QDMIBackend(BackendV2):
             UnsupportedOperationError: If a circuit contains unsupported operations.
             JobSubmissionError: If job submission to the device fails.
             TranslationError: If serialization of the native program fails.
+            ValueError: If the simulator seed is invalid.
 
         Examples:
             Run a single circuit with parameter values:
@@ -371,14 +358,17 @@ class QDMIBackend(BackendV2):
             )
             raise CircuitValidationError(msg)
 
-        # Native primitives pass an unset seed even to backends without a seed option.
-        if "seed_simulator" not in self._options and options.get("seed_simulator") is None:
-            options.pop("seed_simulator", None)
-        if unsupported := options.keys() - self._options.keys():
+        options = {**dict(self._options), **options}
+        unsupported = options.keys() - self._options.keys()
+        seed = options.pop("seed_simulator", None)
+        # Qiskit's primitives pass seed_simulator=None even on hardware.
+        if seed is None:
+            unsupported.discard("seed_simulator")
+        if unsupported:
             msg = f"Unsupported execution options: {', '.join(sorted(unsupported))}"
             raise CircuitValidationError(msg)
 
-        shots_opt = options.get("shots", self._options.shots)
+        shots_opt = options.pop("shots")
         if not isinstance(shots_opt, Integral) or isinstance(shots_opt, bool):
             msg = f"Invalid 'shots' value: {shots_opt!r}"
             raise CircuitValidationError(msg)
@@ -386,20 +376,17 @@ class QDMIBackend(BackendV2):
         if shots < 0:
             msg = f"'shots' must be >= 0, got {shots}"
             raise CircuitValidationError(msg)
-        memory = options.get("memory", self._options.memory)
+        memory = options.pop("memory")
         if not isinstance(memory, bool):
             msg = f"Invalid 'memory' value: {memory!r}"
             raise CircuitValidationError(msg)
 
-        max_retries = options.get("max_retries", self._options.max_retries)
+        max_retries = options.pop("max_retries")
         if isinstance(max_retries, bool) or not isinstance(max_retries, Integral) or max_retries < 0:
             msg = f"max_retries must be a nonnegative integer, got {max_retries!r}."
             raise CircuitValidationError(msg)
         max_retries = int(max_retries)
-        effective_options = {**dict(self._options), **options}
-        job_parameters = self._job_parameters({
-            name: value for name, value in effective_options.items() if name not in {"shots", "memory", "max_retries"}
-        })
+        job_parameters = self._job_parameters(options)
         prepared_programs: list[CompiledProgram] = []
         # Prepare every circuit before submitting any job, so validation cannot leave a partial batch.
 
@@ -453,6 +440,7 @@ class QDMIBackend(BackendV2):
             memory=memory,
             max_retries=max_retries,
             job_parameters=job_parameters,
+            seed=seed,
         )
         self.last_job = job
         job.submit()
@@ -463,9 +451,8 @@ class DDSIMBackend(QDMIBackend):
     """Sample circuits with explicit measurements on the MQT Core DD simulator.
 
     Use ``sampler()`` for Sampler V2 and ``estimator()`` for sampled
-    Estimator V2. ``seed_simulator`` accepts ``None`` or a positive signed
-    32-bit integer. ``max_workers=0`` selects automatic concurrency; use 1
-    for serial sampling.
+    Estimator V2. ``seed_simulator`` accepts ``None`` or an unsigned 32-bit integer.
+    Set ``max_workers=0`` for automatic concurrency or ``1`` for serial sampling.
 
     Args:
         num_qubits: Maximum circuit width, from 1 to 65,535. None selects
@@ -482,50 +469,14 @@ class DDSIMBackend(QDMIBackend):
     @override
     def _default_options(cls) -> Options:
         options = super()._default_options()
-        options.update_options(seed_simulator=None, max_workers=0)
+        options.update_options(max_workers=0)
         return options
 
     @staticmethod
     @override
     def _job_parameters(options: Mapping[str, object]) -> QDMIJobParameters:
-        seed = options["seed_simulator"]
-        if seed is not None:
-            if isinstance(seed, bool) or not isinstance(seed, Integral) or seed not in range(1, _MAX_SEED + 1):
-                msg = "seed_simulator must be None or an integer from 1 to 2147483647"
-                raise ValueError(msg)
-            seed = int(seed)
         workers = options["max_workers"]
         if isinstance(workers, bool) or not isinstance(workers, Integral) or int(workers) not in range(2**31):
             msg = "max_workers must be an integer from 0 to 2147483647 (0 selects automatic concurrency)"
             raise ValueError(msg)
-        return {"custom1": seed, "custom3": int(workers)}
-
-    @override
-    def _batch_submitter(self, job_parameters: QDMIJobParameters, count: int) -> SubmitPrograms:
-        """Give circuit ``i`` of a run the DDSIM seed ``seed_simulator + i`` in every job.
-
-        Returns:
-            Callable that submits consecutive programs with their seeds and declines other groups.
-
-        Raises:
-            ValueError: If the run needs a seed above the signed 32-bit range.
-        """
-        seed = job_parameters.get("custom1")
-        if seed is None:
-            return super()._batch_submitter(job_parameters, count)
-        assert isinstance(seed, int)
-        if seed + count - 1 > _MAX_SEED:
-            msg = f"seed_simulator + number of circuits - 1 must not exceed {_MAX_SEED}, got {seed + count - 1}"
-            raise ValueError(msg)
-        context = self._context
-
-        def submit(
-            indices: Sequence[int], programs: Sequence[CompiledProgram], shots: int, destination: TargetEnvironment
-        ) -> QDMIJobHandle | None:
-            # DDSIM seeds program j of a job with custom1 + j.
-            if any(index != indices[0] + offset for offset, index in enumerate(indices)):
-                return None
-            parameters: QDMIJobParameters = {**job_parameters, "custom1": seed + indices[0]}
-            return context.try_submit(programs, shots, destination=destination, **parameters)
-
-        return submit
+        return {"custom3": int(workers)}
