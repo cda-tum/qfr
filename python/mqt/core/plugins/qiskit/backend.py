@@ -302,12 +302,7 @@ class QDMIBackend(BackendV2):
             if isinstance(circuits, QuantumCircuit)
             else [self._preprocess_circuit(circuit) for circuit in circuits]
         )
-        result = compile_program(circuits, target=self._environment, options=options)
-        if isinstance(result, list):
-            assert all(isinstance(program, CompiledProgram) for program in result)
-            return cast("list[CompiledProgram]", result)
-        assert isinstance(result, CompiledProgram)
-        return result
+        return compile_program(circuits, target=self._environment, options=options)
 
     @override
     def run(

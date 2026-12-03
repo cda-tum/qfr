@@ -247,7 +247,7 @@ class PennyLaneJob:
             )
             if self._single:
                 return cast("Result", results[0])
-            return cast("ResultBatch", results)
+            return results
 
     def resubmit(self, indices: Sequence[int], *, allow_unknown: bool = False) -> PennyLaneJob:
         """Replace selected failed or cancelled entries, retaining earlier attempts.
