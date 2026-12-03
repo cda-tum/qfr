@@ -174,31 +174,31 @@ emitStarSchedule(ArrayRef<resonator::Gate> gates, ArrayRef<Operation*> ops,
                                  static_cast<uint64_t>(bus));
   std::optional<uint64_t> resident;
   Value residentQubit;
-  for (const auto& step : resonator::schedule(gates)) {
-    auto* gate = ops[step.index];
-    const auto& [a, b] = gates[step.index];
+  const auto lowerGate = [&](size_t index,
+                             std::optional<uint64_t> nextResident) {
+    auto* gate = ops[index];
+    const auto& [a, b] = gates[index];
     auto loc = gate->getLoc();
-    if (resident != step.resident && resident) {
+    const bool changeResident = resident != nextResident;
+    if (changeResident && resident) {
       emitMove(loc, residentQubit, r);
     }
     if (b) {
       auto ctrl = cast<qc::CtrlOp>(gate);
-      const bool movesControl = *step.resident == a;
-      if (resident != step.resident) {
+      const bool movesControl = *nextResident == a;
+      if (changeResident) {
         residentQubit = movesControl ? ctrl.getControl(0) : ctrl.getTarget(0);
         emitMove(loc, residentQubit, r);
       }
       Value stationary = movesControl ? ctrl.getTarget(0) : ctrl.getControl(0);
       const bool busFirst =
-          routes
-              .at({static_cast<SiteId>(*step.resident),
-                   static_cast<SiteId>(movesControl ? *b : a)})
-              .busFirst;
+          routes.at({*nextResident, movesControl ? *b : a}).busFirst;
       setCZOperands(ctrl, busFirst ? r : stationary, busFirst ? stationary : r);
     }
-    resident = step.resident;
+    resident = nextResident;
     gate->moveBefore(&boundary);
-  }
+  };
+  resonator::forEachScheduledGate(gates, lowerGate);
   if (resident) {
     emitMove(ops.back()->getLoc(), residentQubit, r);
   }

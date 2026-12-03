@@ -17,6 +17,7 @@
 #include "llvm/ADT/DenseSet.h"
 #include "llvm/ADT/MapVector.h"
 #include "llvm/ADT/STLExtras.h"
+#include "llvm/ADT/STLFunctionalExtras.h"
 #include "llvm/ADT/SmallVector.h"
 
 #include <algorithm>
@@ -66,10 +67,11 @@ static std::vector<Patch> buildPatches(ArrayRef<Gate> gates) {
   return patches;
 }
 
-static void scheduleCZPatch(ArrayRef<Gate> gates, ArrayRef<size_t> patch,
-                            const DenseSet<uint64_t>& bridges,
-                            std::optional<uint64_t> resident,
-                            std::vector<ScheduledGate>& output) {
+static void
+scheduleCZPatch(ArrayRef<Gate> gates, ArrayRef<size_t> patch,
+                const DenseSet<uint64_t>& bridges,
+                std::optional<uint64_t>& resident,
+                function_ref<void(size_t, std::optional<uint64_t>)> visit) {
   const auto& first = gates[patch.front()];
   if (llvm::all_of(patch.drop_front(), [&](size_t index) {
         const auto& gate = gates[index];
@@ -84,7 +86,7 @@ static void scheduleCZPatch(ArrayRef<Gate> gates, ArrayRef<size_t> patch,
                      : first.a;
     }
     for (const auto index : patch) {
-      output.push_back({index, resident});
+      visit(index, resident);
     }
     return;
   }
@@ -124,7 +126,8 @@ static void scheduleCZPatch(ArrayRef<Gate> gates, ArrayRef<size_t> patch,
       const auto other = a == site ? *b : a;
       auto& peer = buckets.find(other)->second;
       if (emit && !peer.emitted) {
-        output.push_back({index, site});
+        resident = site;
+        visit(index, resident);
       }
       if (peer.degree == 0) {
         continue;
@@ -164,10 +167,10 @@ static void scheduleCZPatch(ArrayRef<Gate> gates, ArrayRef<size_t> patch,
   }
 }
 
-std::vector<ScheduledGate> schedule(ArrayRef<Gate> gates) {
+void forEachScheduledGate(
+    ArrayRef<Gate> gates,
+    function_ref<void(size_t, std::optional<uint64_t>)> visit) {
   const auto patches = buildPatches(gates);
-  std::vector<ScheduledGate> output;
-  output.reserve(gates.size());
   std::optional<uint64_t> resident;
   DenseSet<uint64_t> bridges;
   for (size_t p = 0; p < patches.size(); ++p) {
@@ -177,7 +180,7 @@ std::vector<ScheduledGate> schedule(ArrayRef<Gate> gates) {
         if (resident == gates[index].a) {
           resident.reset();
         }
-        output.push_back({index, resident});
+        visit(index, resident);
       }
       continue;
     }
@@ -191,10 +194,8 @@ std::vector<ScheduledGate> schedule(ArrayRef<Gate> gates) {
         bridges.erase(gates[index].a);
       }
     }
-    scheduleCZPatch(gates, patch, bridges, resident, output);
-    resident = output.back().resident;
+    scheduleCZPatch(gates, patch, bridges, resident, visit);
   }
-  return output;
 }
 
 } // namespace mlir::resonator
