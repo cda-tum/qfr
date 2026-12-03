@@ -469,11 +469,27 @@ contains the following sequence, which returns the state to the original qubit:
 move(a, r); cz(r, b); move(a, r)
 ```
 
-The native CZ operand order follows the target's advertised placement. Each
-sequence returns the transferred state to its device qubit, and terminal readout
-follows the MOVE sequences. MQT Core inserts these sequences automatically when
-producing a native circuit, including after custom target stages. QCO and jeff
-compiler checkpoints retain virtual CZs.
+On a single resonator, MQT Core can keep a state there for several CZs when each
+virtual CZ supports moving either endpoint. For example, `cz(a, b)` and
+`cz(a, c)` then need only two MOVEs, one to load `a` and one to return it. MQT
+Core uses the two-pass heuristic of Hopf, Burgholzer, and Wille
+{cite:p}`hopfQuantumCircuitCompilation2026`. The first pass groups commuting CZs
+while preserving their order relative to R rotations on either endpoint. Within
+each group, the second pass favors qubits that participate in many CZs. A qubit
+can stay in the resonator across a rotation on another site if the next group
+uses it. MQT Core returns the state before measurements, barriers, direct CZs,
+or other instructions outside the schedule.
+
+The default pipeline schedules within function body blocks after
+[control-flow legalization](#control-flow-supported-by-the-output-format).
+Virtual CZs in retained loops or branches use a closed MOVE/CZ/MOVE sequence.
+The same lowering applies to asymmetric CZ routes and targets with multiple
+routing resonators. Every native CZ follows the target's advertised operand
+order.
+
+MQT Core inserts MOVEs automatically when producing a native circuit, including
+after custom target stages. QCO and jeff compiler checkpoints retain virtual
+CZs. Terminal readout uses the original device qubits.
 
 Use `compile_program(circuit, target=device)` with `submit_program`,
 `backend.run(backend.compile(qc))` through Qiskit, or the PennyLane device.
