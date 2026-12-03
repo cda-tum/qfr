@@ -60,17 +60,26 @@ constexpr const char* EARLY_MEASUREMENT_SOURCE =
     "h q[0]; c[0]=measure q[0]; h q[1]; h q[2]; cz q[1],q[2]; "
     "c[1]=measure q[1]; c[2]=measure q[2];";
 
+// Reserving QB1 for the end of the first patch lets it stay in the resonator
+// through the rotation and the final CZ. Choosing QB1 first by degree leaves
+// the CZ between QB3 and QB4 to run before QB1 can be loaded again.
 const Scenario PATCH_BRIDGE{
     "PatchBridge",
-    {5, 17, 19},
-    {{5, 2}, {17, 2}, {19, 2}},
-    {{2, 5}, {2, 17}, {2, 19}},
-    "OPENQASM 3; bit[3] c; cz $5,$17; cz $5,$19; r(1,0) $17; "
-    "cz $5,$17; c[0]=measure $5; c[1]=measure $17; c[2]=measure $19;",
-    2,
+    {5, 17, 19, 23},
+    {{5, 2}, {17, 2}, {19, 2}, {23, 2}},
+    {{2, 5}, {2, 17}, {2, 19}, {2, 23}},
+    "OPENQASM 3; bit[4] c; cz $5,$17; cz $5,$19; cz $5,$23; "
+    "cz $19,$23; r(1,0) $19; cz $5,$19; "
+    "c[0]=measure $5; c[1]=measure $17; c[2]=measure $19; "
+    "c[3]=measure $23;",
+    4,
     true,
-    3,
-    {{"QB1", "QB2"}, {"QB1", "QB3"}, {"QB1", "QB2"}},
+    5,
+    {{"QB1", "QB2"},
+     {"QB1", "QB3"},
+     {"QB1", "QB4"},
+     {"QB3", "QB4"},
+     {"QB1", "QB3"}},
 };
 
 const std::vector<Scenario> SCENARIOS{
