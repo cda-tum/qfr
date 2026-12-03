@@ -66,13 +66,12 @@ python -m pip install mqt.core
 In most cases, no compilation is required; a platform-specific prebuilt wheel is
 downloaded and installed.
 
-Verify the installation:
+Use Python's {py:func}`importlib.metadata.version` to print the installed MQT
+Core version.
 
 ```console
-python -c "import mqt.core; print(mqt.core.__version__)"
+python -c "from importlib.metadata import version; print(version('mqt-core'))"
 ```
-
-This prints the installed package version.
 
 ## Build performance
 
