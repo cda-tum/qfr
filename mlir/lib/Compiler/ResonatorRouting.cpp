@@ -15,17 +15,22 @@
 #include "mqt/Dialect/MQT/IR/MQTDialect.h"
 #include "mqt/Dialect/MQT/Utils/Modifiers.h"
 #include "mqt/Dialect/QC/IR/QCDialect.h"
+#include "mqt/Dialect/QC/IR/QCInterfaces.h"
 #include "mqt/Dialect/QC/IR/QCOps.h"
 
 #include "ResonatorScheduler.h"
 #include "TerminalReadout.h"
 
 #include "mlir/Dialect/Func/IR/FuncOps.h"
+#include "mlir/IR/Block.h"
 #include "mlir/IR/Builders.h"
 #include "mlir/IR/BuiltinOps.h"
 #include "mlir/IR/Diagnostics.h"
 #include "mlir/IR/DialectRegistry.h"
+#include "mlir/IR/OpDefinition.h"
+#include "mlir/IR/Operation.h"
 #include "mlir/IR/SymbolTable.h"
+#include "mlir/IR/Value.h"
 #include "mlir/Pass/Pass.h"
 #include "mlir/Support/LLVM.h"
 
@@ -38,6 +43,7 @@
 #include "llvm/ADT/StringRef.h"
 
 #include <array>
+#include <cstddef>
 #include <cstdint>
 #include <memory>
 #include <optional>
@@ -118,6 +124,11 @@ static std::optional<std::array<qc::StaticOp, 2>> staticCZ(qc::CtrlOp ctrl) {
   return std::nullopt;
 }
 
+static void setCZOperands(qc::CtrlOp ctrl, Value control, Value target) {
+  ctrl.getControlsMutable()[0].set(control);
+  ctrl.getTargetsMutable()[0].set(target);
+}
+
 static std::optional<resonator::Gate> starGate(Operation& op,
                                                const CompilerTarget& target,
                                                const Routes& routes,
@@ -162,26 +173,25 @@ emitStarSchedule(ArrayRef<resonator::Gate> gates, ArrayRef<Operation*> ops,
     auto* gate = ops[step.index];
     const auto& [a, b] = gates[step.index];
     auto loc = gate->getLoc();
-    if (resident != step.resident) {
-      if (resident) {
-        emitMove(loc, residentQubit, r);
-      }
-      resident = step.resident;
-      if (resident) {
-        // The scheduler loads a new resident at its first CZ.
-        residentQubit = gate->getOperand(*resident == a ? 0 : 1);
-        emitMove(loc, residentQubit, r);
-      }
+    if (resident != step.resident && resident) {
+      emitMove(loc, residentQubit, r);
     }
     if (b) {
-      const bool movesFirst = *resident == a;
-      Value stationary = gate->getOperand(movesFirst ? 1 : 0);
-      const auto route =
-          routes.find({static_cast<SiteId>(*resident),
-                       static_cast<SiteId>(movesFirst ? *b : a)});
-      const bool busFirst = route->second.busFirst;
-      gate->setOperands({busFirst ? r : stationary, busFirst ? stationary : r});
+      auto ctrl = cast<qc::CtrlOp>(gate);
+      const bool movesControl = *step.resident == a;
+      if (resident != step.resident) {
+        residentQubit = movesControl ? ctrl.getControl(0) : ctrl.getTarget(0);
+        emitMove(loc, residentQubit, r);
+      }
+      Value stationary = movesControl ? ctrl.getTarget(0) : ctrl.getControl(0);
+      const bool busFirst =
+          routes
+              .at({static_cast<SiteId>(*step.resident),
+                   static_cast<SiteId>(movesControl ? *b : a)})
+              .busFirst;
+      setCZOperands(ctrl, busFirst ? r : stationary, busFirst ? stationary : r);
     }
+    resident = step.resident;
     gate->moveBefore(&boundary);
   }
   if (resident) {
@@ -192,25 +202,37 @@ emitStarSchedule(ArrayRef<resonator::Gate> gates, ArrayRef<Operation*> ops,
 static void
 scheduleStarBlock(Block& block, const CompilerTarget& target,
                   const Routes& routes, SiteId bus, OpBuilder& builder,
-                  function_ref<void(Location, Value, Value)> emitMove) {
+                  function_ref<void(Location, Value, Value)> emitMove,
+                  function_ref<void(qc::CtrlOp)> lowerCZ) {
   SmallVector<resonator::Gate> gates;
   SmallVector<Operation*> ops;
-  for (auto& op : block) {
+  qc::CtrlOp lastCZ;
+  size_t czCount = 0;
+  for (auto& op : llvm::make_early_inc_range(block)) {
     if (isa<qc::StaticOp>(op) || op.hasTrait<OpTrait::ConstantLike>()) {
       continue;
     }
     if (auto gate = starGate(op, target, routes, bus)) {
       gates.push_back(*gate);
       ops.push_back(&op);
+      if (gate->b) {
+        lastCZ = cast<qc::CtrlOp>(op);
+        ++czCount;
+      }
       continue;
     }
-    // A single CZ already has a closed, two-MOVE lowering.
-    if (llvm::count_if(gates, [](const auto& g) { return g.b.has_value(); }) >
-        1) {
+    if (czCount > 1) {
       emitStarSchedule(gates, ops, op, routes, bus, builder, emitMove);
+    } else if (lastCZ) {
+      lowerCZ(lastCZ);
     }
     gates.clear();
     ops.clear();
+    lastCZ = {};
+    czCount = 0;
+    if (auto ctrl = dyn_cast<qc::CtrlOp>(op)) {
+      lowerCZ(ctrl);
+    }
   }
 }
 
@@ -244,15 +266,7 @@ static void insertResonatorMoves(ModuleOp moduleOp,
     }
     func::CallOp::create(builder, loc, move, ValueRange{qubit, bus});
   };
-  if (buses.size() == 1) {
-    moduleOp.walk([&](func::FuncOp function) {
-      for (auto& block : function.getBody()) {
-        scheduleStarBlock(block, target, routes, *buses.begin(), builder,
-                          emitMove);
-      }
-    });
-  }
-  moduleOp.walk([&](qc::CtrlOp ctrl) {
+  const auto lowerCZ = [&](qc::CtrlOp ctrl) {
     auto sites = staticCZ(ctrl);
     if (!sites) {
       return;
@@ -262,7 +276,7 @@ static void insertResonatorMoves(ModuleOp moduleOp,
             reverseNativeCZ(target, static_cast<SiteId>(a.getIndex()),
                             static_cast<SiteId>(b.getIndex()))) {
       if (*reverse) {
-        ctrl->setOperands({b.getResult(), a.getResult()});
+        setCZOperands(ctrl, b.getResult(), a.getResult());
       }
       return;
     }
@@ -281,10 +295,25 @@ static void insertResonatorMoves(ModuleOp moduleOp,
     Value m = a.getIndex() == moving ? a.getResult() : b.getResult();
     Value s = a.getIndex() == stationary ? a.getResult() : b.getResult();
     emitMove(ctrl.getLoc(), m, r);
-    ctrl->setOperands({first ? r : s, first ? s : r});
+    setCZOperands(ctrl, first ? r : s, first ? s : r);
     builder.setInsertionPointAfter(ctrl);
     emitMove(ctrl.getLoc(), m, r);
-  });
+  };
+  if (buses.size() == 1) {
+    moduleOp.walk([&](Block* block) {
+      if (isa<func::FuncOp>(block->getParentOp())) {
+        scheduleStarBlock(*block, target, routes, *buses.begin(), builder,
+                          emitMove, lowerCZ);
+        return;
+      }
+      for (auto ctrl :
+           llvm::make_early_inc_range(block->getOps<qc::CtrlOp>())) {
+        lowerCZ(ctrl);
+      }
+    });
+  } else {
+    moduleOp.walk(lowerCZ);
+  }
   if (!routes.empty()) {
     scheduleTerminalReadout(moduleOp);
   }

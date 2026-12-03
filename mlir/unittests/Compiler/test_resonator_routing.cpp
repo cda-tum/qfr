@@ -96,16 +96,20 @@ const std::vector<Scenario> SCENARIOS{
         true,
     },
     {"SingleMove", {5, 17}, {{5, 2}}, {{5, 2}, {17, 2}}, BELL_SOURCE},
+    // The first two CZs can share QB1 on CR. The route through CR2 keeps
+    // multi-resonator targets on the per-CZ lowering path.
     {
         "TwoResonators",
-        {5, 17, 19},
-        {{5, 2}, {17, 3}},
-        {{17, 2}, {19, 3}},
-        "OPENQASM 3; include \"stdgates.inc\"; qubit[3] q; bit[3] c; "
-        "h q[0]; cz q[0],q[1]; cz q[1],q[2]; c=measure q;",
-        4,
+        {5, 17, 19, 23},
+        {{5, 2}, {17, 2}, {19, 2}, {19, 3}},
+        {{5, 2}, {17, 2}, {19, 2}, {23, 3}},
+        "OPENQASM 3; bit[4] c; cz $5,$17; cz $5,$19; cz $19,$23; "
+        "c[0]=measure $5; c[1]=measure $17; c[2]=measure $19; "
+        "c[3]=measure $23;",
+        6,
         false,
-        2,
+        3,
+        {{"QB1", "QB2"}, {"QB1", "QB3"}, {"QB3", "QB4"}},
     },
     {
         "Swap",
@@ -171,7 +175,7 @@ static CompilerTarget starTarget(const Scenario& scenario,
     return result;
   };
   std::vector<CompilerTarget::Coupling> couplings{
-      {5, 2}, {17, 2}, {19, 2}, {23, 2}, {17, 3}, {19, 3}, {4, 2},
+      {5, 2}, {17, 2}, {19, 2}, {23, 2}, {17, 3}, {19, 3}, {23, 3}, {4, 2},
   };
   if (directCoupling) {
     couplings.emplace_back(5, 17);
@@ -220,7 +224,9 @@ TEST_P(ResonatorRouting,
       llvm::json::parse(std::get<IQMJSONProgram>(*output).source()));
   const auto& instructions = *value.getAsObject()->getArray("instructions");
   const bool checkBridgeOrder = StringRef(scenario.name) == PATCH_BRIDGE.name;
-  std::vector<StringRef> bridgeOrder;
+  bool sawBridgeRotation = false;
+  Interactions beforeBridgeRotation;
+  Interactions afterBridgeRotation;
   size_t moves = 0;
   size_t czs = 0;
   Interactions interactions;
@@ -255,18 +261,21 @@ TEST_P(ResonatorRouting,
       ASSERT_TRUE(moving && other);
       const auto interaction = std::minmax(*moving, *other);
       interactions.insert(interaction);
-      if (checkBridgeOrder && interaction.first == "QB1" &&
-          interaction.second == "QB3") {
-        bridgeOrder.push_back(*name);
+      if (checkBridgeOrder &&
+          (interaction.first == "QB3" || interaction.second == "QB3")) {
+        auto& rotationSide =
+            sawBridgeRotation ? afterBridgeRotation : beforeBridgeRotation;
+        rotationSide.insert(interaction);
       }
     }
     if (checkBridgeOrder && name == "prx") {
+      ASSERT_FALSE(sawBridgeRotation);
       EXPECT_EQ(locus, (llvm::json::Array{"QB3"}));
       const auto* args = instruction.getObject("args");
       ASSERT_NE(args, nullptr);
       EXPECT_EQ(args->getNumber("angle"), 1.0);
       EXPECT_EQ(args->getNumber("phase"), 0.0);
-      bridgeOrder.push_back(*name);
+      sawBridgeRotation = true;
     }
     if (name == "measure") {
       EXPECT_EQ(resident, nullptr);
@@ -289,7 +298,10 @@ TEST_P(ResonatorRouting,
     EXPECT_EQ(interactions, scenario.expectedInteractions);
   }
   if (checkBridgeOrder) {
-    EXPECT_EQ(bridgeOrder, (std::vector<StringRef>{"cz", "prx", "cz"}));
+    EXPECT_TRUE(sawBridgeRotation);
+    EXPECT_EQ(beforeBridgeRotation,
+              (Interactions{{"QB1", "QB3"}, {"QB3", "QB4"}}));
+    EXPECT_EQ(afterBridgeRotation, (Interactions{{"QB1", "QB3"}}));
   }
 }
 
