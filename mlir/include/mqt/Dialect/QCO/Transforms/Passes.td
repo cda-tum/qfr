@@ -487,9 +487,11 @@ def TargetNativeSynthesis : Pass<"target-native-synthesis", "mlir::ModuleOp"> {
     unsupported gate or resynthesis reduces their gate count. Native gates
     outside the selected synthesis basis remain supported. A numeric run can
     absorb an RZ from across a diagonal entangler when this shortens the run
-    without adding non-diagonal gates. Optional symbolic
-    fusion preserves native runs and uses only direct Euler identities;
-    other runs are left for individual lowering to retain exportability.
+    without adding non-diagonal gates. Numeric Euler and Weyl rewrites accumulate
+    their phase corrections per function block. Phases in modifier bodies stay
+    local, where they can become relative phases. Optional symbolic fusion
+    preserves native runs and uses only direct Euler identities; other runs
+    are left for individual lowering to retain exportability.
 
     Unknown native-operation metadata is valid when no
     surviving unitary operation needs it. Otherwise, the pass fails when the

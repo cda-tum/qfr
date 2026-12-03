@@ -31,6 +31,8 @@ class UnitaryOpInterface;
 
 namespace mlir::qco::decomposition {
 
+class SynthesisPhases;
+
 /// Combine rotations with a common generator before native lowering.
 ///
 /// With a target, only produce rotations whose angles are unrestricted.
@@ -64,7 +66,7 @@ private:
 /// @p basis when no target is supplied.
 void populateFuseSingleQubitUnitaryRunsPatterns(
     RewritePatternSet& patterns, const CompilerTarget::SynthesisBasis& basis,
-    const CompilerTarget* target = nullptr);
+    const CompilerTarget* target = nullptr, SynthesisPhases* phases = nullptr);
 
 /// Populates patterns that compose profitable parameterized single-qubit runs.
 ///

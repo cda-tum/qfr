@@ -39,7 +39,6 @@
 #include "llvm/ADT/SmallVector.h"
 
 #include <cassert>
-#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <iterator>
@@ -57,35 +56,6 @@ namespace {
 
 struct Add final {};
 struct Negate final {};
-
-// Keep the low bits until the sum has been reduced to the principal interval.
-struct ConstantPhase {
-  double angle;
-  double error = 0.0;
-
-  void add(ConstantPhase other) {
-    if (other.angle == -other.error) {
-      return;
-    }
-    const auto [sum, residual] = twoSum(angle, other.angle);
-    error += other.error + residual;
-    angle = sum;
-  }
-
-  [[nodiscard]] bool isZero() const {
-    if (angle == -error) {
-      return true;
-    }
-    // Elide encoded whole turns only while their phase factor is still unity
-    // within tolerance. A large multiple of binary64 2π can lose phase.
-    return error == 0.0 && std::abs(angle) >= 2.0 * std::numbers::pi &&
-           classifyPhaseGate(angle) == PhaseGate::Identity;
-  }
-
-  [[nodiscard]] double reduced() const {
-    return normalizeAngle(normalizeAngle(angle) + error);
-  }
-};
 
 using PhaseInstruction = std::variant<Value, Add, Negate>;
 

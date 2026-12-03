@@ -11,6 +11,7 @@
 #pragma once
 
 #include "mqt/Compiler/Target.h"
+#include "mqt/Dialect/MQT/Utils/Angles.h"
 #include "mqt/Dialect/MQT/Utils/Parameters.h"
 #include "mqt/Dialect/QCO/Transforms/Decomposition/Pauli.h"
 #include "mqt/Dialect/QCO/Utils/Matrix.h"
@@ -19,6 +20,7 @@
 #include "mlir/IR/Location.h"
 #include "mlir/Support/LLVM.h"
 
+#include "llvm/ADT/MapVector.h"
 #include "llvm/Support/LogicalResult.h"
 
 #include <array>
@@ -26,6 +28,7 @@
 #include <optional>
 
 namespace mlir {
+class Block;
 class Operation;
 class RewriterBase;
 } // namespace mlir
@@ -163,12 +166,35 @@ synthesizePauliRotation1Q(OpBuilder& builder, Location loc, Value qubit,
                           PauliAxis axis, RotationParameter angle,
                           const CompilerTarget::SynthesisBasis& basis);
 
+/// Collect numeric synthesis phases in function blocks that survive the
+/// rewrites. Contributions to the given entry point can be discarded.
+class SynthesisPhases {
+public:
+  explicit SynthesisPhases(Operation* entryToDrop)
+      : entryToDrop_(entryToDrop) {}
+
+  /// Return whether the contribution belongs to a function block we handle.
+  bool record(OpBuilder& builder, Location loc, double phase);
+  /// Emit each retained sum at its block terminator and clear the accumulator.
+  void flush(OpBuilder& builder);
+
+private:
+  struct Contribution {
+    Location loc;
+    mqt::ConstantPhase sum;
+  };
+  Operation* entryToDrop_;
+  llvm::SmallMapVector<Block*, Contribution, 1> blocks_;
+};
+
 /// Materializes one accumulated phase correction when needed.
 ///
 /// @param builder Builder for the operation.
 /// @param loc Location of the operation.
 /// @param phase Global phase in radians.
-void emitGPhaseIfNeeded(OpBuilder& builder, Location loc, double phase);
+/// @param phases Optional accumulator for function-body contributions.
+void emitGPhaseIfNeeded(OpBuilder& builder, Location loc, double phase,
+                        SynthesisPhases* phases = nullptr);
 
 /// Reduce a generated runtime phase before later phase offsets are added.
 void emitGPhaseIfNeeded(OpBuilder& builder, Location loc, Value phase);

@@ -19,6 +19,8 @@
 #include "mqt/Dialect/QCO/Utils/Matrix.h"
 
 #include "mlir/Dialect/Arith/IR/Arith.h"
+#include "mlir/Dialect/Func/IR/FuncOps.h"
+#include "mlir/IR/Block.h"
 #include "mlir/IR/Builders.h"
 #include "mlir/IR/Location.h"
 #include "mlir/IR/Operation.h"
@@ -100,11 +102,40 @@ bool isSingleQubitBasisGate(Operation* op, SingleQubitBasis basis) {
   return std::abs(angle) <= MATRIX_TOLERANCE;
 }
 
-void emitGPhaseIfNeeded(OpBuilder& builder, Location loc, const double phase) {
+bool SynthesisPhases::record(OpBuilder& builder, Location loc, double phase) {
+  auto* block = builder.getInsertionBlock();
+  auto* parent = block->getParentOp();
+  // Phases in modifier bodies can become observable relative phases.
+  if (!isa_and_present<func::FuncOp>(parent) ||
+      !mqt::isValidGlobalPhaseAngle(phase)) {
+    return false;
+  }
+  if (parent != entryToDrop_) {
+    auto* entry = blocks_.try_emplace(block, Contribution{loc, {}}).first;
+    entry->second.sum.add({phase});
+  }
+  return true;
+}
+
+void SynthesisPhases::flush(OpBuilder& builder) {
+  const OpBuilder::InsertionGuard guard(builder);
+  for (const auto& [block, contribution] : blocks_) {
+    if (!contribution.sum.isZero()) {
+      builder.setInsertionPoint(block->getTerminator());
+      GPhaseOp::create(builder, contribution.loc, contribution.sum.reduced());
+    }
+  }
+  blocks_.clear();
+}
+
+void emitGPhaseIfNeeded(OpBuilder& builder, Location loc, const double phase,
+                        SynthesisPhases* phases) {
   if (isNearZeroRotationAngle(mqt::normalizeAngle(phase))) {
     return;
   }
-  GPhaseOp::create(builder, loc, phase);
+  if (phases == nullptr || !phases->record(builder, loc, phase)) {
+    GPhaseOp::create(builder, loc, phase);
+  }
 }
 
 //===----------------------------------------------------------------------===//

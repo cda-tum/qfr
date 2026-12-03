@@ -128,6 +128,7 @@ static void eraseFusableRun(RewriterBase& rewriter, UnitaryOpInterface head,
 static LogicalResult
 fuseRun(RewriterBase& rewriter, UnitaryOpInterface head, FusableRunScan& run,
         const CompilerTarget::SynthesisBasis& basis,
+        decomposition::SynthesisPhases* phases = nullptr,
         std::optional<size_t> maxNonZSteps = std::nullopt) {
   rewriter.setInsertionPoint(head);
   const auto synthesized = decomposition::synthesizeUnitary1QEuler(
@@ -137,7 +138,7 @@ fuseRun(RewriterBase& rewriter, UnitaryOpInterface head, FusableRunScan& run,
     return failure();
   }
   decomposition::emitGPhaseIfNeeded(rewriter, head.getLoc(),
-                                    synthesized->globalPhase);
+                                    synthesized->globalPhase, phases);
   rewriter.replaceAllUsesWith(run.tail.getOutputQubit(0), synthesized->qubit);
   eraseFusableRun(rewriter, head, run.tail);
   return success();
@@ -150,11 +151,14 @@ struct FuseSingleQubitUnitaryRunsPattern final
     : OpInterfaceRewritePattern<UnitaryOpInterface> {
   FuseSingleQubitUnitaryRunsPattern(MLIRContext* context,
                                     const CompilerTarget::SynthesisBasis& basis,
-                                    const CompilerTarget* target)
-      : OpInterfaceRewritePattern(context), basis(basis), target(target) {}
+                                    const CompilerTarget* target,
+                                    decomposition::SynthesisPhases* phases)
+      : OpInterfaceRewritePattern(context), basis(basis), target(target),
+        phases(phases) {}
 
   CompilerTarget::SynthesisBasis basis;
   const CompilerTarget* target;
+  decomposition::SynthesisPhases* phases;
 
   /// Fuses the run anchored at `op` when beneficial.
   ///
@@ -193,7 +197,7 @@ struct FuseSingleQubitUnitaryRunsPattern final
     if (target != nullptr && run.gateCount == 1) {
       return failure();
     }
-    if (succeeded(fuseRun(rewriter, op, run, basis))) {
+    if (succeeded(fuseRun(rewriter, op, run, basis, phases))) {
       return success();
     }
     // Try the incoming frame against the complete run after local fusion.
@@ -210,7 +214,8 @@ struct FuseSingleQubitUnitaryRunsPattern final
       return failure();
     }
     run.composed = run.composed * RZOp::unitaryMatrix(*angle);
-    if (failed(fuseRun(rewriter, op, run, basis, run.nonDiagonalGates))) {
+    if (failed(
+            fuseRun(rewriter, op, run, basis, phases, run.nonDiagonalGates))) {
       return failure();
     }
     rewriter.replaceOp(frame, frame.getQubitIn());
@@ -360,9 +365,9 @@ LogicalResult SingleQubitRunFusion::apply(Operation* operation) {
 
 void populateFuseSingleQubitUnitaryRunsPatterns(
     RewritePatternSet& patterns, const CompilerTarget::SynthesisBasis& basis,
-    const CompilerTarget* target) {
+    const CompilerTarget* target, SynthesisPhases* phases) {
   patterns.add<FuseSingleQubitUnitaryRunsPattern>(patterns.getContext(), basis,
-                                                  target);
+                                                  target, phases);
 }
 
 } // namespace mlir::qco::decomposition

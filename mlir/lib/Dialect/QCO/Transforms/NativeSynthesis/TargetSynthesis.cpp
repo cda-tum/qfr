@@ -1169,7 +1169,7 @@ static LogicalResult synthesizeTargetOperation(
     IRRewriter& rewriter, UnitaryOpInterface op, const CompilerTarget& target,
     std::optional<CompilerTarget::SynthesisBasis> basis,
     std::optional<ArrayRef<SiteId>> sites, NativeCostAnalysis& analysis,
-    bool canEmitRuntimeBranches) {
+    bool canEmitRuntimeBranches, decomposition::SynthesisPhases& phases) {
   Operation* const operation = op.getOperation();
   if (const auto reverse = analysis.nativeOrientation(op, target, sites)) {
     if (*reverse) {
@@ -1211,7 +1211,7 @@ static LogicalResult synthesizeTargetOperation(
           "target single-qubit basis failed to synthesize a unitary matrix");
     }
     decomposition::emitGPhaseIfNeeded(rewriter, operation->getLoc(),
-                                      synthesized->globalPhase);
+                                      synthesized->globalPhase, &phases);
     rewriter.replaceOp(operation, synthesized->qubit);
     return success();
   }
@@ -1250,7 +1250,7 @@ static LogicalResult synthesizeTargetOperation(
   const auto synthesized = emitUnitary2QWeyl(
       rewriter, operation->getLoc(), input0, input1, *selected->native, *basis);
   decomposition::emitGPhaseIfNeeded(rewriter, operation->getLoc(),
-                                    synthesized.globalPhase);
+                                    synthesized.globalPhase, &phases);
   if (reverseEntangler) {
     rewriter.replaceOp(operation,
                        ValueRange{synthesized.qubit1, synthesized.qubit0});
@@ -1762,10 +1762,14 @@ protected:
       signalPassFailure();
       return;
     }
+    decomposition::SynthesisPhases phases(
+        dropGlobalPhases ? mqt::getEntryPoint(moduleOp) : nullptr);
     // Rewrite users before producers so each unvisited operation retains its
-    // original operands and their collected sites.
+    // original operands and their collected sites. Orientation rebuilds
+    // placement after emission, including new block arguments.
     const auto result = moduleOp->walk<WalkOrder::PostOrder, ReverseIterator>(
-        [&](Operation* operation) {
+        [&,
+         inputSites = std::exchange(*sites, SiteMap{})](Operation* operation) {
           auto unitary = dyn_cast<UnitaryOpInterface>(operation);
           if (!unitary) {
             listener.observeInput(operation, rewriter);
@@ -1776,10 +1780,11 @@ protected:
               (equatorial && unitary.isSingleQubit())) {
             return WalkResult::advance();
           }
-          auto operationSites = getOperationSites(operation, *sites);
+          auto operationSites = getOperationSites(operation, inputSites);
           const auto synthesized = synthesizeTargetOperation(
               rewriter, unitary, target, emissionBasis,
-              knownSites(operationSites), analysis, canEmitRuntimeBranches);
+              knownSites(operationSites), analysis, canEmitRuntimeBranches,
+              phases);
           return failed(synthesized) ? WalkResult::interrupt()
                                      : WalkResult::advance();
         });
@@ -1828,7 +1833,7 @@ protected:
       RewritePatternSet patterns(&getContext());
       decomposition::populateRotationCompositionPatterns(patterns, &target);
       decomposition::populateFuseSingleQubitUnitaryRunsPatterns(
-          patterns, *targetBasis, &target);
+          patterns, *targetBasis, &target, &phases);
       auto config = compositionConfig;
       if (failed(composeNativeSingleQubitRuns(moduleOp, std::move(patterns),
                                               config.setListener(&listener)))) {
@@ -1837,6 +1842,7 @@ protected:
       }
       listener.foldPending();
     }
+    phases.flush(rewriter);
     // Propagate frames after local fusion: resynthesizing the shifted runs
     // can trade virtual Z gates for additional physical rotations.
     if (targetBasis) {
