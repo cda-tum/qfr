@@ -219,6 +219,8 @@ TEST_P(ResonatorRouting,
   const auto value = llvm::cantFail(
       llvm::json::parse(std::get<IQMJSONProgram>(*output).source()));
   const auto& instructions = *value.getAsObject()->getArray("instructions");
+  const bool checkBridgeOrder = StringRef(scenario.name) == PATCH_BRIDGE.name;
+  std::vector<StringRef> bridgeOrder;
   size_t moves = 0;
   size_t czs = 0;
   Interactions interactions;
@@ -251,7 +253,20 @@ TEST_P(ResonatorRouting,
       const auto moving = resident->front().getAsString();
       const auto other = stationary.getAsString();
       ASSERT_TRUE(moving && other);
-      interactions.insert(std::minmax(*moving, *other));
+      const auto interaction = std::minmax(*moving, *other);
+      interactions.insert(interaction);
+      if (checkBridgeOrder && interaction.first == "QB1" &&
+          interaction.second == "QB3") {
+        bridgeOrder.push_back(*name);
+      }
+    }
+    if (checkBridgeOrder && name == "prx") {
+      EXPECT_EQ(locus, (llvm::json::Array{"QB3"}));
+      const auto* args = instruction.getObject("args");
+      ASSERT_NE(args, nullptr);
+      EXPECT_EQ(args->getNumber("angle"), 1.0);
+      EXPECT_EQ(args->getNumber("phase"), 0.0);
+      bridgeOrder.push_back(*name);
     }
     if (name == "measure") {
       EXPECT_EQ(resident, nullptr);
@@ -272,6 +287,9 @@ TEST_P(ResonatorRouting,
   EXPECT_EQ(czs, scenario.expectedCZs);
   if (!scenario.expectedInteractions.empty()) {
     EXPECT_EQ(interactions, scenario.expectedInteractions);
+  }
+  if (checkBridgeOrder) {
+    EXPECT_EQ(bridgeOrder, (std::vector<StringRef>{"cz", "prx", "cz"}));
   }
 }
 

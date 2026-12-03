@@ -476,9 +476,13 @@ Core groups commuting CZs and chooses the resident qubit using the
 [bus-resonator scheduling heuristic](https://doi.org/10.23919/DATE69613.2026.11539523).
 It preserves dependencies with single-qubit R rotations and restores the
 resident before measurements, barriers, direct CZs, or other instructions
-outside the schedule. Asymmetric CZ routes and targets with multiple routing
-resonators use a closed MOVE/CZ/MOVE sequence per virtual CZ. Every native CZ
-follows the target's advertised operand order.
+outside the schedule. The default pipeline schedules within function body blocks
+after
+[control-flow legalization](#control-flow-supported-by-the-output-format).
+Virtual CZs in retained loops or branches use a closed MOVE/CZ/MOVE sequence.
+The same lowering applies to asymmetric CZ routes and targets with multiple
+routing resonators. Every native CZ follows the target's advertised operand
+order.
 
 MQT Core inserts MOVEs automatically when producing a native circuit, including
 after custom target stages. QCO and jeff compiler checkpoints retain virtual

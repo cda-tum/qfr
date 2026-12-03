@@ -13,6 +13,7 @@
 #include "mqt/Compiler/TargetEnvironment.h"
 #include "mqt/Dialect/MQT/IR/MQTAttributes.h"
 #include "mqt/Dialect/MQT/IR/MQTDialect.h"
+#include "mqt/Dialect/MQT/Utils/Modifiers.h"
 #include "mqt/Dialect/QC/IR/QCDialect.h"
 #include "mqt/Dialect/QC/IR/QCOps.h"
 
@@ -41,7 +42,6 @@
 #include <memory>
 #include <optional>
 #include <utility>
-#include <vector>
 
 namespace mlir {
 
@@ -102,14 +102,18 @@ using Routes = DenseMap<std::pair<SiteId, SiteId>, Route>;
 } // namespace
 
 static std::optional<std::array<qc::StaticOp, 2>> staticCZ(qc::CtrlOp ctrl) {
-  if (ctrl.getNumControls() == 1 && ctrl.getNumTargets() == 1 &&
-      ctrl.getNumBodyUnitaries() == 1 &&
-      isa<qc::ZOp>(ctrl.getBodyUnitary(0).getOperation())) {
-    auto a = ctrl.getControl(0).getDefiningOp<qc::StaticOp>();
-    auto b = ctrl.getTarget(0).getDefiningOp<qc::StaticOp>();
-    if (a && b) {
-      return std::array{a, b};
-    }
+  if (ctrl.getNumControls() != 1 || ctrl.getNumTargets() != 1) {
+    return std::nullopt;
+  }
+  auto unitary =
+      mqt::getSoleBodyUnitary<qc::UnitaryOpInterface>(*ctrl.getBody());
+  if (!unitary || !isa<qc::ZOp>(unitary.getOperation())) {
+    return std::nullopt;
+  }
+  auto control = ctrl.getControl(0).getDefiningOp<qc::StaticOp>();
+  auto target = ctrl.getTarget(0).getDefiningOp<qc::StaticOp>();
+  if (control && target) {
+    return std::array{control, target};
   }
   return std::nullopt;
 }
@@ -143,9 +147,9 @@ static std::optional<resonator::Gate> starGate(Operation& op,
 }
 
 static void
-emitStarSchedule(const std::vector<resonator::Gate>& gates,
-                 ArrayRef<Operation*> ops, Operation& boundary,
-                 const Routes& routes, SiteId bus, OpBuilder& builder,
+emitStarSchedule(ArrayRef<resonator::Gate> gates, ArrayRef<Operation*> ops,
+                 Operation& boundary, const Routes& routes, SiteId bus,
+                 OpBuilder& builder,
                  function_ref<void(Location, Value, Value)> emitMove) {
   // All input SSA definitions dominate this boundary. Only result-free
   // gates move here. Constants and static site handles stay in place.
@@ -189,7 +193,7 @@ static void
 scheduleStarBlock(Block& block, const CompilerTarget& target,
                   const Routes& routes, SiteId bus, OpBuilder& builder,
                   function_ref<void(Location, Value, Value)> emitMove) {
-  std::vector<resonator::Gate> gates;
+  SmallVector<resonator::Gate> gates;
   SmallVector<Operation*> ops;
   for (auto& op : block) {
     if (isa<qc::StaticOp>(op) || op.hasTrait<OpTrait::ConstantLike>()) {
@@ -273,8 +277,7 @@ static void insertResonatorMoves(ModuleOp moduleOp,
     const auto [resonator, first] = route->second;
     builder.setInsertionPoint(ctrl);
     Value r = qc::StaticOp::create(builder, ctrl.getLoc(),
-                                   qc::QubitType::get(moduleOp.getContext()),
-                                   resonator);
+                                   static_cast<uint64_t>(resonator));
     Value m = a.getIndex() == moving ? a.getResult() : b.getResult();
     Value s = a.getIndex() == stationary ? a.getResult() : b.getResult();
     emitMove(ctrl.getLoc(), m, r);

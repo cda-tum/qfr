@@ -36,7 +36,8 @@ void forEachVirtualCZ(
 /// Lower static virtual QC CZs using the attached execution target.
 ///
 /// On a single resonator, schedule compatible virtual CZs and single-qubit R
-/// rotations to share MOVEs. Lower other virtual CZs with a closed MOVE pair.
+/// rotations within function body blocks to share MOVEs. Lower other virtual
+/// CZs with a closed MOVE pair.
 /// Follow the target's native CZ operand order and schedule independent
 /// terminal readout after MOVEs. Run after QCO-to-QC conversion.
 ///
