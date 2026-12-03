@@ -180,13 +180,6 @@ void QCProgramBuilder::initialize() {
 func::FuncOp QCProgramBuilder::createFunction(
     const StringRef name, const TypeRange argumentTypes,
     const function_ref<SmallVector<Value>(ValueRange)> body) {
-  return buildFunction(name, argumentTypes, body, /*unitary=*/false);
-}
-
-func::FuncOp QCProgramBuilder::buildFunction(
-    const StringRef name, const TypeRange argumentTypes,
-    const function_ref<SmallVector<Value>(ValueRange)> body,
-    const bool unitary) {
   checkFinalized();
   auto moduleOp = *moduleOp_;
   auto mainFunc = mqt::getEntryPoint(moduleOp);
@@ -215,11 +208,6 @@ func::FuncOp QCProgramBuilder::buildFunction(
   auto function = func::FuncOp::create(
       *this, name, getFunctionType(argumentTypes, TypeRange{}));
   function.setPrivate();
-  // Mark the function first so that the body is built under the unitary
-  // restrictions.
-  if (unitary) {
-    mqt::setUnitaryFunction(function);
-  }
   auto* block = function.addEntryBlock();
   setInsertionPointToStart(block);
 
@@ -257,13 +245,13 @@ func::FuncOp QCProgramBuilder::buildFunction(
 func::FuncOp QCProgramBuilder::createUnitaryFunction(
     const StringRef name, const TypeRange argumentTypes,
     const function_ref<void(ValueRange)> body) {
-  return buildFunction(
-      name, argumentTypes,
-      [&](ValueRange arguments) {
+  auto function =
+      createFunction(name, argumentTypes, [&](ValueRange arguments) {
         body(arguments);
         return SmallVector<Value>{};
-      },
-      /*unitary=*/true);
+      });
+  mqt::setUnitaryFunction(function);
+  return function;
 }
 
 SmallVector<Value> QCProgramBuilder::call(func::FuncOp callee,
@@ -1000,11 +988,9 @@ void QCProgramBuilder::ensureAllocationMode(
     auto* block = getInsertionBlock();
     auto function = dyn_cast_or_null<func::FuncOp>(
         block != nullptr ? block->getParentOp() : nullptr);
-    if (!function || block != &function.getBody().front() ||
-        mqt::isUnitaryFunction(function)) {
+    if (!function || block != &function.getBody().front()) {
       llvm::reportFatalUsageError(
-          "Dynamic qubit allocation requires the entry block of a non-unitary "
-          "function");
+          "Dynamic qubit allocation requires the entry block of a function");
     }
   }
   if (allocationMode == AllocationMode::Unset) {

@@ -232,20 +232,30 @@ TEST_F(QCOTest, BuilderReturnsIndependentQubitsFromCalls) {
   EXPECT_TRUE(succeeded(qco::verifyLinearity(*moduleOp)));
 }
 
-TEST_F(QCOTest, BuilderRejectsDynamicAllocationOutsideFunctionEntryBlocks) {
-  EXPECT_DEATH(
-      {
-        QCOProgramBuilder builder(context.get());
-        builder.initialize();
-        builder.createUnitaryFunction(
-            "unitary_helper", {builder.getType<QubitType>()},
-            [&](ValueRange arguments) {
-              builder.allocQubit();
-              return SmallVector<Value>{arguments.front()};
-            });
-      },
-      "Dynamic qubit allocation requires the entry block");
+TEST_F(QCOTest, VerificationRejectsAllocationInUnitaryFunction) {
+  QCOProgramBuilder builder(context.get());
+  builder.initialize();
+  builder.createUnitaryFunction("unitary_helper",
+                                {builder.getType<QubitType>()},
+                                [&](ValueRange arguments) {
+                                  builder.allocQubit();
+                                  return SmallVector<Value>{arguments.front()};
+                                });
+  auto moduleOp = builder.finalize();
+  ASSERT_TRUE(moduleOp);
+  bool rejectedUnitaryBody = false;
+  ScopedDiagnosticHandler handler(context.get(), [&](Diagnostic& diagnostic) {
+    rejectedUnitaryBody |=
+        StringRef(diagnostic.str())
+            .contains(
+                "unitary QCO function body contains an unsupported operation");
+    return success();
+  });
+  EXPECT_TRUE(failed(verify(*moduleOp)));
+  EXPECT_TRUE(rejectedUnitaryBody);
+}
 
+TEST_F(QCOTest, BuilderRejectsDynamicAllocationOutsideFunctionEntryBlocks) {
   EXPECT_DEATH(
       {
         QCOProgramBuilder builder(context.get());

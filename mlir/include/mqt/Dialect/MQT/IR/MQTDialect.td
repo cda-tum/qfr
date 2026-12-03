@@ -95,7 +95,8 @@ def MQTDialect : Dialect {
 
     `mqt.unitary` marks a private function that defines a unitary operation.
     Its body admits unitary operations and memory-effect-free, region-free
-    classical computation. Statically bounded `scf.for` loops may contain these
+    classical computation. A marked function cannot allocate or release scratch
+    qubits. Statically bounded `scf.for` loops may contain these
     operations and nested bounded loops. QCO loop results must continue their
     loop-carried qubits positionally. Other control flow is unsupported;
     quantum modifier bodies exclude loops. Parameter computation is

@@ -59,7 +59,7 @@ void emitGateWithModifiers(OpBuilder& builder, Location loc,
 /// dynamic allocation
 /// (`allocQubit` / `allocQubitRegister`), never both. The builder terminates
 /// with a usage error if the modes are mixed.
-/// Allocate dynamic qubits in the entry block of a non-unitary function.
+/// Allocate dynamic qubits in a function's entry block.
 /// The builder releases a helper's local qubits when the helper returns.
 ///
 /// @par Example Usage:
@@ -130,6 +130,8 @@ public:
                  function_ref<SmallVector<Value>(ValueRange)> body);
 
   /// Create a complete private unitary function.
+  ///
+  /// Its body must satisfy the `mqt.unitary` verifier.
   func::FuncOp createUnitaryFunction(StringRef name, TypeRange argumentTypes,
                                      function_ref<void(ValueRange)> body);
 
@@ -177,7 +179,7 @@ public:
 
   /// Allocate a single qubit initialized to |0⟩.
   ///
-  /// Requires the entry block of a non-unitary function.
+  /// Requires the entry block of a function.
   ///
   /// @return A qubit reference
   ///
@@ -207,7 +209,7 @@ public:
   /// Allocate a qubit register and eagerly load every element.
   ///
   /// Every allocated qubit is initialized to |0⟩.
-  /// Requires the entry block of a non-unitary function.
+  /// Requires the entry block of a function.
   ///
   /// \param size Number of qubits; must be positive.
   /// \param name Optional source-level register name.
@@ -229,7 +231,7 @@ public:
   /// Every allocated qubit is initialized to |0⟩. The builder tracks the
   /// register for automatic deallocation. Use `loadQubit` to obtain references
   /// at their points of use.
-  /// Requires the entry block of a non-unitary function.
+  /// Requires the entry block of a function.
   ///
   /// \param size Number of qubits; must be positive.
   /// \param name Optional source-level register name.
@@ -1374,11 +1376,6 @@ private:
 
   /// Check allocation mode and placement.
   void ensureAllocationMode(AllocationMode requestedMode);
-
-  /// Build a private function under the requested unitary restrictions.
-  func::FuncOp buildFunction(StringRef name, TypeRange argumentTypes,
-                             function_ref<SmallVector<Value>(ValueRange)> body,
-                             bool unitary);
 };
 } // namespace qc
 } // namespace mlir

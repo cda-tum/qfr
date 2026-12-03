@@ -474,17 +474,27 @@ TEST_F(QCTest, BuilderRejectsReturningLocalAllocations) {
   }
 }
 
-TEST_F(QCTest, BuilderRejectsDynamicAllocationOutsideFunctionEntryBlocks) {
-  EXPECT_DEATH(
-      {
-        QCProgramBuilder builder(context.get());
-        builder.initialize();
-        builder.createUnitaryFunction(
-            "unitary_helper", {builder.getType<QubitType>()},
-            [&](ValueRange) { builder.allocQubit(); });
-      },
-      "Dynamic qubit allocation requires the entry block");
+TEST_F(QCTest, VerificationRejectsAllocationInUnitaryFunction) {
+  QCProgramBuilder builder(context.get());
+  builder.initialize();
+  builder.createUnitaryFunction("unitary_helper",
+                                {builder.getType<QubitType>()},
+                                [&](ValueRange) { builder.allocQubit(); });
+  auto moduleOp = builder.finalize();
+  ASSERT_TRUE(moduleOp);
+  bool rejectedUnitaryBody = false;
+  ScopedDiagnosticHandler handler(context.get(), [&](Diagnostic& diagnostic) {
+    rejectedUnitaryBody |=
+        StringRef(diagnostic.str())
+            .contains(
+                "unitary QC function body contains an unsupported operation");
+    return success();
+  });
+  EXPECT_TRUE(failed(verify(*moduleOp)));
+  EXPECT_TRUE(rejectedUnitaryBody);
+}
 
+TEST_F(QCTest, BuilderRejectsDynamicAllocationOutsideFunctionEntryBlocks) {
   EXPECT_DEATH(
       {
         QCProgramBuilder builder(context.get());

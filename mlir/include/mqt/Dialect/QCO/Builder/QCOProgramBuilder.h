@@ -52,7 +52,7 @@ namespace qco {
 /// dynamic allocation
 /// (`allocQubit`, `allocQubitRegister`, or `qtensorAlloc`), never both. The
 /// builder terminates with a usage error if the modes are mixed.
-/// Allocate dynamic qubits in the entry block of a non-unitary function.
+/// Allocate dynamic qubits in a function's entry block.
 /// The builder releases a helper's local qubits when the helper returns.
 ///
 /// @par Structured control flow:
@@ -113,6 +113,8 @@ public:
                  function_ref<SmallVector<Value>(ValueRange)> body);
 
   /// Create a complete private unitary function.
+  ///
+  /// Its body must satisfy the `mqt.unitary` verifier.
   func::FuncOp
   createUnitaryFunction(StringRef name, TypeRange argumentTypes,
                         function_ref<SmallVector<Value>(ValueRange)> body);
@@ -244,7 +246,7 @@ public:
 
   /// Allocate a single qubit initialized to |0⟩.
   ///
-  /// Requires the entry block of a non-unitary function.
+  /// Requires the entry block of a function.
   ///
   /// @return A tracked qubit handle (convertible to `Value`)
   ///
@@ -273,7 +275,7 @@ public:
 
   /// Allocate a qubit tensor and eagerly extract every element.
   ///
-  /// Requires the entry block of a non-unitary function.
+  /// Requires the entry block of a function.
   ///
   /// @param size Number of qubits (must be positive)
   /// @param name Optional source-level register name
@@ -332,7 +334,7 @@ public:
   /// `!qco.qubit` values. No elements are extracted. If the size is a constant,
   /// the tensor has static size; otherwise it has dynamic size. Its qubits are
   /// initialized in the |0⟩ state, and the tensor is tracked automatically.
-  /// Requires the entry block of a non-unitary function.
+  /// Requires the entry block of a function.
   ///
   /// @param size Number of qubits (must be positive)
   /// @return The allocated tensor
@@ -1901,11 +1903,6 @@ private:
 
   /// Check allocation mode and placement.
   void ensureAllocationMode(AllocationMode requestedMode);
-
-  /// Build a private function under the requested unitary restrictions.
-  func::FuncOp buildFunction(StringRef name, TypeRange argumentTypes,
-                             function_ref<SmallVector<Value>(ValueRange)> body,
-                             bool unitary);
 };
 } // namespace qco
 } // namespace mlir
