@@ -129,13 +129,13 @@ def minimums(session: nox.Session) -> None:
     mqt.nox.minimums(session, build_isolation=False)
 
 
-@nox.session(name="catalyst", python="3.14", reuse_venv=True)
-def catalyst(session: nox.Session) -> None:
-    """Run the Catalyst integration tests."""
+@nox.session(python="3.14", reuse_venv=True, default=False)
+def pennylane(session: nox.Session) -> None:
+    """Test PennyLane and Catalyst against the locked development wheels."""
     mqt.nox.tests(
         session,
         build_isolation=False,
-        install_args=["--group", "catalyst"],
+        install_args=["--extra", "pennylane"],
         pytest_args=["-n0", "test/python/plugins/qdmi_pennylane"],
     )
 
@@ -146,29 +146,26 @@ def qiskit(session: nox.Session) -> None:
     mqt.nox.qiskit(session, build_isolation=False)
 
 
-@nox.session(name="catalyst-dev", python="3.14", reuse_venv=True)
-def catalyst_dev(session: nox.Session) -> None:
-    """Run the Catalyst integration tests with development builds of Catalyst and PennyLane.
-
-    Set CATALYST_WHEEL to an official wheel artifact on platforms without
-    TestPyPI nightly wheels, such as Linux aarch64.
-    """
-    mqt.nox.utils.install(session, build_isolation=False, groups=["test"])
+@nox.session(name="pennylane-dev", python="3.14", reuse_venv=True, default=False)
+def pennylane_dev(session: nox.Session) -> None:
+    """Test PennyLane and Catalyst against a fresh resolution of the development wheels."""
     session.run(
         "uv",
         "run",
-        "--no-sync",
-        "--prerelease=allow",
-        "--with",
-        os.environ.get("CATALYST_WHEEL", "pennylane-catalyst>=0.16.0.dev0"),
-        "--index=https://test.pypi.org/simple",
-        # TestPyPI also contains stale releases of dependencies such as xdsl.
-        "--index-strategy=unsafe-best-match",
+        "--isolated",
+        "--no-project",
+        "--with=.[pennylane]",
+        "--refresh-package=mqt-core",
+        "--with=pytest>=9.0.1",
+        "--with=pytest-cov",
+        "--with=pytest-xdist",
+        "--find-links=https://test.pypi.org/simple/pennylane2/",
+        "--find-links=https://test.pypi.org/simple/pennylane-catalyst/",
+        "--find-links=https://test.pypi.org/simple/pennylane-lightning/",
         "pytest",
         "-n0",
         "test/python/plugins/qdmi_pennylane",
         *session.posargs,
-        "--cov-config=pyproject.toml",
     )
 
 
@@ -242,6 +239,8 @@ def docs(session: nox.Session) -> None:
         "uv",
         "run",
         "--no-dev",  # do not auto-install dev dependencies
+        "--extra",
+        "pennylane",  # execute the PennyLane examples
         "--no-build-isolation-package",
         "mqt-core",  # build the project without isolation
         "--reinstall-package",

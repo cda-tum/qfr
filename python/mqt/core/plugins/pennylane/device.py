@@ -23,8 +23,8 @@ __lazy_modules__ = {
     "operator",
     "packaging.specifiers",
     "packaging.version",
-    "pennylane",
-    "pennylane.transforms",
+    "pennylane2",
+    "pennylane2.core.qscript",
     "warnings",
 }
 
@@ -35,12 +35,12 @@ from numbers import Integral
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-import pennylane as qp
+import pennylane2 as qp
 from packaging.specifiers import SpecifierSet
 from packaging.version import Version
-from pennylane.devices import Device, ExecutionConfig
-from pennylane.transforms import defer_measurements
-from pennylane.transforms.core import CompilePipeline, Transform
+from pennylane2.core.qscript import QuantumScript
+from pennylane2.core.transforms.transform import Transform
+from pennylane2.devices import Device, ExecutionConfig
 from typing_extensions import override
 
 from mqt.core import UntestedVersionWarning, mlir
@@ -56,10 +56,10 @@ from mqt.core.typing import QDMIJobParameters, QDMISessionParameters
 if TYPE_CHECKING:
     from collections.abc import Hashable, Mapping, Sequence
 
-    from pennylane.measurements import Shots
-    from pennylane.tape import QuantumScript, QuantumScriptOrBatch
-    from pennylane.typing import Result, ResultBatch
-    from pennylane.wires import Wires
+    from pennylane2.core.qscript import QuantumScriptOrBatch
+    from pennylane2.core.shots import Shots
+    from pennylane2.typing import Result, ResultBatch
+    from pennylane2.wires import Wires
 
     from mqt.core.mlir import CompilationOptions
     from mqt.core.qdmi import Device as QDMIDeviceHandle
@@ -111,7 +111,7 @@ def _defer_on_device_wires(tape: QuantumScript, wires: Wires) -> tuple[tuple[Qua
     ordered_wires = [*tape.wires, *(wire for wire in wires if wire not in tape.wires)]
     wire_map = {wire: index for index, wire in enumerate(ordered_wires)}
     (mapped,), _ = qp.map_wires(tape, wire_map)
-    (deferred,), postprocess = defer_measurements(mapped, allow_postselect=False)
+    (deferred,), postprocess = qp.defer_measurements(mapped, allow_postselect=False)
     if any(wire >= len(wires) for wire in deferred.wires):
         msg = "Deferred measurements require more wires than the QDMI device exposes."
         raise ValidationError(msg)
@@ -148,13 +148,13 @@ class QDMIDevice(Device):
             PennyLaneConfigurationError: If Catalyst uses an unsupported device ABI.
         """
         installed = version("pennylane-catalyst")
-        supported = SpecifierSet(">=0.15,<1")
+        supported = SpecifierSet(">=0.16.0.dev162,<1")
         if not supported.contains(installed, prereleases=True):
             msg = f"Catalyst {installed} has an unsupported device ABI; requires {supported}."
             raise ConfigurationError(msg)
-        if Version(installed).release[:2] > (0, 15) and not QDMIDevice._warned_catalyst_version:
+        if Version(installed).release[:2] > (0, 16) and not QDMIDevice._warned_catalyst_version:
             warnings.warn(
-                f"pennylane-catalyst {installed} is newer than the tested device interface 0.15.0. "
+                f"pennylane-catalyst {installed} is newer than the tested device interface 0.16. "
                 "MQT Core will try it, but an interface change can crash the process. "
                 "Report problems at https://github.com/munich-quantum-toolkit/core/issues.",
                 UntestedVersionWarning,
@@ -259,9 +259,9 @@ class QDMIDevice(Device):
         return self._execution_time
 
     @override
-    def preprocess_transforms(self, execution_config: ExecutionConfig | None = None) -> CompilePipeline:
+    def preprocess_transforms(self, execution_config: ExecutionConfig | None = None) -> qp.CompilePipeline:
         """Return transforms for finite-shot execution and deferred measurements."""
-        pipeline = CompilePipeline()
+        pipeline = qp.CompilePipeline()
         pipeline.add_transform(_validate_finite_shots)
         pipeline.add_transform(_defer_on_device_wires, self.wires)
         pipeline += super().preprocess_transforms(execution_config)
@@ -333,7 +333,7 @@ class QDMIDevice(Device):
         """
         self.last_job = None
         del execution_config
-        single = isinstance(circuits, qp.tape.QuantumScript)
+        single = isinstance(circuits, QuantumScript)
         tapes = (circuits,) if single else tuple(circuits)
         shot_copies = tuple(self._shot_copies(tape.shots) for tape in tapes)
         prepared = tuple(zip(map(self.prepare_program, tapes), shot_copies, strict=True))
@@ -359,7 +359,7 @@ class QDMIDevice(Device):
         Returns:
             One result for every preprocessed input tape.
         """
-        if not isinstance(circuits, qp.tape.QuantumScript) and not circuits:
+        if not isinstance(circuits, QuantumScript) and not circuits:
             self.last_job = None
             return ()
         return self.submit(circuits, execution_config).result()
