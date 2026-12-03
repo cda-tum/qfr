@@ -10,14 +10,16 @@
 
 #pragma once
 
+#include "llvm/ADT/DenseMap.h"
+#include "llvm/ADT/DenseSet.h"
+#include "llvm/ADT/SmallVector.h"
+
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
 #include <initializer_list>
 #include <optional>
 #include <span>
-#include <unordered_map>
-#include <unordered_set>
 #include <vector>
 
 namespace mlir::resonator {
@@ -34,7 +36,7 @@ struct ScheduledGate {
 
 namespace detail {
 
-using Patch = std::vector<size_t>;
+using Patch = llvm::SmallVector<size_t, 4>;
 
 // Even patches hold single-site gates and odd patches hold commuting CZs.
 inline std::vector<Patch> partition(std::span<const Gate> gates) {
@@ -42,14 +44,18 @@ inline std::vector<Patch> partition(std::span<const Gate> gates) {
     size_t lastSingle = 0;
     size_t nextSingle = 0;
   };
-  std::unordered_map<uint64_t, Layers> layers;
+  llvm::DenseMap<uint64_t, Layers> layers;
   std::vector<Patch> patches;
   for (size_t i = 0; i < gates.size(); ++i) {
     const auto& [a, b] = gates[i];
+    // Insert both sites before taking references into the dense map.
+    if (b) {
+      layers.try_emplace(*b);
+    }
     auto& left = layers[a];
     auto layer = left.nextSingle;
     if (b) {
-      auto& right = layers[*b];
+      auto& right = layers.at(*b);
       layer = std::max(left.lastSingle, right.lastSingle) + 1;
       left.nextSingle = std::max(left.nextSingle, layer + 1);
       right.nextSingle = std::max(right.nextSingle, layer + 1);
@@ -65,15 +71,26 @@ inline std::vector<Patch> partition(std::span<const Gate> gates) {
 }
 
 inline void scheduleCZs(std::span<const Gate> gates, const Patch& patch,
-                        const std::unordered_set<uint64_t>& bridges,
+                        const llvm::DenseSet<uint64_t>& bridges,
                         std::optional<uint64_t> resident,
                         std::vector<ScheduledGate>& output) {
+  if (patch.size() == 1) {
+    const auto index = patch.front();
+    const auto& [a, b] = gates[index];
+    // Both endpoints cover the edge. Reuse an occupied endpoint first,
+    // then prefer one that can bridge the following rotation patch.
+    if (resident != a && resident != b) {
+      resident = !bridges.contains(a) && bridges.contains(*b) ? *b : a;
+    }
+    output.push_back({index, resident});
+    return;
+  }
   struct Bucket {
-    std::vector<size_t> edges;
+    llvm::SmallVector<size_t, 4> edges;
     size_t degree = 0;
   };
-  std::unordered_map<uint64_t, Bucket> buckets;
-  std::vector<uint64_t> sites;
+  llvm::DenseMap<uint64_t, Bucket> buckets;
+  llvm::SmallVector<uint64_t, 8> sites;
   for (size_t edge = 0; edge < patch.size(); ++edge) {
     const auto& [a, b] = gates[patch[edge]];
     for (const auto site : {a, *b}) {
@@ -89,9 +106,13 @@ inline void scheduleCZs(std::span<const Gate> gates, const Patch& patch,
   // Degrees only decrease. Lazy removal from degree lists visits at most
   // one stale entry per covered edge. Ties follow deterministic insertion
   // order, independent of the hash table's iteration order.
-  std::vector<std::vector<uint64_t>> byDegree(patch.size() + 1);
+  std::vector<llvm::SmallVector<uint64_t, 2>> byDegree;
   for (const auto site : sites) {
-    byDegree[buckets.at(site).degree].push_back(site);
+    const auto degree = buckets.at(site).degree;
+    if (degree >= byDegree.size()) {
+      byDegree.resize(degree + 1);
+    }
+    byDegree[degree].push_back(site);
   }
   std::vector<bool> seen(patch.size());
   const auto cover = [&](const uint64_t site) {
@@ -110,7 +131,7 @@ inline void scheduleCZs(std::span<const Gate> gates, const Patch& patch,
       }
     }
   };
-  std::vector<uint64_t> order;
+  llvm::SmallVector<uint64_t, 8> order;
   if (resident && buckets.contains(*resident)) {
     order.push_back(*resident);
     cover(*resident);
@@ -129,7 +150,7 @@ inline void scheduleCZs(std::span<const Gate> gates, const Patch& patch,
   if (last) {
     cover(*last);
   }
-  for (auto degree = patch.size(); degree > 0; --degree) {
+  for (auto degree = byDegree.size() - 1; degree > 0; --degree) {
     for (const auto site : byDegree[degree]) {
       if (buckets.at(site).degree == degree) {
         order.push_back(site);
@@ -179,7 +200,7 @@ schedule(std::span<const Gate> gates) {
       }
       continue;
     }
-    std::unordered_set<uint64_t> bridges;
+    llvm::DenseSet<uint64_t> bridges;
     if (p + 2 < patches.size()) {
       for (const auto index : patches[p + 2]) {
         bridges.insert(gates[index].a);

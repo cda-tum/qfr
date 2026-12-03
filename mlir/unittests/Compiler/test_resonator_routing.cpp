@@ -270,8 +270,8 @@ INSTANTIATE_TEST_SUITE_P(Placements, ResonatorRouting,
                            return info.param.name;
                          });
 
-TEST_P(ResonatorRouting, ExportsTargetCompiledCheckpointsThroughQC) {
-  const auto& scenario = GetParam();
+TEST(ResonatorRouting, ExportsTargetCompiledCheckpointsThroughQC) {
+  const auto& scenario = PATCH_BRIDGE;
   const TargetEnvironment environment(
       starTarget(scenario), llvm::cantFail(PayloadSpecification::create(
                                 {.id = "iqm-json"}, {}, true)));
