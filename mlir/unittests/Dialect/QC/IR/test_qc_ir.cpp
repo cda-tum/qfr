@@ -460,6 +460,20 @@ TEST_F(QCTest, BuilderRejectsDynamicAllocationOutsideEntryBlock) {
       "Dynamic qubit allocation requires the entry block");
 }
 
+TEST_F(QCTest, BuilderRejectsFreeingEntryQubitsFromHelpers) {
+  EXPECT_DEATH(
+      {
+        QCProgramBuilder builder(context.get());
+        builder.initialize();
+        const auto qubit = builder.allocQubit();
+        builder.createFunction("helper", {}, [&](ValueRange) {
+          builder.dealloc(qubit);
+          return SmallVector<Value>{};
+        });
+      },
+      "Invalid qubit deallocation");
+}
+
 TEST_F(QCTest, BuilderRejectsOutOfBoundsClassicalRegisterIndices) {
   EXPECT_DEATH(
       {

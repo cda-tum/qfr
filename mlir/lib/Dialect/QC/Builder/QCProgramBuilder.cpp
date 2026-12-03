@@ -191,18 +191,10 @@ func::FuncOp QCProgramBuilder::createFunction(
   }
 
   const InsertionGuard insertionGuard(*this);
-  auto savedAllocatedQubits = std::move(allocatedQubits);
-  auto savedAllocatedQregs = std::move(allocatedQregs);
-  auto savedStaticQubits = std::move(staticQubits);
-  auto stateGuard = llvm::scope_exit([&] {
-    allocatedQubits = std::move(savedAllocatedQubits);
-    allocatedQregs = std::move(savedAllocatedQregs);
-    staticQubits = std::move(savedStaticQubits);
-  });
-  allocatedQubits = {};
-  allocatedQregs.clear();
-  staticQubits.clear();
-
+  auto savedStaticQubits =
+      std::exchange(staticQubits, decltype(staticQubits){});
+  auto stateGuard =
+      llvm::scope_exit([&] { staticQubits = std::move(savedStaticQubits); });
   setInsertionPoint(mainFunc);
   auto function = func::FuncOp::create(
       *this, name, getFunctionType(argumentTypes, TypeRange{}));
@@ -214,15 +206,6 @@ func::FuncOp QCProgramBuilder::createFunction(
   if (block->mightHaveTerminator()) {
     llvm::reportFatalUsageError(
         "Function callback must not create a terminator");
-  }
-
-  for (Value result : results) {
-    allocatedQubits.live.erase(result);
-    allocatedQregs.remove(result);
-  }
-  deallocateRemainingQubits();
-  for (Value qreg : allocatedQregs) {
-    memref::DeallocOp::create(*this, qreg);
   }
 
   function.setType(
@@ -292,14 +275,9 @@ Value QCProgramBuilder::allocQubit() {
   checkFinalized();
   ensureAllocationMode(AllocationMode::Dynamic);
 
-  // Create the AllocOp without register metadata
-  auto allocOp = AllocOp::create(*this);
-  auto qubit = allocOp.getResult();
-
-  // Track the allocated qubit for automatic deallocation
-  allocatedQubits.order.push_back(qubit);
-  allocatedQubits.live.insert(qubit);
-
+  auto qubit = AllocOp::create(*this).getResult();
+  liveQubits.try_emplace(qubit, allocatedQubits.size());
+  allocatedQubits.push_back(qubit);
   return qubit;
 }
 
@@ -951,28 +929,20 @@ QCProgramBuilder& QCProgramBuilder::dealloc(Value qubit) {
         "Register-backed qubits cannot be deallocated manually");
   }
 
-  // Check if the qubit is in the tracking set
-  if (!allocatedQubits.live.erase(qubit)) {
+  const auto allocation = liveQubits.find(qubit);
+  auto* insertion = getInsertionBlock();
+  if (allocation == liveQubits.end() || insertion == nullptr ||
+      !qubit.getDefiningOp()->getParentOp()->isAncestor(
+          insertion->getParentOp())) {
     llvm::reportFatalUsageError("Invalid qubit deallocation");
   }
+  allocatedQubits[allocation->second] = {};
+  liveQubits.erase(allocation);
 
   // Create the DeallocOp
   DeallocOp::create(*this, qubit);
 
   return *this;
-}
-
-void QCProgramBuilder::deallocateRemainingQubits() {
-  if (!allocatedQubits.live.empty()) {
-    const bool allLive =
-        allocatedQubits.live.size() == allocatedQubits.order.size();
-    for (Value qubit : allocatedQubits.order) {
-      if (allLive || allocatedQubits.live.contains(qubit)) {
-        DeallocOp::create(*this, qubit);
-      }
-    }
-  }
-  allocatedQubits = {};
 }
 
 //===----------------------------------------------------------------------===//
@@ -1040,7 +1010,13 @@ OwningOpRef<ModuleOp> QCProgramBuilder::finalize(ValueRange returnValues) {
         "Entry-point function cannot return quantum values");
   }
 
-  deallocateRemainingQubits();
+  for (auto qubit : allocatedQubits) {
+    if (qubit) {
+      DeallocOp::create(*this, qubit);
+    }
+  }
+  allocatedQubits.clear();
+  liveQubits.clear();
 
   for (auto memref : allocatedQregs) {
     memref::DeallocOp::create(*this, memref);
