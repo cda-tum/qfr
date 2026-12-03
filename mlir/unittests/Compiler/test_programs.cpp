@@ -832,6 +832,142 @@ TEST_F(CompilerPipelineTest, ChecksLifetimeOfForwardedQuantumReferences) {
   }
 }
 
+TEST_F(CompilerPipelineTest, ChecksLifetimeAcrossStructuredControlFlow) {
+  for (StringRef source : {
+           R"mlir(module {
+             func.func @main(%condition: i1) attributes {mqt.entry_point} {
+               %q = qc.alloc : !qc.qubit
+               %chosen = scf.if %condition -> (!qc.qubit) {
+                 scf.yield %q : !qc.qubit
+               } else {
+                 scf.yield %q : !qc.qubit
+               }
+               qc.dealloc %q : !qc.qubit
+               qc.h %chosen : !qc.qubit
+               return
+             }
+           })mlir",
+           R"mlir(module {
+             func.func @main(%condition: i1) attributes {mqt.entry_point} {
+               %q = qc.alloc : !qc.qubit
+               %r = qc.alloc : !qc.qubit
+               %chosen = arith.select %condition, %q, %r : !qc.qubit
+               qc.dealloc %q : !qc.qubit
+               qc.h %chosen : !qc.qubit
+               return
+             }
+           })mlir",
+       }) {
+    SCOPED_TRACE(source.str());
+    auto program = QCProgram::fromMLIRString(source.str());
+    ASSERT_FALSE(program);
+    EXPECT_TRUE(StringRef(llvm::toString(program.takeError()))
+                    .contains("quantum reference used after deallocation"));
+  }
+
+  auto invalidLoop = QCProgram::fromMLIRString(R"mlir(module {
+    func.func @main(%upper: index) attributes {mqt.entry_point} {
+      %c0 = arith.constant 0 : index
+      %c1 = arith.constant 1 : index
+      %q = qc.alloc : !qc.qubit
+      %r = qc.alloc : !qc.qubit
+      %out = scf.for %i = %c0 to %upper step %c1 iter_args(%qubit = %q) -> (!qc.qubit) {
+        qc.dealloc %qubit : !qc.qubit
+        scf.yield %r : !qc.qubit
+      }
+      return
+    }
+  })mlir");
+  ASSERT_FALSE(invalidLoop);
+  EXPECT_TRUE(StringRef(llvm::toString(invalidLoop.takeError()))
+                  .contains("cannot determine ownership"));
+
+  for (StringRef source : {
+           R"mlir(module {
+             func.func @main(%condition: i1) attributes {mqt.entry_point} {
+               %q = qc.alloc : !qc.qubit
+               %r = qc.alloc : !qc.qubit
+               %chosen = scf.if %condition -> (!qc.qubit) {
+                 qc.dealloc %q : !qc.qubit
+                 scf.yield %r : !qc.qubit
+               } else {
+                 scf.yield %q : !qc.qubit
+               }
+               qc.h %chosen : !qc.qubit
+               return
+             }
+           })mlir",
+           R"mlir(module {
+             func.func @main(%upper: index) attributes {mqt.entry_point} {
+               %c0 = arith.constant 0 : index
+               %c1 = arith.constant 1 : index
+               %q = qc.alloc : !qc.qubit
+               %out = scf.for %i = %c0 to %upper step %c1 iter_args(%qubit = %q) -> (!qc.qubit) {
+                 qc.h %qubit : !qc.qubit
+                 scf.yield %qubit : !qc.qubit
+               }
+               qc.dealloc %out : !qc.qubit
+               return
+             }
+           })mlir",
+       }) {
+    SCOPED_TRACE(source.str());
+    auto program = QCProgram::fromMLIRString(source.str());
+    MQT_ASSERT_SUCCESS(program);
+  }
+}
+
+TEST_F(CompilerPipelineTest, ChecksLifetimeThroughForwardedReferenceBuffers) {
+  const std::string forwarding = R"mlir(module {
+    func.func @main() attributes {mqt.entry_point} {
+      %index = arith.constant 0 : index
+      %q = qc.alloc : !qc.qubit
+      %buffer = memref.alloca() : memref<1x!qc.qubit>
+      memref.store %q, %buffer[%index] : memref<1x!qc.qubit>
+      cf.br ^body(%buffer : memref<1x!qc.qubit>)
+    ^body(%forwarded: memref<1x!qc.qubit>):
+  )mlir";
+  auto invalid = QCProgram::fromMLIRString(forwarding + R"mlir(
+      qc.dealloc %q : !qc.qubit
+      %loaded = memref.load %forwarded[%index] : memref<1x!qc.qubit>
+      qc.h %loaded : !qc.qubit
+      return
+    }
+  })mlir");
+  ASSERT_FALSE(invalid);
+  EXPECT_TRUE(StringRef(llvm::toString(invalid.takeError()))
+                  .contains("quantum reference used after deallocation"));
+
+  auto valid = QCProgram::fromMLIRString(forwarding + R"mlir(
+      %loaded = memref.load %forwarded[%index] : memref<1x!qc.qubit>
+      qc.h %loaded : !qc.qubit
+      qc.dealloc %loaded : !qc.qubit
+      return
+    }
+  })mlir");
+  MQT_ASSERT_SUCCESS(valid);
+
+  auto borrowedRelease = QCProgram::fromMLIRString(R"mlir(module {
+    func.func private @borrow(%q: !qc.qubit, %condition: i1) {
+      %index = arith.constant 0 : index
+      %buffer = memref.alloca() : memref<1x!qc.qubit>
+      %forwarded = scf.if %condition -> (memref<1x!qc.qubit>) {
+        scf.yield %buffer : memref<1x!qc.qubit>
+      } else {
+        scf.yield %buffer : memref<1x!qc.qubit>
+      }
+      memref.store %q, %forwarded[%index] : memref<1x!qc.qubit>
+      %loaded = memref.load %buffer[%index] : memref<1x!qc.qubit>
+      qc.dealloc %loaded : !qc.qubit
+      return
+    }
+    func.func @main() attributes {mqt.entry_point} { return }
+  })mlir");
+  ASSERT_FALSE(borrowedRelease);
+  EXPECT_TRUE(StringRef(llvm::toString(borrowedRelease.takeError()))
+                  .contains("cannot deallocate a borrowed quantum argument"));
+}
+
 // Test: QCO imports require each linear value to have one use.
 TEST_F(CompilerPipelineTest, QCOProgramImportsEnforceLinearity) {
   const std::string valid = R"mlir(module {

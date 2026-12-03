@@ -41,10 +41,9 @@ namespace mlir::qc {
 [[nodiscard]] bool hasLocalRelease(Operation* allocation);
 
 /// Verify uses of explicitly released qubits and qubit registers.
-/// Requires verified MLIR. Checks direct uses, CFG forwarding, views, static
-/// sites, and known slots of immutable reference buffers. A release through a
-/// forwarded argument requires a single source. Dynamic index aliasing is a
-/// caller precondition.
+/// Requires verified MLIR. Checks direct uses, control-flow forwarding, views,
+/// static sites, and known slots of immutable reference buffers. A release
+/// needs an identifiable owner. The caller resolves dynamic slot aliases.
 [[nodiscard]] LogicalResult verifyQuantumReleaseOrder(Operation* root);
 
 /// Quantum state accessed by QC reference operations.
