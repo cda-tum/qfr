@@ -287,22 +287,20 @@ static void insertResonatorMoves(ModuleOp moduleOp,
     }
     auto route = routes.find({a.getIndex(), b.getIndex()});
     if (route == routes.end()) {
-      route = routes.find({b.getIndex(), a.getIndex()});
+      std::swap(a, b);
+      route = routes.find({a.getIndex(), b.getIndex()});
     }
     if (route == routes.end()) {
       return;
     }
-    const auto [moving, stationary] = route->first;
     const auto [resonator, first] = route->second;
     builder.setInsertionPoint(ctrl);
     Value r = qc::StaticOp::create(builder, ctrl.getLoc(),
                                    static_cast<uint64_t>(resonator));
-    Value m = a.getIndex() == moving ? a.getResult() : b.getResult();
-    Value s = a.getIndex() == stationary ? a.getResult() : b.getResult();
-    emitMove(ctrl.getLoc(), m, r);
-    setCZOperands(ctrl, first ? r : s, first ? s : r);
+    emitMove(ctrl.getLoc(), a.getResult(), r);
+    setCZOperands(ctrl, first ? r : b.getResult(), first ? b.getResult() : r);
     builder.setInsertionPointAfter(ctrl);
-    emitMove(ctrl.getLoc(), m, r);
+    emitMove(ctrl.getLoc(), a.getResult(), r);
   };
   if (buses.size() == 1) {
     moduleOp.walk([&](Block* block) {
