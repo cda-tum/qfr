@@ -51,49 +51,6 @@
 
 namespace mlir {
 
-// Return whether a symmetric CZ needs its operands reversed at these sites.
-static std::optional<bool> reverseNativeCZ(const CompilerTarget& target,
-                                           CompilerTarget::SiteId a,
-                                           CompilerTarget::SiteId b) {
-  if (target.supports(CompilerTarget::GateKind::CZ, std::array{a, b})) {
-    return false;
-  }
-  if (target.supports(CompilerTarget::GateKind::CZ, std::array{b, a})) {
-    return true;
-  }
-  return std::nullopt;
-}
-
-void forEachVirtualCZ(
-    const CompilerTarget& target, ArrayRef<CompilerTarget::SiteId> sites,
-    function_ref<void(CompilerTarget::SiteId, CompilerTarget::SiteId,
-                      CompilerTarget::SiteId, bool)>
-        visit) {
-  const DenseSet<CompilerTarget::SiteId> placeable(sites.begin(), sites.end());
-  for (const auto& move : target.operations()) {
-    if (move.canonicalName() != "move" ||
-        move.arity() != CompilerTarget::OperationCapability::Arity::fixed(2) ||
-        move.numParameters() != 0) {
-      continue;
-    }
-    for (const auto& tuple : move.siteTuples()) {
-      const auto a = tuple.sites()[0];
-      const auto r = tuple.sites()[1];
-      if (!placeable.contains(a) || placeable.contains(r)) {
-        continue;
-      }
-      target.forEachNeighbour(*target.vertexForSite(r), [&](size_t vertex) {
-        const auto b = target.siteForVertex(vertex);
-        if (a != b && placeable.contains(b)) {
-          if (auto reverse = reverseNativeCZ(target, b, r)) {
-            visit(a, b, r, *reverse);
-          }
-        }
-      });
-    }
-  }
-}
-
 namespace {
 
 using SiteId = CompilerTarget::SiteId;
@@ -106,6 +63,54 @@ struct Route {
 using Routes = DenseMap<std::pair<SiteId, SiteId>, Route>;
 
 } // namespace
+
+// Return whether a symmetric CZ needs its operands reversed at these sites.
+static std::optional<bool> reverseNativeCZ(const CompilerTarget& target,
+                                           SiteId a, SiteId b) {
+  if (target.supports(CompilerTarget::GateKind::CZ, std::array{a, b})) {
+    return false;
+  }
+  if (target.supports(CompilerTarget::GateKind::CZ, std::array{b, a})) {
+    return true;
+  }
+  return std::nullopt;
+}
+
+void forEachVirtualCZ(const CompilerTarget& target, ArrayRef<SiteId> sites,
+                      function_ref<void(SiteId, SiteId, SiteId, bool)> visit) {
+  const DenseSet<SiteId> placeable(sites.begin(), sites.end());
+  DenseMap<SiteId, SmallVector<std::pair<SiteId, bool>>> neighbours;
+  for (const auto& move : target.operations()) {
+    if (move.canonicalName() != "move" ||
+        move.arity() != CompilerTarget::OperationCapability::Arity::fixed(2) ||
+        move.numParameters() != 0) {
+      continue;
+    }
+    for (const auto& tuple : move.siteTuples()) {
+      const auto a = tuple.sites()[0];
+      const auto r = tuple.sites()[1];
+      if (!placeable.contains(a) || placeable.contains(r)) {
+        continue;
+      }
+      auto [it, inserted] = neighbours.try_emplace(r);
+      if (inserted) {
+        target.forEachNeighbour(*target.vertexForSite(r), [&](size_t vertex) {
+          const auto b = target.siteForVertex(vertex);
+          if (placeable.contains(b)) {
+            if (auto reverse = reverseNativeCZ(target, b, r)) {
+              it->second.emplace_back(b, *reverse);
+            }
+          }
+        });
+      }
+      for (auto [b, reverse] : it->second) {
+        if (a != b) {
+          visit(a, b, r, reverse);
+        }
+      }
+    }
+  }
+}
 
 static std::optional<std::array<qc::StaticOp, 2>> staticCZ(qc::CtrlOp ctrl) {
   if (ctrl.getNumControls() != 1 || ctrl.getNumTargets() != 1) {
