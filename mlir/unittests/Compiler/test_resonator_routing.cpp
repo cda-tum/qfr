@@ -75,11 +75,13 @@ const Scenario PATCH_BRIDGE{
     4,
     true,
     5,
-    {{"QB1", "QB2"},
-     {"QB1", "QB3"},
-     {"QB1", "QB4"},
-     {"QB3", "QB4"},
-     {"QB1", "QB3"}},
+    {
+        {"QB1", "QB2"},
+        {"QB1", "QB3"},
+        {"QB1", "QB4"},
+        {"QB3", "QB4"},
+        {"QB1", "QB3"},
+    },
 };
 
 const std::vector<Scenario> SCENARIOS{
