@@ -2938,6 +2938,17 @@ TEST_F(TargetSynthesisTest,
               valid(mlir::PayloadSpecification::create(
                   {.id = "qir", .version = "2.1.0", .profile = "adaptive"},
                   capabilities))));
+      if (branching == 2) {
+        auto compiled = OwningOpRef<ModuleOp>(synthesized->clone());
+        mlir::PassManager manager(context.get());
+        mlir::qco::populateTargetNativeSynthesisPipeline(manager);
+        ASSERT_TRUE(mlir::succeeded(manager.run(*compiled)));
+        ASSERT_EQ(countOps<mlir::qco::IfOp>(*compiled), 1U);
+        EXPECT_EQ(
+            countOps<mlir::arith::ConstantOp>(*compiled),
+            llvm::range_size(
+                mainFunction(*compiled).getOps<mlir::arith::ConstantOp>()));
+      }
       ASSERT_TRUE(mlir::succeeded(
           runPass(*synthesized, mlir::qco::createTargetNativeSynthesis())));
       const auto branches = countOps<mlir::qco::IfOp>(*synthesized);

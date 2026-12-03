@@ -151,11 +151,11 @@ void emitGPhaseIfNeeded(OpBuilder& builder, Location loc, const double phase,
   const Complex det = matrix.determinant();
   const auto detArg = std::arg(det);
   const auto phase = 0.5 * detArg;
-  const auto theta =
-      2. * std::atan2(std::abs(matrix(1, 0)), std::abs(matrix(0, 0)));
+  const auto lower = std::abs(matrix(1, 0));
+  const auto theta = 2. * std::atan2(lower, std::abs(matrix(0, 0)));
   const auto ang1 = std::arg(matrix(1, 1));
   double ang2 = 0.0;
-  if (std::abs(matrix(1, 0)) > mqt::PARAMETER_COMPARISON_TOLERANCE) {
+  if (lower > mqt::PARAMETER_COMPARISON_TOLERANCE) {
     ang2 = std::arg(matrix(1, 0));
   } else if (std::abs(matrix(0, 1)) > mqt::PARAMETER_COMPARISON_TOLERANCE) {
     ang2 = std::arg(matrix(0, 1));
@@ -410,21 +410,19 @@ static bool isConstantParameter(const RotationParameter& value,
 RotationParameter addRotationParameters(OpBuilder& builder, Location loc,
                                         const RotationParameter& lhs,
                                         const RotationParameter& rhs) {
-  const auto foldedLhs = mqt::foldParameter(lhs);
-  const auto foldedRhs = mqt::foldParameter(rhs);
-  const auto* a = std::get_if<double>(&foldedLhs);
-  const auto* b = std::get_if<double>(&foldedRhs);
-  if (a != nullptr && b != nullptr) {
+  const auto a = mqt::parameterToConstantDouble(lhs);
+  const auto b = mqt::parameterToConstantDouble(rhs);
+  if (a && b) {
     return *a + *b;
   }
-  if (a != nullptr && *a == 0.) {
+  if (a == 0.) {
     return rhs;
   }
-  if (b != nullptr && *b == 0.) {
+  if (b == 0.) {
     return lhs;
   }
-  return (mqt::FloatExpression(builder, loc, foldedLhs) +
-          mqt::FloatExpression(builder, loc, foldedRhs))
+  return (mqt::FloatExpression(builder, loc, a ? RotationParameter{*a} : lhs) +
+          mqt::FloatExpression(builder, loc, b ? RotationParameter{*b} : rhs))
       .getValue();
 }
 
@@ -445,16 +443,15 @@ planEulerAngles(OpBuilder& builder, Location loc,
     if (const auto value = mqt::parameterToConstantDouble(angle)) {
       const double wrapped = mqt::normalizeAngle(*value);
       // Removing a full Pauli turn contributes a minus sign.
-      plan.phase = add(plan.phase, 0.5 * (*value - wrapped));
+      if (wrapped != *value) {
+        plan.phase = add(plan.phase, 0.5 * (*value - wrapped));
+      }
+      if (isNearZeroRotationAngle(wrapped)) {
+        return;
+      }
       normalized = wrapped;
     }
-    if (!isConstantParameter(normalized)) {
-      plan.steps.push_back({
-          .kind = kind,
-          .theta = normalized,
-          .phi = axis,
-      });
-    }
+    plan.steps.push_back({.kind = kind, .theta = normalized, .phi = axis});
   };
   using Kind = SynthesisStep::Kind;
   if (basis.singleQubit == SingleQubitBasis::GPI) {
