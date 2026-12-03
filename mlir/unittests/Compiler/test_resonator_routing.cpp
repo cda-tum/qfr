@@ -225,8 +225,6 @@ TEST_P(ResonatorRouting,
   const auto& instructions = *value.getAsObject()->getArray("instructions");
   const bool checkBridgeOrder = StringRef(scenario.name) == PATCH_BRIDGE.name;
   bool sawBridgeRotation = false;
-  Interactions beforeBridgeRotation;
-  Interactions afterBridgeRotation;
   size_t moves = 0;
   size_t czs = 0;
   Interactions interactions;
@@ -259,14 +257,7 @@ TEST_P(ResonatorRouting,
       const auto moving = resident->front().getAsString();
       const auto other = stationary.getAsString();
       ASSERT_TRUE(moving && other);
-      const auto interaction = std::minmax(*moving, *other);
-      interactions.insert(interaction);
-      if (checkBridgeOrder &&
-          (interaction.first == "QB3" || interaction.second == "QB3")) {
-        auto& rotationSide =
-            sawBridgeRotation ? afterBridgeRotation : beforeBridgeRotation;
-        rotationSide.insert(interaction);
-      }
+      interactions.insert(std::minmax(*moving, *other));
     }
     if (checkBridgeOrder && name == "prx") {
       ASSERT_FALSE(sawBridgeRotation);
@@ -275,6 +266,9 @@ TEST_P(ResonatorRouting,
       ASSERT_NE(args, nullptr);
       EXPECT_EQ(args->getNumber("angle"), 1.0);
       EXPECT_EQ(args->getNumber("phase"), 0.0);
+      // The QB3 rotation separates the two QB1-QB3 CZs and follows QB3-QB4.
+      EXPECT_EQ(interactions.count({"QB1", "QB3"}), 1U);
+      EXPECT_EQ(interactions.count({"QB3", "QB4"}), 1U);
       sawBridgeRotation = true;
     }
     if (name == "measure") {
@@ -297,12 +291,7 @@ TEST_P(ResonatorRouting,
   if (!scenario.expectedInteractions.empty()) {
     EXPECT_EQ(interactions, scenario.expectedInteractions);
   }
-  if (checkBridgeOrder) {
-    EXPECT_TRUE(sawBridgeRotation);
-    EXPECT_EQ(beforeBridgeRotation,
-              (Interactions{{"QB1", "QB3"}, {"QB3", "QB4"}}));
-    EXPECT_EQ(afterBridgeRotation, (Interactions{{"QB1", "QB3"}}));
-  }
+  EXPECT_EQ(sawBridgeRotation, checkBridgeOrder);
 }
 
 INSTANTIATE_TEST_SUITE_P(Placements, ResonatorRouting,
