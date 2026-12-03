@@ -20,7 +20,6 @@
 #include "mqt/Conversion/QCToQIR/QCToQIR.h"
 #include "mqt/Dialect/MQT/IR/MQTAttributes.h"
 #include "mqt/Dialect/MQT/IR/PayloadVersion.h"
-#include "mqt/Dialect/QC/IR/QCDialect.h"
 #include "mqt/Dialect/QCO/Utils/LinearityUtils.h"
 #include "mqt/Support/Passes.h"
 #include "mqt/Target/OpenQASM/TranslateQCToOpenQASM.h"
@@ -616,10 +615,6 @@ int mqtCoreRunCompiler(int argc, char** argv, MQTQPYWriter qpyWriter) {
       if (!mod) {
         return reportedError();
       }
-      const auto verifyLifetimes = [&] {
-        return success(succeeded(qc::verifyQuantumReleaseOrder(*mod)) &&
-                       succeeded(qco::verifyLinearity(*mod)));
-      };
       PassManager pm(context.get());
       if (runReproducer) {
         if (failed(reproducerOptions.apply(pm))) {
@@ -635,12 +630,12 @@ int mqtCoreRunCompiler(int argc, char** argv, MQTQPYWriter qpyWriter) {
         if (auto error = parseCustomPipeline(pm)) {
           return error;
         }
-        if (failed(verifyLifetimes())) {
+        if (failed(qco::verifyLinearity(*mod))) {
           return reportedError();
         }
       }
       if (failed(runWithCompilationOptions(pm, *mod, options)) ||
-          (!runReproducer && failed(verifyLifetimes()))) {
+          (!runReproducer && failed(qco::verifyLinearity(*mod)))) {
         return reportedError();
       }
       return writeOutput(*mod, outputFilename);

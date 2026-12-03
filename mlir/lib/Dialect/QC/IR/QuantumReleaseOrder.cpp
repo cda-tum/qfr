@@ -21,7 +21,6 @@
 #include "mlir/IR/BuiltinTypes.h"
 #include "mlir/IR/Operation.h"
 #include "mlir/IR/Region.h"
-#include "mlir/IR/RegionGraphTraits.h"
 #include "mlir/IR/TypeUtilities.h"
 #include "mlir/IR/Value.h"
 #include "mlir/IR/ValueRange.h"
@@ -33,14 +32,12 @@
 #include "llvm/ADT/ArrayRef.h"
 #include "llvm/ADT/DenseMap.h"
 #include "llvm/ADT/DenseSet.h"
-#include "llvm/ADT/GraphTraits.h"
 #include "llvm/ADT/MapVector.h"
-#include "llvm/ADT/SCCIterator.h"
 #include "llvm/ADT/STLExtras.h"
+#include "llvm/ADT/SmallPtrSet.h"
 #include "llvm/ADT/SmallVector.h"
 
 #include <cstdint>
-#include <iterator>
 
 using namespace mlir;
 
@@ -71,35 +68,28 @@ struct ReferenceBuffer {
   }
 };
 
-struct RegionForwarding {
-  RegionBranchSuccessorMapping successors;
-  RegionBranchInverseSuccessorMapping predecessors;
-};
-
-class ReferenceAliases {
+class ReleaseAnalysis {
 public:
-  explicit ReferenceAliases(Operation* root) : root_(root) {}
+  explicit ReleaseAnalysis(Operation* root) : root_(root) {}
 
   const ReferenceBuffer* getBuffer(Value storage);
   ArrayRef<Value> getStaticReferences(qc::StaticOp reference);
   Value getForwardedSource(Value value);
-  SmallVector<Value, 1> getForwardedSuccessors(OpOperand& operand);
   bool hasUnknownStorage(Value value);
+  bool reaches(Block* from, Block* to, Block* allocation);
 
 private:
-  const RegionForwarding& getRegionForwarding(RegionBranchOpInterface branch);
-  void getForwardedInputs(Value value, SmallVectorImpl<Value>& inputs);
   Value getStorageSource(Value storage);
   Operation* root_;
   DenseMap<Value, ReferenceBuffer> buffers_;
+  DenseMap<Region*, DenseMap<Block*, Block*>> chainTails_;
   DenseMap<Value, Value> forwardedSources_;
-  DenseMap<Operation*, RegionForwarding> regionForwarding_;
   DenseMap<Operation*, DenseMap<uint64_t, SmallVector<Value>>> staticSites_;
 };
 
 } // namespace
 
-ArrayRef<Value> ReferenceAliases::getStaticReferences(qc::StaticOp reference) {
+ArrayRef<Value> ReleaseAnalysis::getStaticReferences(qc::StaticOp reference) {
   auto function = reference->getParentOfType<func::FuncOp>();
   auto* scope = function ? function.getOperation() : root_;
   auto [entry, inserted] = staticSites_.try_emplace(scope);
@@ -131,69 +121,81 @@ static bool isForwarded(Value value) {
          getRegionBranch(value);
 }
 
-const RegionForwarding&
-ReferenceAliases::getRegionForwarding(RegionBranchOpInterface branch) {
-  auto [entry, inserted] = regionForwarding_.try_emplace(branch.getOperation());
-  auto& forwarding = entry->second;
-  if (inserted) {
-    branch.getSuccessorOperandInputMapping(forwarding.successors);
-    for (auto& [operand, inputs] : forwarding.successors) {
-      for (Value input : inputs) {
-        forwarding.predecessors[input].push_back(operand);
-      }
-    }
-  }
-  return forwarding;
-}
-
-SmallVector<Value, 1>
-ReferenceAliases::getForwardedSuccessors(OpOperand& operand) {
+// Follow the operand on its own edge. Different arms can yield different
+// references to the same result.
+static SmallVector<Value, 1> forwardedSuccessors(OpOperand& operand) {
   auto* user = operand.getOwner();
   if (auto branch = dyn_cast<BranchOpInterface>(user)) {
-    if (auto argument =
+    if (auto arg =
             branch.getSuccessorBlockArgument(operand.getOperandNumber())) {
-      return {*argument};
+      return {*arg};
     }
     return {};
   }
   auto branch = dyn_cast<RegionBranchOpInterface>(user);
-  if (!branch && isa<RegionBranchTerminatorOpInterface>(user)) {
+  auto point = RegionBranchPoint::parent();
+  if (auto terminator = dyn_cast<RegionBranchTerminatorOpInterface>(user)) {
     branch = dyn_cast_or_null<RegionBranchOpInterface>(user->getParentOp());
+    point = terminator;
   }
-  if (!branch) {
-    return {};
+  SmallVector<Value, 1> values;
+  if (branch) {
+    SmallVector<RegionSuccessor> successors;
+    branch.getSuccessorRegions(point, successors);
+    for (auto dest : successors) {
+      auto operands = branch.getSuccessorOperands(point, dest);
+      if (!operands.empty()) {
+        auto offset =
+            operand.getOperandNumber() - operands.getBeginOperandIndex();
+        if (offset < operands.size()) {
+          values.push_back(branch.getSuccessorInputs(dest)[offset]);
+        }
+      }
+    }
   }
-  const auto& successors = getRegionForwarding(branch).successors;
-  auto it = successors.find(&operand);
-  return it == successors.end()
-             ? SmallVector<Value, 1>{}
-             : SmallVector<Value, 1>(it->second.begin(), it->second.end());
+  return values;
 }
 
-void ReferenceAliases::getForwardedInputs(Value value,
-                                          SmallVectorImpl<Value>& inputs) {
+static void getForwardedInputs(Value value, SmallVectorImpl<Value>& inputs) {
   inputs.clear();
-  if (auto argument = dyn_cast<BlockArgument>(value); isCFGArgument(argument)) {
-    for (auto& edge : argument.getOwner()->getUses()) {
+  auto arg = dyn_cast<BlockArgument>(value);
+  if (isCFGArgument(arg)) {
+    for (auto& edge : arg.getOwner()->getUses()) {
       auto branch = dyn_cast<BranchOpInterface>(edge.getOwner());
-      inputs.push_back(
-          branch ? branch.getSuccessorOperands(
-                       edge.getOperandNumber())[argument.getArgNumber()]
-                 : Value{});
+      inputs.push_back(branch ? branch.getSuccessorOperands(
+                                    edge.getOperandNumber())[arg.getArgNumber()]
+                              : Value{});
     }
     return;
   }
-  const auto& predecessors =
-      getRegionForwarding(getRegionBranch(value)).predecessors;
-  if (auto it = predecessors.find(value); it != predecessors.end()) {
-    for (auto* operand : it->second) {
-      inputs.push_back(operand->get());
-    }
+  auto branch = getRegionBranch(value);
+  auto dest = arg ? RegionSuccessor(arg.getParentRegion())
+                  : RegionSuccessor(branch.getOperation());
+  auto forwarded = branch.getSuccessorInputs(dest);
+  if (forwarded.empty()) {
+    return;
   }
+  // SCF forwards a contiguous slice. The induction variable of scf.for
+  // precedes its carried inputs. Other operations may select arbitrary inputs.
+  auto number = [](Value input) {
+    if (auto result = dyn_cast<OpResult>(input)) {
+      return result.getResultNumber();
+    }
+    return cast<BlockArgument>(input).getArgNumber();
+  };
+  auto index = number(value) - number(forwarded.front());
+  if (index >= forwarded.size() || forwarded[index] != value) {
+    auto found = llvm::find(forwarded, value);
+    if (found == forwarded.end()) {
+      return;
+    }
+    index = static_cast<unsigned>(found - forwarded.begin());
+  }
+  branch.getPredecessorValues(dest, static_cast<int>(index), inputs);
 }
 
 // Trace control-flow results and block arguments to a single SSA source.
-Value ReferenceAliases::getForwardedSource(Value value) {
+Value ReleaseAnalysis::getForwardedSource(Value value) {
   auto [entry, inserted] = forwardedSources_.try_emplace(value);
   if (!inserted) {
     return entry->second;
@@ -235,14 +237,14 @@ static bool isQuantumReference(Type type) {
   return isa<qc::QubitType>(getElementTypeOrSelf(type));
 }
 
-bool ReferenceAliases::hasUnknownStorage(Value value) {
+bool ReleaseAnalysis::hasUnknownStorage(Value value) {
   auto source = getStorageSource(value);
   auto* definition = source ? source.getDefiningOp() : nullptr;
   return !source || (definition != nullptr &&
                      !isa<memref::AllocOp, memref::AllocaOp>(definition));
 }
 
-Value ReferenceAliases::getStorageSource(Value storage) {
+Value ReleaseAnalysis::getStorageSource(Value storage) {
   if (!isForwarded(storage)) {
     return storage;
   }
@@ -250,7 +252,7 @@ Value ReferenceAliases::getStorageSource(Value storage) {
   return source && source.getType() == storage.getType() ? source : Value{};
 }
 
-const ReferenceBuffer* ReferenceAliases::getBuffer(Value storage) {
+const ReferenceBuffer* ReleaseAnalysis::getBuffer(Value storage) {
   storage = getStorageSource(storage);
   if (!storage) {
     return nullptr;
@@ -313,7 +315,7 @@ const ReferenceBuffer* ReferenceAliases::getBuffer(Value storage) {
         }
       } else if (user->getNumRegions() != 0 ||
                  user->hasTrait<OpTrait::IsTerminator>()) {
-        for (auto successor : getForwardedSuccessors(use)) {
+        for (auto successor : forwardedSuccessors(use)) {
           if (getStorageSource(successor) != storage) {
             buffer.ambiguousForwarding = true;
           } else if (visited.insert(successor).second) {
@@ -361,120 +363,58 @@ static Value getQuantumViewSource(Operation* operation) {
   return {};
 }
 
-// A backedge through the allocation starts a fresh lifetime.
-static DenseSet<Block*> reachableAfterRelease(Block* release,
-                                              Block* allocation) {
-  DenseSet<Block*> reached;
-  SmallVector<Block*> pending(release->getSuccessors());
-  while (!pending.empty()) {
-    auto* block = pending.pop_back_val();
-    if (block != allocation && reached.insert(block).second) {
-      llvm::append_range(pending, block->getSuccessors());
-    }
+static Block* chainSuccessor(Block* block) {
+  if (!block->mightHaveTerminator() || block->getNumSuccessors() != 1) {
+    return nullptr;
   }
-  return reached;
+  auto* next = block->getSuccessor(0);
+  return next->getSinglePredecessor() == block ? next : nullptr;
 }
 
-namespace {
-
-// Visiting siblings in the opposite order can distinguish separate CFG arms
-// that both reach a common exit.
-struct ReverseSuccessors : llvm::GraphTraits<Region*> {
-  using ChildIteratorType = std::reverse_iterator<Block::succ_iterator>;
-
-  static ChildIteratorType child_begin(Block* block) {
-    return ChildIteratorType(block->succ_end());
+// Paths out of a straight-line chain, including backedges to its head, go
+// through its tail. Skip that segment unless it may contain the allocation
+// that starts a fresh lifetime or the target of the search.
+bool ReleaseAnalysis::reaches(Block* from, Block* to, Block* allocation) {
+  if (to == allocation || to->hasNoPredecessors() ||
+      !from->mightHaveTerminator() || from->getNumSuccessors() == 0) {
+    return false;
   }
-  static ChildIteratorType child_end(Block* block) {
-    return ChildIteratorType(block->succ_begin());
-  }
-};
-
-class ReleaseReachability {
-public:
-  explicit ReleaseReachability(Region* region) : region_(region) {
-    // Successor components come first. Unreachable blocks have no rank.
-    unsigned rank = 0;
-    for (auto scc = llvm::scc_begin(region); !scc.isAtEnd(); ++scc) {
-      Component component{.rank = ++rank, .cyclic = scc.hasCycle()};
-      for (auto* block : *scc) {
-        components_.try_emplace(block, component);
-      }
-    }
-  }
-
-  [[nodiscard]] bool reaches(Block* release, Block* allocation, Block* target) {
-    auto from = components_.lookup(release);
-    auto to = components_.lookup(target);
-    if (from.rank != 0) {
-      if (to.rank == 0 || from.rank < to.rank) {
-        return false;
-      }
-      if (from.rank == to.rank) {
-        if (!from.cyclic || components_.lookup(allocation).rank != from.rank) {
-          return from.cyclic;
+  if (chainSuccessor(from) != nullptr) {
+    auto [entry, inserted] = chainTails_.try_emplace(from->getParent());
+    auto& tails = entry->second;
+    if (inserted) {
+      for (auto& end : *from->getParent()) {
+        if (chainSuccessor(&end) != nullptr) {
+          continue;
         }
-      } else {
-        // A second order pays off when different releases need exact searches.
-        if (release_ != nullptr && release_ != release &&
-            from.reverseRank == 0) {
-          indexReverseOrder();
-          from = components_.lookup(release);
-          to = components_.lookup(target);
-        }
-        if (from.reverseRank < to.reverseRank) {
-          return false;
-        }
+        auto* member = &end;
+        do {
+          tails.try_emplace(member, &end);
+          auto* prev = member->getSinglePredecessor();
+          member = prev != nullptr && chainSuccessor(prev) == member ? prev
+                                                                     : nullptr;
+        } while (member != nullptr);
       }
     }
-    // Keep only the most recent search per region to bound retained space.
-    if (release_ != release || allocation_ != allocation) {
-      release_ = release;
-      allocation_ = allocation;
-      reached_ = reachableAfterRelease(release, allocation);
-    }
-    return reached_.contains(target);
-  }
-
-private:
-  void indexReverseOrder() {
-    unsigned rank = 0;
-    for (auto scc =
-             llvm::scc_iterator<Region*, ReverseSuccessors>::begin(region_);
-         !scc.isAtEnd(); ++scc) {
-      ++rank;
-      for (auto* block : *scc) {
-        components_.find(block)->second.reverseRank = rank;
-      }
+    if (auto* tail = tails.lookup(from);
+        tail != nullptr && (from == to || tail != tails.lookup(to)) &&
+        tail != tails.lookup(allocation)) {
+      from = tail;
     }
   }
+  return from->isReachable(to, {allocation});
+}
 
-  struct Component {
-    unsigned rank = 0;
-    unsigned reverseRank = 0;
-    bool cyclic = false;
-  };
-  Region* region_;
-  DenseMap<Block*, Component> components_;
-  Block* release_ = nullptr;
-  Block* allocation_ = nullptr;
-  DenseSet<Block*> reached_;
-};
-
-} // namespace
-
-static LogicalResult
-verifyQuantumRelease(Operation* operation, Value reference,
-                     ReferenceAliases& aliases,
-                     DenseMap<Region*, ReleaseReachability>& reachable) {
+static LogicalResult verifyQuantumRelease(Operation* operation, Value reference,
+                                          ReleaseAnalysis& analysis) {
   auto owner = reference;
-  DenseSet<Value> ownerPath;
+  llvm::SmallDenseSet<Value, 4> ownerPath;
   for (;;) {
     if (!ownerPath.insert(owner).second) {
       return operation->emitOpError("cannot trace cyclic quantum references");
     }
     if (isForwarded(owner)) {
-      owner = aliases.getForwardedSource(owner);
+      owner = analysis.getForwardedSource(owner);
       if (!owner) {
         return operation->emitOpError(
             "cannot determine ownership of the released reference across a "
@@ -484,31 +424,38 @@ verifyQuantumRelease(Operation* operation, Value reference,
     }
     auto* definition = owner.getDefiningOp();
     if (auto load = dyn_cast_or_null<memref::LoadOp>(definition)) {
-      owner = load.getMemref();
-      if (aliases.hasUnknownStorage(owner)) {
-        return operation->emitOpError("cannot determine ownership through a "
-                                      "merged quantum reference buffer");
-      }
-      if (const auto* buffer = aliases.getBuffer(owner)) {
+      auto storage = load.getMemref();
+      if (const auto* buffer = analysis.getBuffer(storage)) {
         if (const auto* slot = buffer->getSlot(load.getIndices())) {
           auto initializer = slot->initializer;
           owner = initializer.getValue();
+          continue;
         }
-      }
-    } else if (auto source = getQuantumViewSource(definition)) {
-      owner = source;
-    } else {
-      auto call = dyn_cast_or_null<func::CallOp>(definition);
-      if (definition != nullptr &&
-          !isa<qc::AllocOp, qc::StaticOp, memref::AllocOp, memref::AllocaOp>(
-              definition) &&
-          (!call || llvm::any_of(call.getOperandTypes(), isQuantumReference))) {
         return operation->emitOpError(
-                   "cannot determine ownership of the released reference from ")
-               << definition->getName();
+            "cannot identify the owner of the released buffer slot");
       }
-      break;
+      return operation->emitOpError(
+          "cannot deallocate a register element independently");
     }
+    if (auto source = getQuantumViewSource(definition)) {
+      owner = source;
+      continue;
+    }
+    auto call = dyn_cast_or_null<func::CallOp>(definition);
+    if (definition != nullptr &&
+        !isa<qc::AllocOp, qc::StaticOp, memref::AllocOp, memref::AllocaOp>(
+            definition) &&
+        (!call || llvm::any_of(call.getOperandTypes(), isQuantumReference))) {
+      return operation->emitOpError(
+                 "cannot determine ownership of the released reference from ")
+             << definition->getName();
+    }
+    break;
+  }
+  if (isa<memref::DeallocOp>(operation) &&
+      owner.getDefiningOp<memref::AllocaOp>()) {
+    return operation->emitOpError(
+        "cannot deallocate a stack-allocated reference buffer");
   }
   if (auto argument = dyn_cast<BlockArgument>(owner);
       argument && isa<func::FuncOp>(argument.getOwner()->getParentOp()) &&
@@ -534,84 +481,61 @@ verifyQuantumRelease(Operation* operation, Value reference,
       return true;
     }
     // Only paths starting with this incoming alias can affect its lifetime.
-    return release->getBlock() != reset && block->mightHaveTerminator() &&
-           block->getNumSuccessors() != 0 &&
-           reachable.try_emplace(region, region)
-               .first->second.reaches(block, reset, release->getBlock());
+    return analysis.reaches(block, release->getBlock(), reset);
   };
   const auto checkUse = [&](Operation* user) -> LogicalResult {
-    if (user != operation && insideMutuallyExclusiveRegions(user, operation)) {
-      return success();
-    }
-    for (auto* release = operation; release->getParentRegion() != nullptr;
-         release = release->getParentOp()) {
-      auto* region = release->getParentRegion();
-      auto* ancestor = region->findAncestorOpInRegion(*user);
+    auto* release = operation;
+    auto* ancestor = user;
+    if (user->getBlock() != release->getBlock() &&
+        user->getParentRegion() != release->getParentRegion()) {
+      if (insideMutuallyExclusiveRegions(user, release)) {
+        return success();
+      }
+      for (; release->getParentRegion() != nullptr;
+           release = release->getParentOp()) {
+        ancestor = release->getParentRegion()->findAncestorOpInRegion(*user);
+        if (ancestor != nullptr) {
+          break;
+        }
+      }
       if (ancestor == nullptr) {
-        continue;
+        return success();
       }
-      auto* block = release->getBlock();
-      auto* target = ancestor->getBlock();
-      bool follows = block == target && release != ancestor &&
-                     release->isBeforeInBlock(ancestor);
-      if (!follows && target != reset && !target->hasNoPredecessors() &&
-          block->mightHaveTerminator() && block->getNumSuccessors() != 0) {
-        auto& search = reachable.try_emplace(region, region).first->second;
-        follows = search.reaches(block, reset, target);
-      }
-      if (follows) {
-        return user->emitOpError("quantum reference used after deallocation");
-      }
-      break;
+    }
+    auto* block = release->getBlock();
+    auto* target = ancestor->getBlock();
+    if ((block == target && release != ancestor &&
+         release->isBeforeInBlock(ancestor)) ||
+        analysis.reaches(block, target, reset)) {
+      return user->emitOpError("quantum reference used after deallocation");
     }
     return success();
   };
-  DenseSet<Value> checkedBuffers;
-  DenseSet<Value> checkedStaticSites;
-  SmallVector<Value> references{reference};
-  DenseSet<Value> visited;
+  llvm::SmallDenseSet<Value, 4> checkedBuffers;
+  SmallVector<Value> references{owner};
+  if (auto site = owner.getDefiningOp<qc::StaticOp>()) {
+    llvm::append_range(references, analysis.getStaticReferences(site));
+  }
+  llvm::SmallDenseSet<Value, 8> visited;
   while (!references.empty()) {
     auto current = references.pop_back_val();
     if (!visited.insert(current).second) {
       continue;
-    }
-    if (auto source = getQuantumViewSource(current.getDefiningOp())) {
-      references.push_back(source);
-    }
-    if (auto load = current.getDefiningOp<memref::LoadOp>()) {
-      if (failed(checkUse(load))) {
-        return failure();
-      }
-      auto storage = load.getMemref();
-      if (const auto* buffer = aliases.getBuffer(storage)) {
-        if (const auto* slot = buffer->getSlot(load.getIndices())) {
-          auto initializer = slot->initializer;
-          references.push_back(initializer.getValue());
-        }
-      }
-    }
-    if (auto ref = current.getDefiningOp<qc::StaticOp>()) {
-      auto sites = aliases.getStaticReferences(ref);
-      if (checkedStaticSites.insert(sites.front()).second) {
-        llvm::append_range(references, sites);
-      }
-    }
-    if (isForwarded(current)) {
-      if (auto source = aliases.getForwardedSource(current)) {
-        references.push_back(source);
-      }
     }
     for (auto& use : current.getUses()) {
       auto* user = use.getOwner();
       if (failed(checkUse(user))) {
         return failure();
       }
+      if (isa<qc::UnitaryOpInterface>(user)) {
+        continue;
+      }
       if (user->getNumRegions() != 0 ||
           user->hasTrait<OpTrait::IsTerminator>()) {
-        for (auto successor : aliases.getForwardedSuccessors(use)) {
+        for (auto successor : forwardedSuccessors(use)) {
           if (auto argument = dyn_cast<BlockArgument>(successor);
               isCFGArgument(argument)) {
-            if (aliases.getForwardedSource(argument) ||
+            if (analysis.getForwardedSource(argument) ||
                 mayEnterBeforeRelease(argument)) {
               references.push_back(argument);
             }
@@ -623,11 +547,11 @@ verifyQuantumRelease(Operation* operation, Value reference,
       if (auto store = dyn_cast<memref::StoreOp>(user);
           store && store.getValue() == current) {
         auto storage = store.getMemref();
-        if (aliases.hasUnknownStorage(storage)) {
+        if (analysis.hasUnknownStorage(storage)) {
           return operation->emitOpError("cannot verify a release through a "
                                         "merged quantum reference buffer");
         }
-        if (const auto* buffer = aliases.getBuffer(storage)) {
+        if (const auto* buffer = analysis.getBuffer(storage)) {
           if (const auto* slot = buffer->getSlot(store.getIndices());
               slot != nullptr && slot->initializer == store) {
             if (buffer->ambiguousForwarding) {
@@ -647,11 +571,12 @@ verifyQuantumRelease(Operation* operation, Value reference,
       // A register release affects its elements. An element release does not
       // affect other slots, so the slot traversal never enqueues its buffer.
       // An opaque producer may forward a reference supplied to it.
-      for (Value result : user->getResults()) {
-        if ((!isa<RegionBranchOpInterface>(user) &&
-             isQuantumReference(result.getType())) ||
-            isa<UnrealizedConversionCastOp>(user)) {
-          references.push_back(result);
+      if (!isa<RegionBranchOpInterface>(user)) {
+        for (auto result : user->getResults()) {
+          if (isQuantumReference(result.getType()) ||
+              isa<UnrealizedConversionCastOp>(user)) {
+            references.push_back(result);
+          }
         }
       }
     }
@@ -671,12 +596,11 @@ bool mlir::qc::hasLocalRelease(Operation* allocation) {
 }
 
 LogicalResult mlir::qc::verifyQuantumReleaseOrder(Operation* root) {
-  ReferenceAliases aliases(root);
-  DenseMap<Region*, ReleaseReachability> reachable;
+  ReleaseAnalysis analysis(root);
   auto result = root->walk([&](Operation* operation) {
     auto reference = getReleasedQuantumReference(operation);
-    return reference && failed(verifyQuantumRelease(operation, reference,
-                                                    aliases, reachable))
+    return reference &&
+                   failed(verifyQuantumRelease(operation, reference, analysis))
                ? WalkResult::interrupt()
                : WalkResult::advance();
   });

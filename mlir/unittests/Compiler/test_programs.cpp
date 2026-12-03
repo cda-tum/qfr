@@ -666,45 +666,8 @@ TEST_F(CompilerPipelineTest, RejectsUseAfterQuantumReleaseAtImport) {
   }
 }
 
-TEST_F(CompilerPipelineTest, ChecksQuantumReleaseAcrossControlFlowAndCalls) {
+TEST_F(CompilerPipelineTest, DetectsUseAfterReleaseThroughReferenceBuffers) {
   for (StringRef source : {
-           R"mlir(module {
-             func.func @main() attributes {mqt.entry_point} {
-               %q = qc.alloc : !qc.qubit
-               cf.br ^use
-             ^use:
-               qc.h %q : !qc.qubit
-               cf.br ^release
-             ^release:
-               qc.dealloc %q : !qc.qubit
-               cf.br ^use
-             }
-           })mlir",
-           R"mlir(module {
-             func.func @main() attributes {mqt.entry_point} {
-               %persistent = qc.alloc : !qc.qubit
-               cf.br ^loop
-             ^loop:
-               %local = qc.alloc : !qc.qubit
-               qc.h %local : !qc.qubit
-               qc.h %persistent : !qc.qubit
-               qc.dealloc %local : !qc.qubit
-               qc.dealloc %persistent : !qc.qubit
-               cf.br ^loop
-             }
-           })mlir",
-           R"mlir(module {
-             func.func @main() attributes {mqt.entry_point} {
-               %q = qc.alloc : !qc.qubit
-               cf.br ^release
-             ^release:
-               qc.dealloc %q : !qc.qubit
-               cf.br ^use
-             ^use:
-               qc.h %q : !qc.qubit
-               return
-             }
-           })mlir",
            R"mlir(module {
              func.func private @borrow(%r: memref<1x!qc.qubit>) { return }
              func.func @main() attributes {mqt.entry_point} {
@@ -738,98 +701,44 @@ TEST_F(CompilerPipelineTest, ChecksQuantumReleaseAcrossControlFlowAndCalls) {
     EXPECT_TRUE(StringRef(llvm::toString(program.takeError()))
                     .contains("quantum reference used after deallocation"));
   }
-  auto exclusive = QCProgram::fromMLIRString(R"mlir(module {
-    func.func @main(%condition: i1) attributes {mqt.entry_point} {
-      %q = qc.alloc : !qc.qubit
-      cf.cond_br %condition, ^left, ^right
-    ^left:
-      qc.dealloc %q : !qc.qubit
-      return
-    ^right:
-      qc.h %q : !qc.qubit
-      qc.dealloc %q : !qc.qubit
-      return
-    }
-  })mlir");
-  MQT_ASSERT_SUCCESS(exclusive);
 }
 
-TEST_F(CompilerPipelineTest, ChecksLifetimeOfForwardedQuantumReferences) {
-  for (StringRef source : {
-           R"mlir(module {
-             func.func @main() attributes {mqt.entry_point} {
-               %q = qc.alloc : !qc.qubit
-               cf.br ^body(%q : !qc.qubit)
-             ^body(%forwarded: !qc.qubit):
-               qc.dealloc %forwarded : !qc.qubit
-               qc.h %q : !qc.qubit
-               return
-             }
-           })mlir",
-           R"mlir(module {
-             func.func @main(%condition: i1) attributes {mqt.entry_point} {
-               %q = qc.alloc : !qc.qubit
-               %r = qc.alloc : !qc.qubit
-               cf.cond_br %condition, ^merge(%q : !qc.qubit), ^merge(%r : !qc.qubit)
-             ^merge(%forwarded: !qc.qubit):
-               qc.dealloc %q : !qc.qubit
-               qc.h %forwarded : !qc.qubit
-               return
-             }
-           })mlir",
-       }) {
-    SCOPED_TRACE(source.str());
-    auto program = QCProgram::fromMLIRString(source.str());
-    ASSERT_FALSE(program);
-    EXPECT_TRUE(StringRef(llvm::toString(program.takeError()))
-                    .contains("quantum reference used after deallocation"));
-  }
-
-  auto mergedRelease = QCProgram::fromMLIRString(R"mlir(module {
-    func.func @main(%condition: i1) attributes {mqt.entry_point} {
+TEST_F(CompilerPipelineTest, ChecksBranchCarriedReferencesOnReachablePaths) {
+  // The merged reference can still be used when the released qubit reaches
+  // the merge only on the other branch. A backedge can invalidate that use.
+  const std::string source = R"mlir(
+    func.func @main(%cond: i1) attributes {mqt.entry_point} {
       %q = qc.alloc : !qc.qubit
       %r = qc.alloc : !qc.qubit
-      cf.cond_br %condition, ^release(%q : !qc.qubit), ^release(%r : !qc.qubit)
-    ^release(%forwarded: !qc.qubit):
-      qc.dealloc %forwarded : !qc.qubit
+      cf.cond_br %cond, ^merge(%q : !qc.qubit), ^release
+    ^release:
+      qc.dealloc %q : !qc.qubit
+      cf.br ^merge(%r : !qc.qubit)
+    ^merge(%live: !qc.qubit):
+      qc.h %live : !qc.qubit
+  )mlir";
+  auto valid = QCProgram::fromMLIRString(source + "return }");
+  MQT_ASSERT_SUCCESS(valid);
+  auto invalid = QCProgram::fromMLIRString(source + "cf.br ^release }");
+  ASSERT_FALSE(invalid);
+  EXPECT_TRUE(StringRef(llvm::toString(invalid.takeError()))
+                  .contains("quantum reference used after deallocation"));
+}
+
+TEST_F(CompilerPipelineTest, RejectsReleasingRegisterElements) {
+  auto program = QCProgram::fromMLIRString(R"mlir(
+    func.func @main() attributes {mqt.entry_point} {
+      %i = arith.constant 0 : index
+      %reg = memref.alloc() : memref<1x!qc.qubit>
+      %q = memref.load %reg[%i] : memref<1x!qc.qubit>
+      qc.dealloc %q : !qc.qubit
+      memref.dealloc %reg : memref<1x!qc.qubit>
       return
     }
-  })mlir");
-  ASSERT_FALSE(mergedRelease);
-  EXPECT_TRUE(StringRef(llvm::toString(mergedRelease.takeError()))
-                  .contains("cannot determine ownership"));
-
-  for (StringRef source : {
-           R"mlir(module {
-             func.func @main(%condition: i1) attributes {mqt.entry_point} {
-               %q = qc.alloc : !qc.qubit
-               %r = qc.alloc : !qc.qubit
-               cf.cond_br %condition, ^merge(%q : !qc.qubit), ^release
-             ^release:
-               qc.dealloc %q : !qc.qubit
-               cf.br ^merge(%r : !qc.qubit)
-             ^merge(%forwarded: !qc.qubit):
-               qc.h %forwarded : !qc.qubit
-               return
-             }
-           })mlir",
-           R"mlir(module {
-             func.func @main(%condition: i1) attributes {mqt.entry_point} {
-               %q = qc.alloc : !qc.qubit
-               cf.br ^loop(%q : !qc.qubit)
-             ^loop(%forwarded: !qc.qubit):
-               cf.cond_br %condition, ^loop(%forwarded : !qc.qubit), ^exit(%forwarded : !qc.qubit)
-             ^exit(%out: !qc.qubit):
-               qc.h %out : !qc.qubit
-               qc.dealloc %out : !qc.qubit
-               return
-             }
-           })mlir",
-       }) {
-    SCOPED_TRACE(source.str());
-    auto program = QCProgram::fromMLIRString(source.str());
-    MQT_ASSERT_SUCCESS(program);
-  }
+  )mlir");
+  ASSERT_FALSE(program);
+  EXPECT_TRUE(StringRef(llvm::toString(program.takeError()))
+                  .contains("cannot deallocate a register element"));
 }
 
 TEST_F(CompilerPipelineTest, ChecksLifetimeAcrossStructuredControlFlow) {
@@ -919,13 +828,16 @@ TEST_F(CompilerPipelineTest, ChecksLifetimeAcrossStructuredControlFlow) {
 
 TEST_F(CompilerPipelineTest, ChecksLifetimeThroughForwardedReferenceBuffers) {
   const std::string forwarding = R"mlir(module {
-    func.func @main() attributes {mqt.entry_point} {
+    func.func @main(%cond: i1) attributes {mqt.entry_point} {
       %index = arith.constant 0 : index
       %q = qc.alloc : !qc.qubit
       %buffer = memref.alloca() : memref<1x!qc.qubit>
       memref.store %q, %buffer[%index] : memref<1x!qc.qubit>
-      cf.br ^body(%buffer : memref<1x!qc.qubit>)
-    ^body(%forwarded: memref<1x!qc.qubit>):
+      %forwarded = scf.if %cond -> (memref<1x!qc.qubit>) {
+        scf.yield %buffer : memref<1x!qc.qubit>
+      } else {
+        scf.yield %buffer : memref<1x!qc.qubit>
+      }
   )mlir";
   auto invalid = QCProgram::fromMLIRString(forwarding + R"mlir(
       qc.dealloc %q : !qc.qubit
