@@ -10,9 +10,8 @@
 
 from __future__ import annotations
 
-__lazy_modules__ = {"mqt.core._version", "mqt.core._warnings"}
+__lazy_modules__ = {"mqt.core._warnings"}
 
-from mqt.core._version import __version__, version_info
 from mqt.core._warnings import UntestedVersionWarning
 
-__all__ = ["UntestedVersionWarning", "__version__", "version_info"]
+__all__ = ["UntestedVersionWarning"]

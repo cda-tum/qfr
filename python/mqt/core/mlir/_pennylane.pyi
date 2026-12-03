@@ -31,6 +31,7 @@ class Context(_ExecutionContext):
         custom5: str | bool | float | bytes | None = None,
         program_format: mqt.core.qdmi.ProgramFormat | None = None,
         options: mqt.core.mlir.CompilationOptions | None = None,
+        seed: int | None = None,
     ) -> None:
         """Create a context for native compilation and submission.
 
@@ -43,9 +44,13 @@ class Context(_ExecutionContext):
             custom5: Fifth provider-specific job parameter.
             program_format: Preferred program format, or automatic selection.
             options: Compiler controls for each recorded program, or the defaults.
+            seed: Optional base seed for the device stream.
 
         Byte parameters are copied so later submissions do not borrow Python storage.
         """
+
+    def reserve_seeds(self, count: int) -> int | None:
+        """Reserve seeds for a batch of prepared programs."""
 
     @property
     def id(self) -> int:

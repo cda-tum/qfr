@@ -49,6 +49,8 @@ using CustomJobParameter =
 struct JobParameters {
   /// The number of shots, or the device default if empty.
   std::optional<size_t> shots;
+  /// Base seed for reproducible simulator execution.
+  std::optional<uint32_t> seed;
   /// The values of the custom job parameters `CUSTOM1` to `CUSTOM5`.
   std::array<std::optional<CustomJobParameter>, 5> custom{};
 };

@@ -125,9 +125,8 @@ TEST(CatalystQDMI, ValidatesProviderResultsAndRetainsBinaryParameters) {
   };
   auto context = [&] {
     JobParameters parameters;
-    parameters[0] = 42;
     parameters[4] = expected;
-    return Context::create(device, std::move(parameters));
+    return Context::create(device, std::move(parameters), std::nullopt, {}, 42);
   }();
   QDMIDevice recorder(context);
   const auto wires = recorder.AllocateQubits(3);
@@ -258,9 +257,8 @@ TEST(CatalystQDMI, AggregateReadoutKeepsCountsAndSamplesFromOneJob) {
 
 TEST(CatalystQDMI, MatrixGatesShareCorrelatedTerminalReadouts) {
   constexpr size_t shots = 512;
-  JobParameters parameters;
-  parameters[0] = 42;
-  QDMIDevice runtime(Context::create(openThreeQubitDdsimDevice(), parameters));
+  QDMIDevice runtime(
+      Context::create(openThreeQubitDdsimDevice(), {}, std::nullopt, {}, 42));
   const auto wires = runtime.AllocateQubits(3);
   runtime.SetDeviceShots(shots);
   // H, S-dagger, and RX(pi/6) give P(q0 = 1) = 3/4.

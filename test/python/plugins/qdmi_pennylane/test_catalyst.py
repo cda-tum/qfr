@@ -78,6 +78,22 @@ def test_correlated_readout_and_wire_order(decomposition_options: dict[str, bool
     assert variance == pytest.approx(1 - (1 - 2 * ones / 100) ** 2)
 
 
+def test_qjit_seed_replays_without_consuming_device_stream(decomposition_options: dict[str, bool]) -> None:
+    """A compiled invocation owns its stream when Catalyst supplies the PRNG."""
+    import pennylane as qp
+
+    def circuit() -> SampleMP:
+        qp.Hadamard(0)
+        return qp.sample(wires=0)
+
+    device = qp.device("mqt.ddsim.default", wires=1, seed=0)
+    node = qp.QNode(circuit, device, shots=64)
+    compiled = qp.qjit(node, seed=0, **decomposition_options)
+    np.testing.assert_array_equal(compiled(), compiled())
+    reference = qp.QNode(circuit, qp.device("mqt.ddsim.default", wires=1, seed=0), shots=64)
+    np.testing.assert_array_equal(node(), reference())
+
+
 @pytest.mark.parametrize("capture", [None, False, True])
 def test_runtime_gate_sets_match_reference(recwarn: pytest.WarningsRecorder, *, capture: bool | None) -> None:
     """Eager native gates and compiled decompositions have the same action."""

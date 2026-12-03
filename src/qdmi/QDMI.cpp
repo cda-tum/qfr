@@ -1049,6 +1049,15 @@ Expected<Job> Device::createJob(const JobParameters& parameters) const {
       }
     }
   }
+  if (parameters.seed) {
+    if (auto error =
+            qdmi::checkError(api().job_set_parameter(
+                                 jobWrapper, QDMI_JOB_PARAMETER_SEED,
+                                 sizeof(*parameters.seed), &*parameters.seed),
+                             "Setting simulator seed")) {
+      return error;
+    }
+  }
   // Devices check program support against the configured shot count.
   if (const auto& shots = parameters.shots) {
     const auto result = api().job_set_parameter(
@@ -1106,6 +1115,29 @@ Expected<bool> Device::supportsJob(const QDMI_Program_Format format,
     return false;
   }
   if (auto error = qdmi::checkError(result, "Checking program support")) {
+    return error;
+  }
+  return true;
+}
+
+Expected<bool> Device::supportsSeed() const {
+  QDMI_Job job = nullptr;
+  auto result = api().device_create_job(device_, &job);
+  if (result == QDMI_SUCCESS) {
+    const Job probe{job, session_};
+    result =
+        api().job_set_parameter(probe, QDMI_JOB_PARAMETER_SEED, 0, nullptr);
+    // Drivers and devices built before QDMI 1.4.1 may reject the seed enum.
+    if (result == QDMI_ERROR_INVALIDARGUMENT) {
+      return false;
+    }
+  }
+  if (result == QDMI_ERROR_NOTSUPPORTED ||
+      result == QDMI_ERROR_PERMISSIONDENIED) {
+    return false;
+  }
+  if (auto error =
+          qdmi::checkError(result, "Checking simulator seed support")) {
     return error;
   }
   return true;
@@ -1254,6 +1286,17 @@ Expected<size_t> Job::getNumShots() const {
     return error;
   }
   return numShots;
+}
+
+Expected<uint32_t> Job::getSeed() const {
+  uint32_t seed = 0;
+  if (auto error = qdmi::checkError(
+          api().job_query_property(job_.get(), QDMI_JOB_PROPERTY_SEED,
+                                   sizeof(seed), &seed, nullptr),
+          "Querying simulator seed")) {
+    return error;
+  }
+  return seed;
 }
 
 Expected<size_t> Job::getNumPrograms() const {

@@ -59,6 +59,11 @@ class MockQDMIDevice:
     """
 
     @staticmethod
+    def supports_seed() -> bool:
+        """Return whether the mock device supports a simulator seed."""
+        return False
+
+    @staticmethod
     def query_custom_property(*_args: object) -> None:
         """No optional device metadata is advertised."""
         return
