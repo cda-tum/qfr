@@ -65,6 +65,7 @@
 #include "mlir/IR/Types.h"
 #include "mlir/IR/Value.h"
 #include "mlir/IR/ValueRange.h"
+#include "mlir/Interfaces/ControlFlowInterfaces.h"
 #include "mlir/Interfaces/SideEffectInterfaces.h"
 #include "mlir/Pass/PassManager.h"
 #include "mlir/Support/LLVM.h"
@@ -925,6 +926,10 @@ LogicalResult prepareClassicalResults(Operation* moduleOp, LoweringState& state,
                                       bool allowComputedOutputs) {
   auto funcOp = mqt::getEntryPoint(cast<ModuleOp>(moduleOp));
   bool hasInvalidMemory = false;
+  const auto isQubitRegister = [](Type type) {
+    auto memref = dyn_cast<MemRefType>(type);
+    return memref && isa<QubitType>(memref.getElementType());
+  };
   moduleOp->walk([&](Operation* operation) {
     operation->removeAttr(qir::QIR_NATIVE_NAME_ATTR);
     if (isa<cbit::AllocOp, MeasureOp>(operation) &&
@@ -933,18 +938,36 @@ LogicalResult prepareClassicalResults(Operation* moduleOp, LoweringState& state,
                            "allocations in the entry function");
       hasInvalidMemory = true;
     }
-    if (!isa<func::CallOp, func::CallIndirectOp>(operation)) {
-      return;
-    }
-    const auto isQubitRegister = [](Type type) {
-      auto memref = dyn_cast<MemRefType>(type);
-      return memref && isa<QubitType>(memref.getElementType());
-    };
-    if (llvm::any_of(operation->getOperandTypes(), isQubitRegister) ||
-        llvm::any_of(operation->getResultTypes(), isQubitRegister)) {
-      operation->emitError("QIR conversion requires quantum-register calls to "
-                           "be inlined; compile the program before export");
+
+    // Quantum registers lower to pointers. Passing one to an operation
+    // lowered separately can request an incompatible memref descriptor.
+    if (auto function = dyn_cast<func::FuncOp>(operation);
+        function && !function.isExternal() &&
+        llvm::any_of(function.getArguments(), [&](Value argument) {
+          return !argument.use_empty() && isQubitRegister(argument.getType());
+        })) {
+      function.emitError("QIR conversion requires quantum-register calls to "
+                         "be inlined; compile the program before export");
       hasInvalidMemory = true;
+    }
+    const bool isCall = isa<func::CallOp, func::CallIndirectOp>(operation);
+    const bool transfersValue =
+        isCall ||
+        isa<BranchOpInterface, RegionBranchOpInterface,
+            RegionBranchTerminatorOpInterface, arith::SelectOp, func::ReturnOp>(
+            operation);
+    if (transfersValue &&
+        (llvm::any_of(operation->getOperandTypes(), isQubitRegister) ||
+         llvm::any_of(operation->getResultTypes(), isQubitRegister))) {
+      operation->emitError(
+          isCall ? "QIR conversion requires quantum-register calls to be "
+                   "inlined; compile the program before export"
+                 : "QIR conversion does not support selecting or forwarding "
+                   "quantum register handles");
+      hasInvalidMemory = true;
+    }
+    if (!isCall) {
+      return;
     }
     const auto isRegister = [](Type type) {
       return isa<cbit::RegisterType>(type);
