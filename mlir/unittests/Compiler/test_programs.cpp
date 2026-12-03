@@ -346,6 +346,37 @@ rx(1.0) q;
             std::get<QCOProgram>(*optimized).str());
 }
 
+TEST_F(CompilerPipelineTest, OpenQASMRoundTripKeepsFusedGatePhaseUnderControl) {
+  constexpr auto source = R"qasm(OPENQASM 3.0;
+include "stdgates.inc";
+gate helper q { x q; s q; }
+gate composite q { x q; helper q; }
+qubit[2] q;
+ctrl @ inv @ composite q[0], q[1];
+)qasm";
+  auto input = QCProgram::fromOpenQASMString(source);
+  MQT_ASSERT_SUCCESS(input);
+  auto compiled = runDefaultPipeline(CompilerInput{std::move(*input)},
+                                     ProgramFormat::OpenQASM3);
+  MQT_ASSERT_SUCCESS(compiled);
+  auto roundTripped = QCProgram::fromOpenQASMString(
+      std::get<OpenQASMProgram>(*compiled).source());
+  MQT_ASSERT_SUCCESS(roundTripped);
+  auto actual = std::move(*roundTripped).intoQCO();
+  ASSERT_TRUE(succeeded(actual));
+  ASSERT_TRUE(succeeded(actual->runPassPipeline("inline,symbol-dce")));
+  ASSERT_TRUE(succeeded(actual->cleanup()));
+
+  // The two X gates cancel, so the inverse applies S† on the control branch.
+  auto reference = QCProgram::fromOpenQASMString(
+      "OPENQASM 3.0; include \"stdgates.inc\"; qubit[2] q; "
+      "ctrl @ p(-pi / 2) q[0], q[1];");
+  MQT_ASSERT_SUCCESS(reference);
+  auto expected = std::move(*reference).intoQCO();
+  ASSERT_TRUE(succeeded(expected));
+  expectFullUnitaryEqual(expected->module(), actual->module(), 2);
+}
+
 TEST_F(CompilerPipelineTest, CustomTextualQCOOptimizationPipeline) {
   const std::string qasm = R"(OPENQASM 3.0;
 include "stdgates.inc";
