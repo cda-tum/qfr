@@ -297,7 +297,8 @@ FailureOr<QCProgram> QCOProgram::intoQC() && {
 FailureOr<JeffProgram> QCOProgram::intoJeff() && {
   auto storage = std::move(*this).releaseStorage();
   if (failed(runWithPassManager(*storage.mod, populateQCOToJeffPipeline,
-                                "failed to convert QCO to jeff"))) {
+                                "failed to convert QCO to jeff", {},
+                                /*preservesLayout=*/true))) {
     return failure();
   }
   return JeffProgram(std::move(storage));
@@ -596,12 +597,16 @@ runDefaultPipelineImpl(CompilerInput program, ProgramFormat output,
     attachTargetEnvironment(moduleOp, *environment);
   }
 
+  // Target compilation composes input layouts. Untargeted optimization
+  // invalidates them.
+  const bool preservesLayout =
+      environment != nullptr || output == ProgramFormat::QCO;
   const auto populate = [&](OpPassManager& pm) {
     if (fromQC) {
       pm.addPass(createQCToQCO());
     } else if (fromJeff) {
       // External `jeff` input need not be linear.
-      pm.addPass(createJeffToQCO());
+      pm.addPass(createJeffToQCO({.discardLayout = !preservesLayout}));
       pm.addPass(qco::createVerifyQCOProgram());
     }
     if (output == ProgramFormat::QCO) {
@@ -629,10 +634,6 @@ runDefaultPipelineImpl(CompilerInput program, ProgramFormat output,
     }
     populateExportLoweringPipeline(pm, output);
   };
-  // Target compilation composes input layouts. The QIR and `jeff` conversions
-  // drop layouts; untargeted optimization invalidates them.
-  const bool preservesLayout =
-      environment != nullptr || output == ProgramFormat::QCO;
   if (failed(runWithPassManager(moduleOp, populate,
                                 "failed to compile the program", options,
                                 preservesLayout))) {

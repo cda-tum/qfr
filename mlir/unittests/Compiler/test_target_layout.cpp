@@ -532,9 +532,24 @@ TEST_F(CompilerPipelineTest, TargetCompilationComposesCircuitLayout) {
         program->module()->setAttr(
             "mqt.layout", circuit.toAttr(program->module().getContext()));
       }
-      ASSERT_TRUE(succeeded(program->compileForTarget(
-          TargetEnvironment(target, makePayloadSpecification()),
-          {.seed = 42})));
+      const TargetEnvironment environment(target, makePayloadSpecification());
+      if (imported) {
+        auto encoded = std::move(*program).intoJeff();
+        ASSERT_TRUE(succeeded(encoded));
+        auto input = JeffProgram::fromBytes(encoded->toBytes());
+        MQT_ASSERT_SUCCESS(input);
+        auto compiled = runDefaultPipeline(
+            std::move(*input), ProgramFormat::Jeff, environment, {.seed = 42});
+        MQT_ASSERT_SUCCESS(compiled);
+        auto received =
+            JeffProgram::fromBytes(std::get<JeffProgram>(*compiled).toBytes());
+        MQT_ASSERT_SUCCESS(received);
+        program = std::move(*received).intoQCO();
+        ASSERT_TRUE(succeeded(program));
+      } else {
+        ASSERT_TRUE(
+            succeeded(program->compileForTarget(environment, {.seed = 42})));
+      }
       auto layout = mlir::mqt::QubitLayout::fromAttr(
           program->module()->getAttr("mqt.layout"),
           [&] { return program->module().emitError(); });
@@ -552,6 +567,48 @@ TEST_F(CompilerPipelineTest, TargetCompilationComposesCircuitLayout) {
           finalPosition(plain, static_cast<size_t>((*circuit.routing)[wire])));
     }
   }
+}
+
+TEST_F(CompilerPipelineTest, JeffExchangePreservesLayoutUntilOptimization) {
+  auto program = QCOProgram::fromMLIRString(R"mlir(
+    module attributes {mqt.layout = {
+      initial = array<i64: 1, 2, 0>, routing = array<i64: 1, 0, 2>,
+      sites = array<i64: 7, 19, 9007199254740993>, input_count = 2 : i64
+    }} {
+      func.func @main() attributes {mqt.entry_point} {
+        %q = qco.static 19 : !qco.qubit
+        %x = qco.x %q : !qco.qubit
+        %r = qco.reset %x : !qco.qubit
+        qco.sink %r : !qco.qubit
+        return
+      }
+    })mlir");
+  MQT_ASSERT_SUCCESS(program);
+  auto exchange = std::move(*program).intoJeff();
+  ASSERT_TRUE(succeeded(exchange));
+  ASSERT_TRUE(succeeded(exchange->cleanup()));
+  auto received = JeffProgram::fromBytes(exchange->toBytes());
+  MQT_ASSERT_SUCCESS(received);
+  auto restored = received->copy().intoQCO();
+  ASSERT_TRUE(succeeded(restored));
+  auto layout = mlir::mqt::QubitLayout::fromAttr(
+      restored->module()->getAttr("mqt.layout"),
+      [&] { return restored->module().emitError(); });
+  ASSERT_TRUE(succeeded(layout));
+  EXPECT_EQ(layout->inputCount, 2);
+  ASSERT_TRUE(layout->sites && layout->routing);
+  EXPECT_EQ(layout->sites->at(layout->initial.at(0)), 19);
+  EXPECT_EQ(layout->sites->at(layout->routing->at(layout->initial.at(0))), 7);
+  EXPECT_EQ(layout->sites->at(layout->routing->at(layout->initial.at(1))),
+            9007199254740993LL);
+
+  // A second exchange after untargeted optimization must not revive the layout.
+  auto optimized =
+      runDefaultPipeline(std::move(*received), ProgramFormat::Jeff);
+  MQT_ASSERT_SUCCESS(optimized);
+  auto after = std::move(std::get<JeffProgram>(*optimized)).intoQCO();
+  ASSERT_TRUE(succeeded(after));
+  EXPECT_FALSE(after->module()->hasAttr("mqt.layout"));
 }
 
 TEST_F(CompilerPipelineTest, TargetLayoutRejectsInvalidInputRoots) {
