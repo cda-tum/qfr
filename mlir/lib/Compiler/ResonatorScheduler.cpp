@@ -15,6 +15,8 @@
 #include "llvm/ADT/ArrayRef.h"
 #include "llvm/ADT/DenseMap.h"
 #include "llvm/ADT/DenseSet.h"
+#include "llvm/ADT/MapVector.h"
+#include "llvm/ADT/STLExtras.h"
 #include "llvm/ADT/SmallVector.h"
 
 #include <algorithm>
@@ -68,106 +70,97 @@ static void scheduleCZPatch(ArrayRef<Gate> gates, ArrayRef<size_t> patch,
                             const DenseSet<uint64_t>& bridges,
                             std::optional<uint64_t> resident,
                             std::vector<ScheduledGate>& output) {
-  if (patch.size() == 1) {
-    const auto index = patch.front();
-    const auto& [a, b] = gates[index];
-    // Both endpoints cover the edge. Reuse an occupied endpoint first,
-    // then prefer one that can bridge the following rotation patch.
-    if (resident != a && resident != b) {
-      resident = !bridges.contains(a) && bridges.contains(*b) ? *b : a;
+  const auto& first = gates[patch.front()];
+  if (llvm::all_of(patch.drop_front(), [&](size_t index) {
+        const auto& gate = gates[index];
+        return (first.a == gate.a && first.b == gate.b) ||
+               (first.a == gate.b && first.b == gate.a);
+      })) {
+    // All CZs use the same pair. Reuse an occupied endpoint first, then
+    // prefer one that can bridge the following rotation patch.
+    if (resident != first.a && resident != first.b) {
+      resident = !bridges.contains(first.a) && bridges.contains(*first.b)
+                     ? *first.b
+                     : first.a;
     }
-    output.push_back({index, resident});
+    for (const auto index : patch) {
+      output.push_back({index, resident});
+    }
     return;
   }
   struct Bucket {
     // Keep entries in the per-site map compact. Most sites have few edges.
     SmallVector<size_t, 4> edges;
     size_t degree = 0;
+    bool emitted = false;
   };
-  DenseMap<uint64_t, Bucket> buckets;
-  SmallVector<uint64_t> sites;
-  for (size_t edge = 0; edge < patch.size(); ++edge) {
-    const auto& [a, b] = gates[patch[edge]];
+  llvm::MapVector<uint64_t, Bucket> buckets;
+  for (const auto index : patch) {
+    const auto& [a, b] = gates[index];
     for (const auto site : {a, *b}) {
-      auto [it, inserted] = buckets.try_emplace(site);
-      if (inserted) {
-        sites.push_back(site);
-      }
-      it->second.edges.push_back(edge);
-      ++it->second.degree;
+      buckets[site].edges.push_back(index);
     }
   }
 
-  // Degrees only decrease. Lazy removal from degree lists visits at most
-  // one stale entry per covered edge. Ties follow deterministic insertion
-  // order, independent of the hash table's iteration order.
-  // A high-degree patch can allocate many empty bins.
+  // Degrees only decrease. Each covered edge adds at most one entry to a
+  // lower degree bin. MapVector breaks initial ties in circuit order.
   std::vector<SmallVector<uint64_t, 2>> byDegree;
-  for (const auto site : sites) {
-    const auto degree = buckets.at(site).degree;
-    if (degree >= byDegree.size()) {
-      byDegree.resize(degree + 1);
+  for (auto& [site, bucket] : buckets) {
+    bucket.degree = bucket.edges.size();
+    if (bucket.degree >= byDegree.size()) {
+      byDegree.resize(bucket.degree + 1);
     }
-    byDegree[degree].push_back(site);
+    byDegree[bucket.degree].push_back(site);
   }
-  std::vector<bool> seen(patch.size());
-  const auto cover = [&](uint64_t site) {
-    auto& bucket = buckets.at(site);
+
+  // Covering a site removes its edges from the remaining degrees. The bridge
+  // is covered early but emits last, after other residents take shared CZs.
+  const auto cover = [&](auto& entry, bool emit) {
+    auto& [site, bucket] = entry;
     bucket.degree = 0;
-    for (const auto edge : bucket.edges) {
-      if (seen[edge]) {
+    bucket.emitted = emit;
+    for (const auto index : bucket.edges) {
+      const auto& [a, b] = gates[index];
+      const auto other = a == site ? *b : a;
+      auto& peer = buckets.find(other)->second;
+      if (emit && !peer.emitted) {
+        output.push_back({index, site});
+      }
+      if (peer.degree == 0) {
         continue;
       }
-      seen[edge] = true;
-      const auto& [a, b] = gates[patch[edge]];
-      const auto other = a == site ? *b : a;
-      const auto degree = --buckets.at(other).degree;
-      if (degree != 0) {
-        byDegree[degree].push_back(other);
+      if (--peer.degree != 0) {
+        byDegree[peer.degree].push_back(other);
       }
     }
   };
-  SmallVector<uint64_t> order;
-  if (resident && buckets.contains(*resident)) {
-    order.push_back(*resident);
-    cover(*resident);
-  }
-
-  // Reserve a final bucket that can also start the next CZ patch.
-  std::optional<uint64_t> last;
-  size_t bestDegree = 0;
-  for (const auto site : sites) {
-    const auto degree = buckets.at(site).degree;
-    if (degree > bestDegree && bridges.contains(site)) {
-      last = site;
-      bestDegree = degree;
+  if (resident) {
+    if (auto* it = buckets.find(*resident); it != buckets.end()) {
+      cover(*it, true);
     }
   }
-  if (last) {
-    cover(*last);
+
+  auto* bridge = buckets.end();
+  size_t bestDegree = 0;
+  for (auto& entry : buckets) {
+    if (entry.second.degree > bestDegree && bridges.contains(entry.first)) {
+      bridge = &entry;
+      bestDegree = entry.second.degree;
+    }
+  }
+  if (bridge != buckets.end()) {
+    cover(*bridge, false);
   }
   for (auto degree = byDegree.size() - 1; degree > 0; --degree) {
     for (const auto site : byDegree[degree]) {
-      if (buckets.at(site).degree == degree) {
-        order.push_back(site);
-        cover(site);
+      auto& entry = *buckets.find(site);
+      if (entry.second.degree == degree) {
+        cover(entry, true);
       }
     }
   }
-  if (last) {
-    order.push_back(*last);
-  }
-
-  // An edge belongs to both endpoint buckets. Emit it at the first visited
-  // endpoint, using its instruction index to distinguish repeated CZs.
-  seen.assign(patch.size(), false);
-  for (const auto site : order) {
-    for (const auto edge : buckets.at(site).edges) {
-      if (!seen[edge]) {
-        output.push_back({patch[edge], site});
-        seen[edge] = true;
-      }
-    }
+  if (bridge != buckets.end()) {
+    cover(*bridge, true);
   }
 }
 
@@ -176,6 +169,7 @@ std::vector<ScheduledGate> schedule(ArrayRef<Gate> gates) {
   std::vector<ScheduledGate> output;
   output.reserve(gates.size());
   std::optional<uint64_t> resident;
+  DenseSet<uint64_t> bridges;
   for (size_t p = 0; p < patches.size(); ++p) {
     const auto& patch = patches[p];
     if (p % 2 == 0) {
@@ -187,7 +181,7 @@ std::vector<ScheduledGate> schedule(ArrayRef<Gate> gates) {
       }
       continue;
     }
-    DenseSet<uint64_t> bridges;
+    bridges.clear();
     if (p + 2 < patches.size()) {
       for (const auto index : patches[p + 2]) {
         bridges.insert(gates[index].a);
