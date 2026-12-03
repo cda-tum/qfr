@@ -754,6 +754,84 @@ TEST_F(CompilerPipelineTest, ChecksQuantumReleaseAcrossControlFlowAndCalls) {
   MQT_ASSERT_SUCCESS(exclusive);
 }
 
+TEST_F(CompilerPipelineTest, ChecksLifetimeOfForwardedQuantumReferences) {
+  for (StringRef source : {
+           R"mlir(module {
+             func.func @main() attributes {mqt.entry_point} {
+               %q = qc.alloc : !qc.qubit
+               cf.br ^body(%q : !qc.qubit)
+             ^body(%forwarded: !qc.qubit):
+               qc.dealloc %forwarded : !qc.qubit
+               qc.h %q : !qc.qubit
+               return
+             }
+           })mlir",
+           R"mlir(module {
+             func.func @main(%condition: i1) attributes {mqt.entry_point} {
+               %q = qc.alloc : !qc.qubit
+               %r = qc.alloc : !qc.qubit
+               cf.cond_br %condition, ^merge(%q : !qc.qubit), ^merge(%r : !qc.qubit)
+             ^merge(%forwarded: !qc.qubit):
+               qc.dealloc %q : !qc.qubit
+               qc.h %forwarded : !qc.qubit
+               return
+             }
+           })mlir",
+       }) {
+    SCOPED_TRACE(source.str());
+    auto program = QCProgram::fromMLIRString(source.str());
+    ASSERT_FALSE(program);
+    EXPECT_TRUE(StringRef(llvm::toString(program.takeError()))
+                    .contains("quantum reference used after deallocation"));
+  }
+
+  auto mergedRelease = QCProgram::fromMLIRString(R"mlir(module {
+    func.func @main(%condition: i1) attributes {mqt.entry_point} {
+      %q = qc.alloc : !qc.qubit
+      %r = qc.alloc : !qc.qubit
+      cf.cond_br %condition, ^release(%q : !qc.qubit), ^release(%r : !qc.qubit)
+    ^release(%forwarded: !qc.qubit):
+      qc.dealloc %forwarded : !qc.qubit
+      return
+    }
+  })mlir");
+  ASSERT_FALSE(mergedRelease);
+  EXPECT_TRUE(StringRef(llvm::toString(mergedRelease.takeError()))
+                  .contains("cannot determine ownership"));
+
+  for (StringRef source : {
+           R"mlir(module {
+             func.func @main(%condition: i1) attributes {mqt.entry_point} {
+               %q = qc.alloc : !qc.qubit
+               %r = qc.alloc : !qc.qubit
+               cf.cond_br %condition, ^merge(%q : !qc.qubit), ^release
+             ^release:
+               qc.dealloc %q : !qc.qubit
+               cf.br ^merge(%r : !qc.qubit)
+             ^merge(%forwarded: !qc.qubit):
+               qc.h %forwarded : !qc.qubit
+               return
+             }
+           })mlir",
+           R"mlir(module {
+             func.func @main(%condition: i1) attributes {mqt.entry_point} {
+               %q = qc.alloc : !qc.qubit
+               cf.br ^loop(%q : !qc.qubit)
+             ^loop(%forwarded: !qc.qubit):
+               cf.cond_br %condition, ^loop(%forwarded : !qc.qubit), ^exit(%forwarded : !qc.qubit)
+             ^exit(%out: !qc.qubit):
+               qc.h %out : !qc.qubit
+               qc.dealloc %out : !qc.qubit
+               return
+             }
+           })mlir",
+       }) {
+    SCOPED_TRACE(source.str());
+    auto program = QCProgram::fromMLIRString(source.str());
+    MQT_ASSERT_SUCCESS(program);
+  }
+}
+
 // Test: QCO imports require each linear value to have one use.
 TEST_F(CompilerPipelineTest, QCOProgramImportsEnforceLinearity) {
   const std::string valid = R"mlir(module {
