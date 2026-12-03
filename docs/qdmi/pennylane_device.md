@@ -63,17 +63,16 @@ DDSIM scopes the session to the number of declared wires. An explicit
 
 ## Run a QNode
 
-Define a Bell-state circuit and set the number of shots when calling it:
+Prepare a Bell state and count the outcomes of 1,000 shots:
 
 ```{code-cell} ipython3
-@qp.qnode(device)
+@qp.qnode(device, shots=1000)
 def bell_state():
     qp.Hadamard(0)
     qp.CNOT(wires=[0, 1])
     return qp.counts(wires=[0, 1])
 
 
-bell_state = qp.set_shots(bell_state, shots=1000)
 bell_counts = bell_state()
 print({str(key): int(value) for key, value in sorted(bell_counts.items())})
 ```
@@ -81,14 +80,11 @@ print({str(key): int(value) for key, value in sorted(bell_counts.items())})
 Only the computational-basis states $00$ and $11$ have nonzero probability, up
 to finite-shot fluctuations in their relative frequencies.
 
-Add `qp.qjit` to compile a QNode with Catalyst:
+Use `@qp.qjit` on the same device to compile a QNode with Catalyst:
 
 ```{code-cell} ipython3
-compiled_device = qp.device("mqt.ddsim.default", wires=2)
-
-
 @qp.qjit
-@qp.qnode(compiled_device, shots=1000)
+@qp.qnode(device, shots=1000)
 def compiled_expectation(angle):
     qp.RY(angle, 0)
     qp.CNOT(wires=[0, 1])
@@ -99,11 +95,9 @@ value = compiled_expectation(0.4)
 print(f"Compiled expectation: {value}")
 ```
 
-Catalyst enables program capture by default. The example measures Z directly in
-the computational basis. For a circuit that measures X or Y, use
-`@qp.qjit(capture=False)` for automatic basis changes, or apply the
-[capture transforms](#supported-gate-level-scope) explicitly. Tape preprocessing
-with `capture=False` also supports parameter-shift gradients.
+The example measures Z in the computational basis. Use `@qp.qjit(capture=False)`
+for automatic measurement-basis changes, or apply the
+[capture transforms](#supported-gate-level-scope) explicitly.
 
 ## Program conversion
 
@@ -311,22 +305,22 @@ implement those callbacks. Catalyst mid-circuit measurements and
 With Catalyst, `BasisState` accepts runtime bit arrays and reordered wire
 subsets. It must precede every other operation; repeated preparation and resets
 are unsupported. `QubitUnitary` accepts runtime matrices on at most two wires,
-including controls, and supports adjoints and negative controls. Both operations
-support `capture=True`. Larger matrices and general `StatePrep` require
-PennyLane decomposition.
+including controls, and supports adjoints and negative controls. Larger matrices
+and general `StatePrep` require decomposition.
 
-Both capture modes support computational-basis samples, counts, probabilities,
-and Z/product expectations and variances. Under `capture=True`, apply explicit
-basis changes and observable splitting for other measurements:
+Catalyst uses program capture by default. Computational-basis samples, counts,
+probabilities, and expectations and variances of Z products work directly. To
+measure a sum in different bases, split the observable and diagonalize each
+term:
 
 ```python
 import catalyst
 
 
-@qp.qjit(capture=True, skip_preprocess=True)
+@qp.qjit(skip_preprocess=True)
 @catalyst.passes.diagonalize_measurements
 @qp.transform(pass_name="split-non-commuting")
-@qp.qnode(compiled_device, shots=1000)
+@qp.qnode(device, shots=1000)
 def captured_expectation(angle):
     qp.Hadamard(0)
     qp.S(0)
@@ -337,22 +331,20 @@ def captured_expectation(angle):
 value = captured_expectation(0.4)
 ```
 
-`skip_preprocess=True` selects the explicit transforms above instead of the tape
-preprocessing pipeline. The splitting pass supports expectations only; use
-diagonalization alone for a variance. For gate decomposition under capture, load
-Catalyst's capabilities with
+`skip_preprocess=True` selects the transforms shown above. For a variance, apply
+diagonalization alone. For gate decomposition under capture, load Catalyst's
+capabilities with
 `qp.devices.DeviceCapabilities.from_toml_file(device.config_filepath, "qjit")`
 and pass `set(capabilities.operations)` as the `gate_set` of
 `qp.transforms.decompose` on the QNode.
 
-ECR, SX, U1, U2, and U3 use native MQT Core gates in ordinary QNodes. Catalyst
-lowers them through decomposition; program capture currently requires the
-explicit transform. With `capture=False`, Catalyst applies decomposition
-automatically.
+Ordinary QNodes support ECR, SX, U1, U2, and U3 directly. With
+`@qp.qjit(capture=False)`, Catalyst applies gate decomposition and
+measurement-basis changes automatically.
 
-Catalyst counts return arrays rather than dictionaries. Non-capture shot vectors
-support samples only; capture does not support shot vectors or QNode
-differentiation. Native device gradients and variance gradients are unsupported.
+Catalyst returns counts as arrays. Both modes support parameter-shift gradients
+of expectations and probabilities. For shot vectors, use `capture=False` and
+return samples. Native device gradients and variance gradients are unsupported.
 Parameter broadcasting requires an explicit supported transform. Compiled counts
 and probabilities allocate $2^{n}$ entries for $n$ measured wires; use samples
 for large registers. A `qp.qjit(seed=...)` invocation uses Catalyst's random

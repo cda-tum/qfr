@@ -98,24 +98,12 @@ name = "Marcel Walter"
 email = "marcel@mq.sc"
 
 [project.optional-dependencies]
-# Target the published development wheels for CPython 3.12–3.14 on Linux x86-64/AArch64 and macOS ARM.
 pennylane = [
   "packaging>=23.2",
-  """\
-  pennylane-catalyst>=0.16.0.dev162,<1; python_version>='3.12' and python_version<'3.15' and ((sys_platform=='linux' \
-  and (platform_machine=='x86_64' or platform_machine=='aarch64')) or (sys_platform=='darwin' and \
-  platform_machine=='arm64'))\
-  """,
-  """\
-  pennylane-lightning>=0.46.0.dev51; python_version>='3.12' and python_version<'3.15' and ((sys_platform=='linux' and \
-  (platform_machine=='x86_64' or platform_machine=='aarch64')) or (sys_platform=='darwin' and \
-  platform_machine=='arm64'))\
-  """,
-  """\
-  pennylane2>=2.0.0.dev1,<3; python_version>='3.12' and python_version<'3.15' and ((sys_platform=='linux' and \
-  (platform_machine=='x86_64' or platform_machine=='aarch64')) or (sys_platform=='darwin' and \
-  platform_machine=='arm64'))\
-  """,
+  # PennyLane 2.0.0.dev1 omits Catalyst and permits Lightning builds for PennyLane Classic.
+  "pennylane-catalyst>=0.16.0.dev162,<1; python_version>='3.12'",
+  "pennylane-lightning>=0.46.0.dev51; python_version>='3.12'",
+  "pennylane2>=2.0.0.dev1,<3; python_version>='3.12'",
 ]
 qiskit = [
   "qiskit>=2.5,<3",

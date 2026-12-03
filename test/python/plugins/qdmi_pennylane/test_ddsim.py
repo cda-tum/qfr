@@ -12,11 +12,16 @@ from __future__ import annotations
 
 import gc
 import weakref
+from importlib.util import find_spec
 from typing import TYPE_CHECKING, cast
+
+import pytest
+
+if find_spec("pennylane2") is None:
+    pytest.skip("Install the PennyLane 2 extra to run these tests.", allow_module_level=True)
 
 import numpy as np
 import pennylane2 as qp
-import pytest
 from pennylane2.core.qscript import QuantumScript
 
 from mqt.core.mlir import (
@@ -30,11 +35,12 @@ if TYPE_CHECKING:
     from collections.abc import Callable
     from types import ModuleType
 
+    from pennylane2.core.operator import Operator
     from pennylane2.measurements import CountsMP, ExpectationMP, ProbabilityMP, SampleMP, VarianceMP
-    from pennylane2.operation import Operator
 
     from mqt.core.typing import QDMISessionParameters
 
+# PennyLane registers Operator2 with Operator at runtime.
 ops = cast("ModuleType", qp.ops)
 
 GRAPH_EDGES = ((0, 1), (0, 2), (1, 2), (2, 3))
@@ -161,7 +167,7 @@ def test_plugin_registration_and_wire_order() -> None:
 
     @qp.qnode(device, shots=20)
     def circuit() -> CountsMP:
-        ops.PauliX("first")
+        qp.PauliX("first")
         return qp.counts(wires=["first", "second"])
 
     assert isinstance(device, DDSIMDevice)
@@ -182,7 +188,7 @@ def test_terminal_readout_preserves_named_wire_order() -> None:
 
     @qp.qnode(device, shots=4)
     def circuit() -> SampleMP:
-        ops.X("active")
+        qp.X("active")
         return qp.sample(wires=["spare", "idle", "active"])
 
     np.testing.assert_array_equal(circuit(), np.tile([0, 0, 1], (4, 1)))
@@ -194,8 +200,8 @@ def test_bell_results_and_shot_vector() -> None:
 
     @qp.qnode(device, shots=[(1000, 2), 2000])
     def circuit() -> ProbabilityMP:
-        ops.Hadamard(0)
-        ops.CNOT(wires=[0, 1])
+        qp.Hadamard(0)
+        qp.CNOT(wires=[0, 1])
         return qp.probs(wires=[0, 1])
 
     results = circuit()
@@ -213,7 +219,7 @@ def test_parameter_shift_gradient() -> None:
 
     @qp.qnode(device, shots=10_000, diff_method="parameter-shift")
     def circuit(angle: float) -> ExpectationMP:
-        ops.RY(angle, 0)
+        qp.RY(angle, 0)
         return qp.expval(ops.PauliZ(0))
 
     angle = qp.numpy.array(0.4, requires_grad=True)
@@ -227,22 +233,22 @@ def test_parameter_shift_gradient() -> None:
 @pytest.mark.parametrize(
     "make_operations",
     [
-        lambda: [ops.Hadamard(0), ops.PhaseShift(0.43, 0), ops.Hadamard(0)],
-        lambda: [ops.Hadamard(0), qp.adjoint(ops.S)(0), qp.adjoint(ops.T)(0), ops.Hadamard(0)],
-        lambda: [ops.SX(0), qp.adjoint(ops.SX)(1), ops.CNOT(wires=[1, 0])],
-        lambda: [ops.IsingXX(0.37, wires=[0, 1])],
-        lambda: [ops.IsingYY(0.37, wires=[0, 1])],
-        lambda: [ops.Hadamard(0), qp.ctrl(ops.GlobalPhase(0.73), control=0), ops.Hadamard(0)],
+        lambda: [qp.Hadamard(0), qp.PhaseShift(0.43, 0), qp.Hadamard(0)],
+        lambda: [qp.Hadamard(0), qp.adjoint(qp.S)(0), qp.adjoint(qp.T)(0), qp.Hadamard(0)],
+        lambda: [qp.SX(0), qp.adjoint(qp.SX)(1), qp.CNOT(wires=[1, 0])],
+        lambda: [qp.IsingXX(0.37, wires=[0, 1])],
+        lambda: [qp.IsingYY(0.37, wires=[0, 1])],
+        lambda: [qp.Hadamard(0), qp.ctrl(ops.GlobalPhase(0.73), control=0), qp.Hadamard(0)],
         lambda: [
-            ops.Hadamard(0),
+            qp.Hadamard(0),
             qp.ctrl(qp.adjoint(ops.RY(0.73, 1)), control=0, control_values=[False]),
         ],
         lambda: [
-            ops.Hadamard(0),
-            ops.Hadamard(1),
-            ops.IsingZZ(0.37, wires=[0, 1]),
-            ops.Hadamard(0),
-            ops.Hadamard(1),
+            qp.Hadamard(0),
+            qp.Hadamard(1),
+            qp.IsingZZ(0.37, wires=[0, 1]),
+            qp.Hadamard(0),
+            qp.Hadamard(1),
         ],
     ],
     ids=["phase", "adjoint-st", "sx", "ising-xx", "ising-yy", "controlled-phase", "open-control", "ising-zz"],
@@ -296,12 +302,12 @@ def test_qaoa_application() -> None:
 
     graph = nx.Graph(GRAPH_EDGES)
     cost_hamiltonian = qp.sum(*(0.5 * (ops.Z(u) @ ops.Z(v) - ops.I(u)) for u, v in graph.edges))
-    mixer_hamiltonian = qp.sum(*(ops.X(wire) for wire in graph.nodes))
+    mixer_hamiltonian = qp.sum(*(qp.X(wire) for wire in graph.nodes))
     device = qp.device("mqt.ddsim.default", wires=4)
 
     def ansatz(parameters: np.ndarray) -> None:
         for wire in graph.nodes:
-            ops.Hadamard(wire)
+            qp.Hadamard(wire)
         qp.ApproxTimeEvolution(cost_hamiltonian, parameters[0], 1)
         qp.ApproxTimeEvolution(mixer_hamiltonian, parameters[1], 1)
 
@@ -337,9 +343,9 @@ def test_deferred_measurements_reuse_spare_device_wires(wires: list[str] | list[
 
     @qp.qnode(device, shots=5)
     def circuit() -> CountsMP:
-        ops.X(control)
+        qp.X(control)
         measured = qp.measure(control, reset=True)
-        qp.cond(measured, ops.X)(target)
+        qp.cond(measured, qp.X)(target)
         return qp.counts(wires=[target, control])
 
     assert circuit() == {"10": 5}
@@ -406,9 +412,9 @@ def test_postprocessor_recovers_forward_measurements(monkeypatch: pytest.MonkeyP
     def circuit(
         angles: np.ndarray,
     ) -> tuple[ExpectationMP, ProbabilityMP, VarianceMP] | tuple[ExpectationMP, ProbabilityMP, VarianceMP, SampleMP]:
-        ops.RY(angles, 0)
-        measurements = (qp.expval(ops.Z(0)), qp.probs(wires=[0]), qp.var(2 * ops.Z(0)))
-        return measurements if aggregate else (*measurements, qp.sample(2 * ops.Z(0)))
+        qp.RY(angles, 0)
+        measurements = (qp.expval(ops.Z(0)), qp.probs(wires=[0]), qp.var(2 * qp.Z(0)))
+        return measurements if aggregate else (*measurements, qp.sample(2 * qp.Z(0)))
 
     angles = np.array([0.0, np.pi])
     expected = circuit(angles)

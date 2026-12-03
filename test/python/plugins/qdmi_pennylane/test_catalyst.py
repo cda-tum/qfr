@@ -10,13 +10,16 @@
 
 from __future__ import annotations
 
-from importlib import import_module
 from importlib.util import find_spec
 from typing import TYPE_CHECKING, cast
 
+import pytest
+
+if find_spec("pennylane2") is None:
+    pytest.skip("Install the PennyLane 2 extra to run these tests.", allow_module_level=True)
+
 import numpy as np
 import pennylane2 as qp
-import pytest
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -25,10 +28,8 @@ if TYPE_CHECKING:
     from pennylane2.measurements import CountsMP, ExpectationMP, ProbabilityMP, SampleMP, VarianceMP
     from pennylane2.typing import Result
 
+# PennyLane registers Operator2 with Operator at runtime.
 ops = cast("ModuleType", qp.ops)
-
-if find_spec("catalyst") is None:
-    pytest.skip("Install Catalyst to run compiled device tests.", allow_module_level=True)
 
 
 @pytest.mark.parametrize(
@@ -51,9 +52,9 @@ def test_correlated_readout_and_wire_order(*, capture: bool | None) -> None:
 
     @qp.qnode(device, shots=100)
     def circuit() -> tuple[SampleMP, CountsMP, ProbabilityMP, ExpectationMP, VarianceMP]:
-        ops.Hadamard(0)
-        ops.CNOT(wires=[0, 2])
-        ops.X(1)
+        qp.Hadamard(0)
+        qp.CNOT(wires=[0, 2])
+        qp.X(1)
         return (
             qp.sample(wires=[1, 2, 0]),
             qp.counts(wires=[1, 0], all_outcomes=True),
@@ -74,17 +75,15 @@ def test_correlated_readout_and_wire_order(*, capture: bool | None) -> None:
     assert variance == pytest.approx(1 - (1 - 2 * ones / 100) ** 2)
 
 
-def test_qjit_seed_replays_without_consuming_device_stream(decomposition_options: dict[str, bool]) -> None:
+def test_qjit_seed_replays_without_consuming_device_stream() -> None:
     """A compiled invocation owns its stream when Catalyst supplies the PRNG."""
-    import pennylane as qp
-
     def circuit() -> SampleMP:
         qp.Hadamard(0)
         return qp.sample(wires=0)
 
     device = qp.device("mqt.ddsim.default", wires=1, seed=0)
     node = qp.QNode(circuit, device, shots=64)
-    compiled = qp.qjit(node, seed=0, **decomposition_options)
+    compiled = qp.qjit(node, seed=0, capture=False, collect_decomp_rules=False)
     np.testing.assert_array_equal(compiled(), compiled())
     reference = qp.QNode(circuit, qp.device("mqt.ddsim.default", wires=1, seed=0), shots=64)
     np.testing.assert_array_equal(node(), reference())
@@ -96,11 +95,11 @@ def test_runtime_gate_sets_match_reference(*, capture: bool | None) -> None:
     device = qp.device("mqt.ddsim.default", wires=3)
 
     def circuit() -> ProbabilityMP:
-        ops.SX(0)
-        ops.U1(0.7, 0)
-        ops.U2(0.4, 0.2, 1)
-        ops.U3(0.8, 0.1, -0.4, 2)
-        ops.ECR(wires=[2, 0])
+        qp.SX(0)
+        qp.U1(0.7, 0)
+        qp.U2(0.4, 0.2, 1)
+        qp.U3(0.8, 0.1, -0.4, 2)
+        qp.ECR(wires=[2, 0])
         return qp.probs(wires=[2, 0, 1])
 
     expected = qp.QNode(circuit, qp.device("default.qubit", wires=3))()
@@ -122,16 +121,18 @@ def test_repeated_calls_and_observable_lowering(*, capture: bool) -> None:
 
     @qp.qnode(device, shots=10)
     def circuit(angle: float) -> ExpectationMP:
-        ops.Hadamard(0)
-        ops.S(0)
-        ops.RY(angle, 1)
-        return qp.expval(0.5 * ops.Y(0) + ops.Z(1))
+        qp.Hadamard(0)
+        qp.S(0)
+        qp.RY(angle, 1)
+        return qp.expval(0.5 * qp.Y(0) + qp.Z(1))
 
     if capture:
+        from catalyst.passes import diagonalize_measurements
+
         transformed = qp.transform(
             pass_name="split-non-commuting"  # ruff:ignore[hardcoded-password-func-arg] Compiler pass identifier.
         )(circuit)
-        transformed = import_module("catalyst").passes.diagonalize_measurements(transformed)
+        transformed = diagonalize_measurements(transformed)
         assert isinstance(transformed, qp.QNode)
         circuit = transformed
 
@@ -156,7 +157,7 @@ def test_compiled_parameter_shift(*, capture: bool, probabilities: bool) -> None
 
     @qp.qnode(device, shots=10, diff_method="parameter-shift")
     def circuit(angle: float) -> ProbabilityMP | ExpectationMP:
-        ops.RY(angle, 0)
+        qp.RY(angle, 0)
         return qp.probs(wires=[0]) if probabilities else qp.expval(ops.Z(0))
 
     def derivative(angle: float) -> Result:
@@ -175,9 +176,9 @@ def test_runtime_basis_state_and_unitary(*, capture: bool) -> None:
 
     @qp.qnode(device, shots=4)
     def circuit(bits: np.ndarray, matrix: np.ndarray) -> SampleMP:
-        ops.BasisState(bits, wires=[2, 0])
-        qp.adjoint(ops.QubitUnitary)(matrix, wires=[2, 0])
-        qp.ctrl(ops.QubitUnitary, control=0, control_values=[False])(np.array([[0, 1j], [1j, 0]]), wires=1)
+        qp.BasisState(bits, wires=[2, 0])
+        qp.adjoint(qp.QubitUnitary)(matrix, wires=[2, 0])
+        qp.ctrl(qp.QubitUnitary, control=0, control_values=[False])(np.array([[0, 1j], [1j, 0]]), wires=1)
         return qp.sample(wires=[0, 1, 2])
 
     compiled = qp.qjit(circuit, capture=capture, skip_preprocess=capture, collect_decomp_rules=False)

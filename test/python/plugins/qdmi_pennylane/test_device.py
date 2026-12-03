@@ -15,9 +15,13 @@ from functools import partial
 from importlib.util import find_spec
 from typing import TYPE_CHECKING, cast
 
+import pytest
+
+if find_spec("pennylane2") is None:
+    pytest.skip("Install the PennyLane 2 extra to run these tests.", allow_module_level=True)
+
 import numpy as np
 import pennylane2 as qp
-import pytest
 from pennylane2.core.qscript import QuantumScript
 from typing_extensions import override
 
@@ -37,7 +41,7 @@ if TYPE_CHECKING:
     from mqt.core.plugins.pennylane import QDMIDevice
     from mqt.core.typing import QDMIJobParameters, QDMISessionParameters
 
-
+# PennyLane registers Operator2 with Operator at runtime.
 ops = cast("ModuleType", qp.ops)
 
 
@@ -257,8 +261,6 @@ def test_openqasm2_execution(
     ddsim_device: partial[QDMIDevice], capfd: pytest.CaptureFixture[str], *, compiled: bool
 ) -> None:
     """The shared compiler applies the format and compile options in both PennyLane paths."""
-    if compiled and find_spec("catalyst") is None:
-        pytest.skip("Install Catalyst to run compiled device tests.")
     device = ddsim_device(
         wires=2,
         program_format=ProgramFormat.QASM2,
@@ -267,7 +269,7 @@ def test_openqasm2_execution(
 
     @qp.qnode(device, shots=16)
     def circuit() -> SampleMP:
-        ops.PauliX(1)
+        qp.PauliX(1)
         return qp.sample(wires=[1, 0])
 
     execute = qp.qjit(circuit, capture=False) if compiled else circuit
@@ -363,8 +365,8 @@ def test_aggregate_readout_preserves_wires_and_shot_partitions(ddsim_device: par
             qp.counts(),
             qp.measurements.CountsMP(wires=qp.wires.Wires(["right"]), eigvals=np.array([3, 5])),
             qp.counts(wires=["right", "left"], all_outcomes=True),
-            qp.expval(2 * ops.Z("right")),
-            qp.var(2 * ops.Z("left")),
+            qp.expval(2 * qp.Z("right")),
+            qp.var(2 * qp.Z("left")),
             qp.measurements.ExpectationMP(wires=qp.wires.Wires(["right"]), eigvals=np.array([1j, -1j])),
         ],
         shots=[2, 3],
@@ -398,5 +400,5 @@ def test_custom_measurement_keeps_sample_processing(ddsim_device: partial[QDMIDe
         ) -> np.ndarray:
             return 2 * super().process_samples(samples, wire_order, shot_range, bin_size)
 
-    tape = QuantumScript([ops.X(0)], [TwiceExpectation(ops.Z(0))], shots=2)
+    tape = QuantumScript([ops.X(0)], [TwiceExpectation(qp.Z(0))], shots=2)
     assert ddsim_device(wires=1).execute(tape) == -2

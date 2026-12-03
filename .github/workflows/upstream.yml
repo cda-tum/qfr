@@ -48,13 +48,14 @@ jobs:
     uses: munich-quantum-toolkit/workflows/.github/workflows/reusable-python-tests.yml@ffe0f2765a034310f50e3e17715e744daf9789b1 # v3.0.0
     with:
       runs-on: ubuntu-26.04
-      sessions: '["pennylane-dev"]'
-      draft-sessions: '["pennylane-dev"]'
+      sessions: '["pennylane(nightly)"]'
+      draft-sessions: '["pennylane(nightly)"]'
     permissions:
       contents: read
 
   qiskit-upstream-tests:
     name: 🐍⚛️
+    if: github.event_name != 'pull_request'
     strategy:
       fail-fast: false
       matrix:

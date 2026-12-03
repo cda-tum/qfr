@@ -130,13 +130,15 @@ def minimums(session: nox.Session) -> None:
 
 
 @nox.session(python="3.14", reuse_venv=True, default=False)
-def pennylane(session: nox.Session) -> None:
-    """Test PennyLane and Catalyst against the locked development wheels."""
+@nox.parametrize("nightly", [False, True], ids=["locked", "nightly"])
+def pennylane(session: nox.Session, *, nightly: bool) -> None:
+    """Test PennyLane and Catalyst with the locked or latest development wheels."""
     mqt.nox.tests(
         session,
         build_isolation=False,
         install_args=["--extra", "pennylane"],
         pytest_args=["-n0", "test/python/plugins/qdmi_pennylane"],
+        extra_deps=["--upgrade", "-r", "pyproject.toml", "--extra=pennylane"] if nightly else [],
     )
 
 
@@ -144,29 +146,6 @@ def pennylane(session: nox.Session) -> None:
 def qiskit(session: nox.Session) -> None:
     """Test against Qiskit's main branch."""
     mqt.nox.qiskit(session, build_isolation=False)
-
-
-@nox.session(name="pennylane-dev", python="3.14", reuse_venv=True, default=False)
-def pennylane_dev(session: nox.Session) -> None:
-    """Test PennyLane and Catalyst against a fresh resolution of the development wheels."""
-    session.run(
-        "uv",
-        "run",
-        "--isolated",
-        "--no-project",
-        "--with=.[pennylane]",
-        "--refresh-package=mqt-core",
-        "--with=pytest>=9.0.1",
-        "--with=pytest-cov",
-        "--with=pytest-xdist",
-        "--find-links=https://test.pypi.org/simple/pennylane2/",
-        "--find-links=https://test.pypi.org/simple/pennylane-catalyst/",
-        "--find-links=https://test.pypi.org/simple/pennylane-lightning/",
-        "pytest",
-        "-n0",
-        "test/python/plugins/qdmi_pennylane",
-        *session.posargs,
-    )
 
 
 @nox.session(name="qiskit-compat", python="3.11", reuse_venv=True, venv_backend="uv")
