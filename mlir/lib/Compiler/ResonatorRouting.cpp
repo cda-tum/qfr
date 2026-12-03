@@ -211,29 +211,29 @@ scheduleStarBlock(Block& block, const CompilerTarget& target,
                   function_ref<void(qc::CtrlOp)> lowerCZ) {
   SmallVector<resonator::Gate> gates;
   SmallVector<Operation*> ops;
-  qc::CtrlOp lastCZ;
   size_t czCount = 0;
   for (auto& op : llvm::make_early_inc_range(block)) {
     if (isa<qc::StaticOp>(op) || op.hasTrait<OpTrait::ConstantLike>()) {
       continue;
     }
     if (auto gate = starGate(op, target, routes, bus)) {
-      gates.push_back(*gate);
-      ops.push_back(&op);
       if (gate->b) {
-        lastCZ = cast<qc::CtrlOp>(op);
         ++czCount;
+      }
+      // Rotations before the first CZ already precede every resonator load.
+      if (czCount != 0) {
+        gates.push_back(*gate);
+        ops.push_back(&op);
       }
       continue;
     }
     if (czCount > 1) {
       emitStarSchedule(gates, ops, op, routes, bus, builder, emitMove);
-    } else if (lastCZ) {
-      lowerCZ(lastCZ);
+    } else if (czCount == 1) {
+      lowerCZ(cast<qc::CtrlOp>(ops.front()));
     }
     gates.clear();
     ops.clear();
-    lastCZ = {};
     czCount = 0;
     if (auto ctrl = dyn_cast<qc::CtrlOp>(op)) {
       lowerCZ(ctrl);
