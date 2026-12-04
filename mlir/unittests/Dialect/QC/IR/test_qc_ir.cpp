@@ -460,6 +460,20 @@ TEST_F(QCTest, BuilderRejectsDynamicAllocationOutsideEntryBlock) {
       "Dynamic qubit allocation requires the entry block");
 }
 
+TEST_F(QCTest, BuilderRejectsFreeingEntryQubitsFromHelpers) {
+  EXPECT_DEATH(
+      {
+        QCProgramBuilder builder(context.get());
+        builder.initialize();
+        const auto qubit = builder.allocQubit();
+        builder.createFunction("helper", {}, [&](ValueRange) {
+          builder.dealloc(qubit);
+          return SmallVector<Value>{};
+        });
+      },
+      "Invalid qubit deallocation");
+}
+
 TEST_F(QCTest, BuilderRejectsOutOfBoundsClassicalRegisterIndices) {
   EXPECT_DEATH(
       {
@@ -537,6 +551,7 @@ TEST_F(QCTest, BuilderDisposesResourcesInAllocationOrder) {
     allocatedQubits.push_back(builder.allocQubit());
     allocatedRegisters.push_back(builder.allocQubitRegisterStorage(1));
   }
+  builder.dealloc(allocatedQubits[1]);
 
   auto moduleOp = builder.finalize();
   ASSERT_TRUE(moduleOp);
@@ -553,7 +568,9 @@ TEST_F(QCTest, BuilderDisposesResourcesInAllocationOrder) {
     deallocatedRegisters.push_back(op.getMemref());
   });
 
-  EXPECT_EQ(deallocatedQubits, allocatedQubits);
+  EXPECT_EQ(deallocatedQubits,
+            (SmallVector<Value>{allocatedQubits[1], allocatedQubits[0],
+                                allocatedQubits[2]}));
   EXPECT_EQ(deallocatedRegisters, allocatedRegisters);
 }
 

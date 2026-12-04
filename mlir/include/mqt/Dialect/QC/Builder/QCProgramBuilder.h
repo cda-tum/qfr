@@ -1357,8 +1357,9 @@ private:
 
   OwningOpRef<ModuleOp> moduleOp_;
 
-  /// Track allocated qubits for automatic deallocation
-  SetVector<Value> allocatedQubits;
+  // Keep ordered slots so removing one qubit never shifts later allocations.
+  SmallVector<Value> allocatedQubits;
+  DenseMap<Value, size_t> liveQubits;
 
   /// Track allocated memrefs for automatic deallocation
   SetVector<Value> allocatedQregs;
