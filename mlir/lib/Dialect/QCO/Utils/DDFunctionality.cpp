@@ -1654,7 +1654,8 @@ static FailureOr<TensorSlots> allocateZeroQubits(size_t count, WalkState& walk,
     if (!zeros) {
       return op->emitError(llvm::toString(zeros.takeError()));
     }
-    extended = walk.dd->kronecker(*zeros, state, first, /*incIdx=*/false);
+    extended = llvm::cantFail(
+        walk.dd->kronecker(*zeros, state, first, /*incIdx=*/false));
     walk.dd->incRef(extended);
     walk.dd->decRef(*zeros);
   }

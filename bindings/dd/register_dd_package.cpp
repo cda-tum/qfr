@@ -658,10 +658,7 @@ Args:
 Returns:
     The expectation value of the observable.)pb");
 
-  dd.def("vector_kronecker",
-         static_cast<dd::vEdge (dd::Package::*)(
-             const dd::vEdge&, const dd::vEdge&, size_t, bool)>(
-             &dd::Package::kronecker),
+  dd.def("vector_kronecker", bindResult(&dd::Package::kronecker<dd::vNode>),
          "top"_a, "bottom"_a, "bottom_num_qubits"_a, "increment_index"_a = true,
          // keep the DD package alive while the returned vector DD is alive.
          nb::keep_alive<0, 1>(),
@@ -679,10 +676,7 @@ Args:
 Returns:
     The Kronecker product of the two vectors.)pb");
 
-  dd.def("matrix_kronecker",
-         static_cast<dd::mEdge (dd::Package::*)(
-             const dd::mEdge&, const dd::mEdge&, size_t, bool)>(
-             &dd::Package::kronecker),
+  dd.def("matrix_kronecker", bindResult(&dd::Package::kronecker<dd::mNode>),
          "top"_a, "bottom"_a, "bottom_num_qubits"_a, "increment_index"_a = true,
          // keep the DD package alive while the returned matrix DD is alive.
          nb::keep_alive<0, 1>(),
@@ -700,7 +694,8 @@ Args:
 Returns:
     The Kronecker product of the two matrices.)pb");
 
-  dd.def("partial_trace", &dd::Package::partialTrace, "mat"_a, "eliminate"_a,
+  dd.def("partial_trace", bindResult(&dd::Package::partialTrace), "mat"_a,
+         "eliminate"_a,
          // keep the DD package alive while the returned matrix DD is alive.
          nb::keep_alive<0, 1>(), R"pb(Compute the partial trace of a matrix.
 
@@ -714,7 +709,7 @@ Returns:
   dd.def(
       "trace",
       [](dd::Package& p, const dd::mEdge& mat, const size_t numQubits) {
-        return std::complex<dd::fp>{p.trace(mat, numQubits)};
+        return std::complex<dd::fp>{unwrap(p.trace(mat, numQubits))};
       },
       "mat"_a, "num_qubits"_a, R"pb(Compute the trace of a matrix.
 
