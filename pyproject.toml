@@ -100,10 +100,8 @@ email = "marcel@mq.sc"
 [project.optional-dependencies]
 pennylane = [
   "packaging>=23.2",
-  # PennyLane 2.0.0.dev1 omits Catalyst and permits Lightning builds for PennyLane Classic.
   "pennylane-catalyst>=0.16.0.dev162,<1; python_version>='3.12'",
-  "pennylane-lightning>=0.46.0.dev51; python_version>='3.12'",
-  "pennylane2>=2.0.0.dev1,<3; python_version>='3.12'",
+  "pennylane2>=2.0.0.dev3,<3; python_version>='3.12'",
 ]
 qiskit = [
   "qiskit>=2.5,<3",
@@ -250,6 +248,15 @@ cmake.args = [ "--preset=windows-clang" ]
 
 [tool.uv]
 required-version = ">=0.13.4"
+find-links = [
+  "https://test.pypi.org/simple/pennylane2/",
+  "https://test.pypi.org/simple/pennylane-catalyst/",
+  "https://test.pypi.org/simple/pennylane-lightning/",
+]
+# Catalyst publishes Linux AArch64 wheels less frequently than x86-64 wheels.
+required-environments = [
+  "sys_platform == 'linux' and platform_machine == 'aarch64' and python_version >= '3.12' and python_version < '3.15'",
+]
 cache-keys = [
   { file = "pyproject.toml" },
   { git = { commit = true } },
@@ -273,15 +280,6 @@ cache-keys = [
 
 [tool.uv.sources]
 mqt-core = { workspace = true }
-pennylane-catalyst = { index = "pennylane-nightly" }
-pennylane-lightning = { index = "pennylane-nightly" }
-pennylane2 = { index = "pennylane-nightly" }
-
-# Use PyPI for all other dependencies.
-[[tool.uv.index]]
-name = "pennylane-nightly"
-url = "https://test.pypi.org/simple"
-explicit = true
 
 
 [tool.cibuildwheel]

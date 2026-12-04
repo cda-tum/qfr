@@ -77,13 +77,14 @@ def test_correlated_readout_and_wire_order(*, capture: bool | None) -> None:
 
 def test_qjit_seed_replays_without_consuming_device_stream() -> None:
     """A compiled invocation owns its stream when Catalyst supplies the PRNG."""
+
     def circuit() -> SampleMP:
         qp.Hadamard(0)
         return qp.sample(wires=0)
 
     device = qp.device("mqt.ddsim.default", wires=1, seed=0)
     node = qp.QNode(circuit, device, shots=64)
-    compiled = qp.qjit(node, seed=0, capture=False, collect_decomp_rules=False)
+    compiled = qp.qjit(node, seed=0, capture=False)
     np.testing.assert_array_equal(compiled(), compiled())
     reference = qp.QNode(circuit, qp.device("mqt.ddsim.default", wires=1, seed=0), shots=64)
     np.testing.assert_array_equal(node(), reference())
