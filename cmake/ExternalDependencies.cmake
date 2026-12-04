@@ -35,7 +35,7 @@ endif()
 fetchcontent_declare(
   jeff-mlir
   GIT_REPOSITORY https://github.com/unitaryfoundation/jeff-mlir.git
-  GIT_TAG 43b96ad62871e2a5eccf84c63abea45ecaf69ae5
+  GIT_TAG 4b8bdf6018414b451e8a1db3d6c7fb21b9b2eff7
   EXCLUDE_FROM_ALL)
 block()
   # Cap'n Proto defines a global `check` target when BUILD_TESTING is enabled.
