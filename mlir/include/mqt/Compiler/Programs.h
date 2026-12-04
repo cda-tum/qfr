@@ -248,8 +248,8 @@ public:
   /// remain the module's context. The factory verifies the module and rejects
   /// QCO and QTensor operations. QC operations are not required. The module
   /// must define an `mqt.entry_point` function; all other functions must be
-  /// private. Dynamic quantum allocations must appear directly in its entry
-  /// block.
+  /// private. Release dynamic allocations outside its entry block in the block
+  /// that allocates them.
   [[nodiscard]] static FailureOr<QCProgram>
   fromModule(std::shared_ptr<MLIRContext> context,
              OwningOpRef<ModuleOp> moduleOp);
@@ -395,8 +395,8 @@ public:
   /// remain the module's context. The factory verifies the module and QCO
   /// linearity and rejects QC operations. QCO operations are not required.
   /// The module must define an `mqt.entry_point` function; all other functions
-  /// must be private. Dynamic quantum allocations must appear directly in its
-  /// entry block.
+  /// must be private. Release dynamic allocations outside its entry block in
+  /// the block that allocates them.
   [[nodiscard]] static FailureOr<QCOProgram>
   fromModule(std::shared_ptr<MLIRContext> context,
              OwningOpRef<ModuleOp> moduleOp);

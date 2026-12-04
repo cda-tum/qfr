@@ -168,7 +168,7 @@ bool containsProgramOperations(ModuleOp moduleOp,
 /// Check that @p moduleOp can become a program of @p dialect in @p context.
 ///
 /// Verify the module and reject operations of the other dialect. QCO programs
-/// must also be linear.
+/// must also be linear. QC programs must use live references.
 [[nodiscard]] static LogicalResult
 verifyProgramModule(const std::shared_ptr<MLIRContext>& context,
                     ModuleOp moduleOp, const ProgramDialect dialect) {
@@ -200,7 +200,7 @@ verifyProgramModule(const std::shared_ptr<MLIRContext>& context,
       return moduleOp->emitError(
           "QC programs must not contain QCO or QTensor operations");
     }
-    return success();
+    return qc::verifyQuantumReleaseOrder(moduleOp);
   }
   if (containsProgramOperations(moduleOp, ProgramDialect::QC)) {
     return moduleOp->emitError("QCO programs must not contain QC operations");
