@@ -107,11 +107,17 @@ catalyst = [
 ]
 pennylane = [
   "numpy>=2",
+  "numpy>=2.1; python_version>='3.13'",
+  "numpy>=2.3.2; python_version>='3.14'",
+  "numpy>=2.5.2; python_version>='3.15'",
   "packaging>=23.2",
   "pennylane>=0.45.1,<1",
 ]
 qiskit = [
   "numpy>=2",
+  "numpy>=2.1; python_version>='3.13'",
+  "numpy>=2.3.2; python_version>='3.14'",
+  "numpy>=2.5.2; python_version>='3.15'",
   "qiskit>=2.5,<3",
 ]
 
