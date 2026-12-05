@@ -23,6 +23,7 @@ from mqt.core.bench import (
     magic_state_distillation,
     modular_multiplier,
     multiplexer,
+    qae,
     qft,
     qft_adder,
     qpe,
@@ -41,6 +42,7 @@ ReferenceBenchmark = (
     | magic_state_distillation.MagicStateDistillation
     | modular_multiplier.ModularMultiplier
     | multiplexer.Multiplexer
+    | qae.QAE
     | qft.QFT
     | qft_adder.QFTAdder
     | qpe.QPE
@@ -48,6 +50,9 @@ ReferenceBenchmark = (
     | teleportation.Teleportation
     | w_state.WState
 )
+
+
+QAE_PROBLEM = qae.Problem(good_states=["01"], amplitude=0.25)
 
 
 @pytest.mark.parametrize(
@@ -69,6 +74,21 @@ ReferenceBenchmark = (
             id="multiplier",
         ),
         pytest.param(multiplexer.Multiplexer(multiplexer.Options(qubits=3)), id="multiplexer"),
+        pytest.param(qae.QAE(qae.Options(problem=QAE_PROBLEM, precision=2)), id="qae-canonical"),
+        pytest.param(
+            qae.QAE(qae.Options(problem=QAE_PROBLEM, method=qae.Method.ITERATIVE)),
+            id="qae-iterative",
+        ),
+        pytest.param(
+            qae.QAE(
+                qae.Options(
+                    problem=QAE_PROBLEM,
+                    method=qae.Method.MAXIMUM_LIKELIHOOD,
+                    round_index=1,
+                )
+            ),
+            id="qae-maximum-likelihood",
+        ),
         pytest.param(qft.QFT(qft.Options(qubits=3, period_exponent=1, method=qft.Method.SEMICLASSICAL)), id="qft"),
         pytest.param(
             qft_adder.QFTAdder(qft_adder.Options(addend="11", accumulator="01", overflow=qft_adder.Overflow.CARRY)),

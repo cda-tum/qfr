@@ -479,6 +479,68 @@ These scores check the arithmetic relation in the measured basis. They cannot
 detect arbitrary relative-phase errors or certify the circuit's action on every
 possible input.
 
+### Quantum amplitude estimation
+
+The `qae` family has three methods for estimating the probability of measuring a
+good state. Give `qae.Problem` the distinct good bitstrings and their total
+probability. Each bitstring has the same width, from 1 through 1023 bits. At
+least one state must remain outside the good set. Preparation is uniform within
+each group.
+
+[Canonical QAE](https://arxiv.org/abs/quant-ph/0005055), the default method,
+uses one extra qubit per phase bit. Its evaluation combines counts for opposite
+phases and returns the probability estimate alongside the distribution scores.
+
+```{code-cell} ipython3
+from mqt.core.bench import qae
+from mqt.core.mlir import sample
+
+problem = qae.Problem(good_states=["01", "10"], amplitude=0.6)
+benchmark = qae.QAE(qae.Options(problem=problem, precision=4))
+counts = sample(benchmark.generate(), shots=512, seed=17)
+print(benchmark.evaluate(counts).estimate)
+```
+
+[Maximum-likelihood QAE](https://arxiv.org/abs/1904.10246) uses independent
+rounds. Round zero applies one Grover iteration, and each subsequent round
+doubles that number. You can submit the circuits in parallel. Pair each round
+with its counts and pass the pairs to the fit in any order. The deepest circuit
+and the classical likelihood search both grow exponentially with the number of
+rounds. With all 31 rounds and a mix of good and bad outcomes, the fit searches
+more than two billion intervals. For a cheaper fit on saved counts, select the
+pairs with round indices from zero through a smaller final index.
+
+A short schedule can leave the probability ambiguous even with unlimited shots.
+For example, $\sin^2(\pi/30)$ and $\sin^2(11\pi/30)$ give identical measurement
+probabilities in the first three rounds. The fourth round distinguishes them.
+
+```{code-cell} ipython3
+rounds = [
+    qae.QAE(qae.Options(problem=problem, method=qae.Method.MAXIMUM_LIKELIHOOD, round_index=i))
+    for i in range(3)
+]
+batches = [(r, sample(r.generate(), shots=512, seed=17 + i)) for i, r in enumerate(rounds)]
+print(qae.QAE.estimate_maximum_likelihood(batches))
+```
+
+[Iterative QAE](https://arxiv.org/abs/1912.05559) starts with zero Grover
+iterations and chooses each subsequent power from the measurements. Give it a
+fresh, independent batch of the same size at every round. On success, the
+confidence interval is at most `2 * epsilon` wide. Estimation ends with an error
+if the observed intervals are disjoint or `max_batches` is exhausted. Each round
+is a regular benchmark with its own manifest, so you can save or submit it like
+any other circuit.
+
+```{code-cell} ipython3
+from itertools import count
+
+estimation = qae.IterativeEstimation(problem, epsilon=0.03, confidence=0.95)
+seeds = count(17)
+while (experiment := estimation.next_round) is not None:
+    estimation.observe(sample(experiment.generate(), shots=512, seed=next(seeds)))
+print(estimation.interval)
+```
+
 ### QAOA
 
 The `qaoa` family implements the
