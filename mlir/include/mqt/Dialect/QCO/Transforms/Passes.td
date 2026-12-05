@@ -846,4 +846,15 @@ def AuxiliaryQubitHoisting
                            "mlir::qco::QCODialect"];
 }
 
+def QuantumFunctionBoundaryCommutation
+    : Pass<"quantum-function-boundary-commutation", "mlir::ModuleOp"> {
+  let summary = "Cancel self-inverse gates across a call boundary";
+  let description = [{
+        Cancel adjacent X, Y, Z, and H pairs at private function arguments
+        and results. Every direct caller must supply or consume the matching
+        gate in the call's block. The function keeps its symbol and signature.
+        Indirect symbol uses and self-recursion prevent cancellation.
+    }];
+}
+
 #endif // MLIR_DIALECT_QCO_TRANSFORMS_PASSES_TD
