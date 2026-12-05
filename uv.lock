@@ -1801,10 +1801,14 @@ catalyst = [
     { name = "pennylane-catalyst", marker = "python_full_version < '3.15' and ((platform_machine == 'arm64' and sys_platform == 'darwin') or (platform_machine == 'aarch64' and sys_platform == 'linux') or (platform_machine == 'x86_64' and sys_platform == 'linux'))" },
 ]
 pennylane = [
+    { name = "numpy", version = "2.4.6", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.12'" },
+    { name = "numpy", version = "2.5.5", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.12'" },
     { name = "packaging" },
     { name = "pennylane" },
 ]
 qiskit = [
+    { name = "numpy", version = "2.4.6", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.12'" },
+    { name = "numpy", version = "2.5.5", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.12'" },
     { name = "qiskit" },
 ]
 
@@ -1893,6 +1897,8 @@ test-base = [
 [package.metadata]
 requires-dist = [
     { name = "nanobind-backend", specifier = ">=1" },
+    { name = "numpy", marker = "extra == 'pennylane'", specifier = ">=2" },
+    { name = "numpy", marker = "extra == 'qiskit'", specifier = ">=2" },
     { name = "packaging", marker = "extra == 'pennylane'", specifier = ">=23.2" },
     { name = "pennylane", marker = "extra == 'pennylane'", specifier = ">=0.45.1,<1" },
     { name = "pennylane-catalyst", marker = "python_full_version < '3.15' and ((platform_machine == 'arm64' and sys_platform == 'darwin' and extra == 'catalyst') or (platform_machine == 'aarch64' and sys_platform == 'linux' and extra == 'catalyst') or (platform_machine == 'x86_64' and sys_platform == 'linux' and extra == 'catalyst'))", specifier = ">=0.15,<1" },
