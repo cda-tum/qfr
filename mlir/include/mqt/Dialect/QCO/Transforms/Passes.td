@@ -774,6 +774,20 @@ def DecomposeMultiControlled
       "means wider than two-qubit).">];
 }
 
+def ContextSensitiveSpecialization
+    : Pass<"quantum-context-sensitive-specialization", "mlir::ModuleOp"> {
+  let summary = "Elide gates using qubit states known at call sites";
+  let description = [{
+    An ordinary or unitary direct call can specialize its callee when an
+    argument comes from an allocation or a reset. Hadamards exchange the
+    known zero and plus states on either side of the call. Calls inside quantum
+    modifiers are excluded. The copy omits gates that preserve the known state
+    exactly. Calls with matching opportunities share a private copy. At most
+    two copies of each callee are made per pass invocation. Run symbol-dce
+    to erase unused private functions.
+  }];
+}
+
 //===----------------------------------------------------------------------===//
 // Verification Passes
 //===----------------------------------------------------------------------===//
